@@ -197,9 +197,16 @@ const is3d = () => {
 const cam3 = () => M3.setView(V, CW, CH, regionBlend(V.z, zMin()));
 // 裝置跑不動 3D（連續幾次重畫都很慢）就自動改用 2D 地圖
 let slow3d = 0;
+const QORDER = ['high', 'mid', 'low'];
 function guard3d(ms) {
   slow3d = ms > 180 ? slow3d + 1 : 0;
   if (slow3d < 4 || !use3d) return;
+  // 先逐級降低畫質，已是最低才改用 2D
+  const qi = QORDER.indexOf(M3.quality());
+  if (qi >= 0 && qi < QORDER.length - 1) {
+    const nq = QORDER[qi + 1]; M3.setQuality(nq); slow3d = 0;
+    toast(`畫面較慢，已自動調成「${M3.QUALITY[nq].n}」畫質`); return;
+  }
   use3d = false; $('map3d').style.display = 'none'; labelsDirty = true;
   toast('這台裝置的 3D 地圖太慢，已改用 2D 地圖');
 }
@@ -393,7 +400,7 @@ function drawLabels() {
     py += d3 ? (c.kind === 'city' ? 3.0 : 2.4) * V.z * M3.nodeScale() * M3.pitchSin() * 0.62 + 4 : (c.kind === 'city' ? 9 : 7) * (0.62 + 0.5 * bl) + 2;
     if (px < -50 || py < -20 || px > CW + 50 || py > CH + 10) continue;
     // 州郡圖上的城池資訊牌：多一行兵力與城防
-    const info = minor && c.kind !== 'port' ? `<span class="cinfo"><b>兵</b>${fmtK(c.troops)}<s style="--w:${Math.round(Math.min(1, c.wall / Math.max(1, R.capOf(c))) * 100)}%"></s></span>` : '';
+    const info = bl >= 0.9 && c.kind !== 'port' ? `<span class="cinfo"><b>兵</b>${fmtK(c.troops)}<s style="--w:${Math.round(Math.min(1, c.wall / Math.max(1, R.capOf(c))) * 100)}%"></s></span>` : '';
     html += `<div class="clabel k-${c.kind} ${c.owner === S.player ? 'mine' : ''} ${sel === c.id ? 'sel' : ''} ${picked ? 'pick' : ''} ${info ? 'info' : ''}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${c.kind === 'city' ? `<i style="background:${A.facColor(c.owner)};color:${c.owner === 'gong' ? '#2b2118' : '#fff'}">${c.owner ? A.FAC_GLYPH[c.owner] : '－'}</i>` : ''}${c.name}${info}</div>`;
   }
   $('maplabels').innerHTML = html;
@@ -1468,9 +1475,21 @@ function openLoadMenu() {
 function openMenu() {
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>選單</h3>
     <div class="sec">存檔</div>${[1, 2, 3].map(s => `<div class="row"><button class="btn" data-a="save" data-s="${s}">存到檔案 ${s}</button><span>${slotLabel(s)}</span></div>`).join('')}
+    <div class="sec">地圖畫質</div><div class="row qrow">${[...QORDER.map(q => [q, M3.QUALITY[q].n + '畫質']), ['2d', '2D 地圖']].map(([q, t]) => `<button class="btn ${(q === '2d' ? !is3d() : is3d() && M3.quality() === q) ? 'on' : ''}" data-a="q" data-q="${q}">${t}</button>`).join('')}</div>
+    <div class="muted qnote">高：陰影、高細節模型、密林；中：手機預設；低：關閉陰影、只用簡化模型。地形網格與樹林密度在下次開啟遊戲時套用。</div>
     <div class="sec">其他</div><div class="row"><button class="btn" data-a="loadm">讀取存檔</button><button class="btn" data-a="help">玩法說明</button><button class="btn red" data-a="title">回到標題</button></div>`,
   (a, el) => {
     if (a === 'save') { saveSlot(el.dataset.s); openMenu(); }
+    if (a === 'q') {
+      const q = el.dataset.q;
+      if (q === '2d') { localStorage.setItem('pxqx.2d', '1'); use3d = false; $('map3d').style.display = 'none'; }
+      else {
+        localStorage.removeItem('pxqx.2d');
+        if (use3d === false) { use3d = null; $('map3d').style.display = ''; }
+        if (is3d()) { const later = M3.setQuality(q); toast(`已改為「${M3.QUALITY[q].n}」畫質${later ? '，部分設定下次開啟遊戲時套用' : ''}`); }
+      }
+      labelsDirty = true; drawMap(); openMenu();
+    }
     if (a === 'loadm') openLoadMenu();
     if (a === 'help') openHelp();
     if (a === 'title') { closeModal(); initTitle(); }
