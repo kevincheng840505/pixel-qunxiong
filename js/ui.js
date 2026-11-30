@@ -303,6 +303,8 @@ function drawMap() {
   drawLabels();
 }
 
+// 部隊圖示在地圖上的縮放（與 inkmap.js 繪製時一致：圖示單位 → 邏輯座標）
+const armyScale = () => (2.8 + 1.4 * regionBlend(V.z, zMin())) / V.z;
 // 目前聚焦的州：州郡圖取畫面中心，天下圖取選取的據點
 function focusZhou() {
   if (regionBlend(V.z, zMin()) >= 0.5) return zhouAt(V.x + CW / 2 / V.z, V.y + CH / 2 / V.z);
@@ -464,7 +466,7 @@ $('mapwrap').addEventListener('pointerleave', () => { hoverCity = hoverArmy = nu
 function nearAt(sx, sy) {
   const lx = V.x + sx / V.z, ly = V.y + sy / V.z;
   let best = null, bd = 18;
-  for (const a of armyViews()) { const d = Math.hypot((a.x + 0.6 - lx) * V.z, (a.y - 2 - ly) * V.z); if (d < bd) { bd = d; best = { army: a.id }; } }
+  const ak = armyScale(); for (const a of armyViews()) { const d = Math.hypot((a.x + 0.6 * ak - lx) * V.z, (a.y - 2 * ak - ly) * V.z); if (d < bd) { bd = d; best = { army: a.id }; } }
   if (best) return best;
   bd = 22;
   for (const c of S.cities) { const d = Math.hypot((c.x - lx) * V.z, (c.y - ly) * V.z); if (d < bd) { bd = d; best = { city: c.id }; } }
@@ -550,7 +552,7 @@ function mapTap(sx, sy) {
     if (c) { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(c.id); }
     return;
   }
-  const av = near(armyViews(), a => a.x + 0.6, a => a.y - 2, 18);
+  const ak = armyScale(), av = near(armyViews(), a => a.x + 0.6 * ak, a => a.y - 2 * ak, 18);
   if (av) { selArmy = selArmy === av.id ? null : av.id; if (selArmy) sel = null; if (follow != null && selArmy) follow = selArmy; sheetFor(); renderMap(); renderPanel(); renderIntel(); return; }
   const c = near(S.cities, c => c.x, c => c.y, 22);
   // 天下圖點空地：拉近進入該處的州郡圖
