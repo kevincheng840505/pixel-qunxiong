@@ -375,7 +375,11 @@ if (uHex > 0.01 && vW.y > -0.05) {
   buildClouds();
   scheduleTrees();
   built = true; dirty = true;
+  for (const cb of builtCbs) cb();
 }
+// 地形建好後通知（例如介面重新投影城名標籤）
+const builtCbs = [];
+export function whenBuilt(cb) { if (built) cb(); else builtCbs.push(cb); }
 
 // 雲帶：山腰飄著幾片紙白的雲
 let clouds = null;
@@ -503,6 +507,9 @@ function syncTexture(s) {
   texKey = key;
   const c = texCv.getContext('2d'), W = texCv.width, H = texCv.height;
   c.setTransform(1, 0, 0, 1, 0, 0);
+  // 每次都從不透明底色重畫，季節與勢力的疊色才不會累積
+  c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+  c.fillStyle = '#d6cbb0'; c.fillRect(0, 0, W, H);
   if (PAINT) c.drawImage(PAINT, 0, 0, W, H);
   c.fillStyle = SEASON_WASH[s.season] || 'transparent'; c.fillRect(0, 0, W, H);
   // 勢力淡染：以「色彩」混合只染色不蓋掉山水筆觸

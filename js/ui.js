@@ -190,7 +190,10 @@ const zMin = () => Math.max(CW / MAP_W, CH / MAP_H);
 
 // 3D 模式：以 WebGL 畫地圖；不支援時退回 2D
 let use3d = null;
-const is3d = () => { if (use3d === null) use3d = localStorage.getItem('pxqx.2d') !== '1' && M3.init($('map3d')); return use3d; };
+const is3d = () => {
+  if (use3d === null) { use3d = localStorage.getItem('pxqx.2d') !== '1' && M3.init($('map3d')); if (use3d) M3.whenBuilt(() => { labelsDirty = true; }); }
+  return use3d;
+};
 const cam3 = () => M3.setView(V, CW, CH, regionBlend(V.z, zMin()));
 // 裝置跑不動 3D（連續幾次重畫都很慢）就自動改用 2D 地圖
 let slow3d = 0;
