@@ -3,7 +3,7 @@ import * as T from './vendor/three.module.min.js';
 import { CITIES, EDGES, MAP_W, MAP_H } from './data.js';
 import { elevation, isSea, riverPaths, LAKES, hash } from './geo.js';
 import { biomeAt } from './region.js';
-import { drawTerrain, reliefReady } from './terramap.js';
+import { worldTint, SEASON_WASH } from './terramap.js';
 import { facColor } from './art.js';
 
 const LOW = typeof matchMedia !== 'undefined' && matchMedia('(max-width: 760px), (pointer: coarse)').matches;
@@ -20,8 +20,31 @@ let trees = [], treeJob = null;
 const nodes = new Map(), armies = new Map(), facMats = new Map();
 let ringCity, ringArmy, ringHover;
 const v3 = new T.Vector3();
+const HEXU = { value: 0 };
 
 export const active = () => !!renderer;
+
+// ---------- 烘焙素材（tools/bake_shanshui.py 產出）：高度圖與設色山水底色 ----------
+const HN = 2;                       // 高度圖每單位格數
+let BAKED = null;                   // { h: Float32Array, w, h }
+let PAINT = null;                   // 設色底圖
+const loadImg = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = src; });
+const ASSETS = typeof document === 'undefined' ? Promise.resolve() : Promise.all([
+  fetch('img/map/height.png').then(r => r.blob()).then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })).then(bm => {
+    const cv = document.createElement('canvas'); cv.width = bm.width; cv.height = bm.height;
+    const c = cv.getContext('2d', { willReadFrequently: true }); c.drawImage(bm, 0, 0);
+    const d = c.getImageData(0, 0, bm.width, bm.height).data, a = new Float32Array(bm.width * bm.height);
+    for (let k = 0; k < a.length; k++) a[k] = (d[k * 4] * 256 + d[k * 4 + 1]) / 65535 * 14 - 2;
+    BAKED = { a, w: bm.width, h: bm.height };
+  }),
+  loadImg('img/map/shanshui.webp').then(im => { PAINT = im; }),
+]).catch(e => { console.warn('3D 地形素材讀取失敗，改用即時計算', e); BAKED = null; PAINT = null; });
+const bakedAt = (x, y) => {
+  const { a, w, h } = BAKED;
+  const fx = Math.max(0, Math.min(w - 1.001, x * HN)), fy = Math.max(0, Math.min(h - 1.001, y * HN));
+  const i = fx | 0, j = fy | 0, u = fx - i, v = fy - j, k = j * w + i;
+  return (a[k] * (1 - u) + a[k + 1] * u) * (1 - v) + (a[k + w] * (1 - u) + a[k + w + 1] * u) * v;
+};
 export const pitchSin = () => Math.sin(pitch);
 
 // ---------- 高度場 ----------
@@ -43,6 +66,10 @@ function buildHeights() {
     }
   };
   blur(sea, 2); blur(riv, 1);
+  if (BAKED) {
+    for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) h[j * GW + i] = bakedAt(i * STEP, j * STEP);
+    HGT = h; RIV = riv; return;
+  }
   for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
     const k = j * GW + i, e = elevation(i * STEP, j * STEP);
     let y = 0.28 + 8.5 * Math.pow(Math.max(0, e - 0.12), 1.45);
@@ -107,7 +134,7 @@ class Builder {
     return g;
   }
 }
-const C = { wall: '#a8957a', wallTop: '#c4b190', wallDk: '#7d6c55', tile: '#34343a', tileLt: '#4a4a52', red: '#8e3122', redDk: '#6a2218', plaster: '#d6cab0', wood: '#6b4a2c', woodDk: '#4a321e', earth: '#8f7b5a', stone: '#8a8072', stoneDk: '#655c50', gold: '#c9a35a', sail: '#e6dcc2' };
+const C = { wall: '#b8a688', wallTop: '#d2c3a4', wallDk: '#8d7c62', tile: '#3c4a52', tileLt: '#56656c', red: '#a8402a', redDk: '#7a2e1e', plaster: '#e4dac4', wood: '#7a5838', woodDk: '#54402a', earth: '#a8946e', stone: '#9a9282', stoneDk: '#746c5e', gold: '#c9a35a', sail: '#eee4cc' };
 
 function crenels(b, x0, z0, x1, z1, y, step = 0.42) {
   const len = Math.hypot(x1 - x0, z1 - z0), n = Math.max(2, Math.round(len / step));
@@ -236,7 +263,7 @@ export function init(canvas) {
     renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
   } catch (e) { renderer = null; return false; }
   renderer.outputColorSpace = T.SRGBColorSpace;
-  renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
+  renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
   renderer.shadowMap.enabled = !LOW; renderer.shadowMap.type = T.PCFShadowMap; renderer.shadowMap.autoUpdate = false;
   scene = new T.Scene(); scene.background = new T.Color('#0e161c'); scene.fog = new T.Fog('#0e161c', 100, 1000);
   cam = new T.PerspectiveCamera(FOV, 1, 1, 4000);
@@ -244,7 +271,11 @@ export function init(canvas) {
   sun = new T.DirectionalLight('#fff1d6', 2.3); sun.castShadow = !LOW;
   sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.35;
   scene.add(sun); scene.add(sun.target);
-
+  ASSETS.then(build);
+  return true;
+}
+let built = false;
+function build() {
   buildHeights();
   // 地形
   const pos = new Float32Array(GW * GH * 3), uv = new Float32Array(GW * GH * 2), idx = new Uint32Array((GW - 1) * (GH - 1) * 6);
@@ -259,8 +290,9 @@ export function init(canvas) {
   const tg = new T.BufferGeometry();
   tg.setAttribute('position', new T.BufferAttribute(pos, 3)); tg.setAttribute('uv', new T.BufferAttribute(uv, 2)); tg.setIndex(new T.BufferAttribute(idx, 1));
   tg.computeVertexNormals();
-  texCv = document.createElement('canvas'); texCv.width = 1920; texCv.height = 1200;
-  texCv.getContext('2d').fillStyle = '#8a8a66'; texCv.getContext('2d').fillRect(0, 0, 1920, 1200);
+  texCv = document.createElement('canvas'); texCv.width = PAINT ? PAINT.width : 1920; texCv.height = PAINT ? PAINT.height : 1200;
+  if (LOW && texCv.width > 2048) { texCv.width = 2048; texCv.height = 1280; }
+  texCv.getContext('2d').fillStyle = '#d6cbb0'; texCv.getContext('2d').fillRect(0, 0, texCv.width, texCv.height);
   tex = new T.CanvasTexture(texCv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   // 細紋：平鋪的雜訊凹凸，拉近時地表才不會糊成一片
   const nc = document.createElement('canvas'); nc.width = nc.height = 256;
@@ -273,7 +305,36 @@ export function init(canvas) {
   }
   nx.putImageData(nd, 0, 0);
   const bump = new T.CanvasTexture(nc); bump.wrapS = bump.wrapT = T.RepeatWrapping; bump.repeat.set(96, 60); bump.anisotropy = 4;
-  terrain = new T.Mesh(tg, new T.MeshStandardMaterial({ map: tex, roughness: 0.96, metalness: 0, bumpMap: bump, bumpScale: 1.6 }));
+  const tm = new T.MeshLambertMaterial({ map: tex, bumpMap: bump, bumpScale: 0.8 });
+  tm.onBeforeCompile = sh => {
+    sh.uniforms.uHex = HEXU;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vW; uniform float uHex;
+// 與 region.js 相同的六角格（尖頂、奇數列右移，半徑 2）
+float hexEdge(vec2 p) {
+  const float R = 2.0, HW = 3.4641016, HH = 3.0;
+  float r0 = floor(p.y / HH + 0.5), d1 = 1e9, d2 = 1e9;
+  for (int dr = -1; dr <= 1; dr++) {
+    float r = r0 + float(dr), off = mod(r, 2.0) > 0.5 ? HW * 0.5 : 0.0, q0 = floor((p.x - off) / HW + 0.5);
+    for (int dq = -1; dq <= 1; dq++) {
+      vec2 c = vec2((q0 + float(dq)) * HW + off, r * HH);
+      float d = dot(p - c, p - c);
+      if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+    }
+  }
+  return (d2 - d1) / (2.0 * HW);
+}`).replace('#include <dithering_fragment>', `#include <dithering_fragment>
+// 墨線：地形輪廓（視線掠過山稜處）加深
+float rim = 1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
+gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.16, 0.14, 0.12), smoothstep(0.8, 0.96, rim) * 0.75);
+if (uHex > 0.01 && vW.y > -0.05) {
+  float e = hexEdge(vW.xz);
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.22, 0.18, 0.13), (1.0 - smoothstep(0.03, 0.09, e)) * 0.32 * uHex);
+}`);
+  };
+  terrain = new T.Mesh(tg, tm);
   terrain.receiveShadow = true; terrain.castShadow = false; scene.add(terrain);
   // 沙盤側壁與桌面
   const sk = new Builder();
@@ -283,16 +344,16 @@ export function init(canvas) {
       const ha = Math.max(heightAt(ax, az), SEA_Y), hb = Math.max(heightAt(bx, bz), SEA_Y), y0 = FLOOR_Y - 1.2;
       sk.p.push(ax, ha, az, ax, y0, az, bx, hb, bz, bx, hb, bz, ax, y0, az, bx, y0, bz);
       const nx = z1 - z0, nz = -(x1 - x0), l = Math.hypot(nx, nz) || 1;
-      for (let q = 0; q < 6; q++) { sk.n.push(nx / l, 0, nz / l); sk.c.push(0.2, 0.15, 0.11); }
+      for (let q = 0; q < 6; q++) { sk.n.push(nx / l, 0, nz / l); sk.c.push(0.42, 0.33, 0.24); }
     }
   };
   side(0, MAP_H, MAP_W, MAP_H, 240); side(MAP_W, MAP_H, MAP_W, 0, 150); side(MAP_W, 0, 0, 0, 240); side(0, 0, 0, MAP_H, 150);
   scene.add(new T.Mesh(sk.geo(), new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })));
-  const table = new T.Mesh(new T.PlaneGeometry(6000, 6000), new T.MeshLambertMaterial({ color: '#141c22' }));
+  const table = new T.Mesh(new T.PlaneGeometry(6000, 6000), new T.MeshLambertMaterial({ color: '#5c4a36' }));
   table.rotation.x = -Math.PI / 2; table.position.set(MAP_W / 2, FLOOR_Y - 1.2, MAP_H / 2); table.receiveShadow = true; scene.add(table);
   // 水面
   const wg = new T.PlaneGeometry(MAP_W, MAP_H); wg.rotateX(-Math.PI / 2);
-  water = new T.Mesh(wg, new T.MeshStandardMaterial({ color: '#2c6680', transparent: true, opacity: 0.78, roughness: 0.22, metalness: 0.25 }));
+  water = new T.Mesh(wg, new T.MeshStandardMaterial({ color: '#8eaaa8', transparent: true, opacity: 0.82, roughness: 0.45, metalness: 0.05 }));
   water.position.set(MAP_W / 2, SEA_Y, MAP_H / 2); water.receiveShadow = true; scene.add(water);
   buildRoads();
   // 據點
@@ -311,8 +372,33 @@ export function init(canvas) {
     m.renderOrder = 10; m.visible = false; scene.add(m); return m;
   };
   ringCity = ring('#ffde8c', 0.95); ringArmy = ring('#ffde8c', 0.95); ringHover = ring('#fff2c0', 0.6);
+  buildClouds();
   scheduleTrees();
-  return true;
+  built = true; dirty = true;
+}
+
+// 雲帶：山腰飄著幾片紙白的雲
+let clouds = null;
+function buildClouds() {
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
+  const c = cv.getContext('2d');
+  for (let i = 0; i < 26; i++) {
+    const x = 40 + hash(i, 1, 201) * 176, y = 40 + hash(i, 2, 201) * 48, r = 18 + hash(i, 3, 201) * 30;
+    const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+  }
+  const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace;
+  const mat = new T.MeshBasicMaterial({ map: t, color: '#fbf6ea', transparent: true, opacity: 0.8, depthWrite: false, side: T.DoubleSide });
+  const geo = new T.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2);
+  clouds = new T.Group();
+  for (let y = 6; y < MAP_H; y += 13) for (let x = 6; x < MAP_W; x += 17) {
+    const jx = x + (hash(x, y, 203) - 0.5) * 12, jy = y + (hash(x, y, 204) - 0.5) * 8, h = heightAt(jx, jy);
+    if (h < 3.2 || hash(x, y, 205) > 0.55) continue;
+    const m = new T.Mesh(geo, mat); m.position.set(jx, h * 0.72 + 0.8, jy);
+    const sc = 16 + hash(x, y, 206) * 14; m.scale.set(sc, 1, sc * 0.45); m.rotation.y = (hash(x, y, 207) - 0.5) * 0.6; m.renderOrder = 5;
+    clouds.add(m);
+  }
+  scene.add(clouds);
 }
 
 function buildRoads() {
@@ -372,7 +458,7 @@ function scheduleTrees() {
     if (row < MAP_H) { treeJob = idle(work); return; }
     const cone = new T.ConeGeometry(0.5, 1.5, 6, 1, true); cone.translate(0, 0.75, 0);
     const blob = new T.IcosahedronGeometry(0.62, 0); blob.scale(1, 0.85, 1); blob.translate(0, 0.6, 0);
-    const TINT = [['#2f6b3c', '#3c7a44'], ['#3f7a3a', '#5a8a3e'], ['#5d8f45', '#7a9a4a']];
+    const TINT = [['#3e5f4c', '#4f7058'], ['#4f7356', '#6a8a62'], ['#6f8a5e', '#8a9c6a']];
     const M = new T.Matrix4(), Q = new T.Quaternion(), S = new T.Vector3(), Pv = new T.Vector3(), col = new T.Color(), c2 = new T.Color();
     // 分區建網格：鏡頭外的區塊整塊略過不畫
     const TILE = 48, mat = new T.MeshLambertMaterial({ flatShading: true });
@@ -413,12 +499,16 @@ function seasonTrees(season) {
 // 地表貼圖：底圖＋勢力淡染＋州界，雪線另外補上
 function syncTexture(s) {
   const key = `${s.season}|${s.cities.map(c => c.owner || '-').join(',')}`;
-  if (key === texKey || !reliefReady()) return;
+  if (key === texKey) return;
   texKey = key;
-  const c = texCv.getContext('2d');
+  const c = texCv.getContext('2d'), W = texCv.width, H = texCv.height;
   c.setTransform(1, 0, 0, 1, 0, 0);
-  drawTerrain(c, s, { x: 0, y: 0 }, texCv.width / MAP_W, 0, true);
-  const k = texCv.width / MAP_W, snow = s.season === 3 ? 4.2 : 6.6;
+  if (PAINT) c.drawImage(PAINT, 0, 0, W, H);
+  c.fillStyle = SEASON_WASH[s.season] || 'transparent'; c.fillRect(0, 0, W, H);
+  // 勢力淡染：以「色彩」混合只染色不蓋掉山水筆觸
+  c.globalAlpha = 0.5; c.globalCompositeOperation = 'multiply'; c.drawImage(worldTint(s), 0, 0, W, H);
+  c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+  const k = W / MAP_W, snow = s.season === 3 ? 4.6 : 7.4;
   for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
     const h = HGT[j * GW + i]; if (h < snow) continue;
     c.fillStyle = `rgba(244,246,250,${Math.min(0.85, (h - snow) / 3.5)})`;
@@ -437,6 +527,7 @@ export function setView(V, cw, ch, bl) {
   CW = cw; CH = ch; vz = V.z;
   const cx = V.x + cw / 2 / V.z, cy = V.y + ch / 2 / V.z;
   pitch = (60 - 16 * bl) * RAD;
+  HEXU.value = Math.max(0, Math.min(1, (bl - 0.4) / 0.5));
   dist = (ch / 2) / (Math.tan(FOV / 2 * RAD) * V.z);
   cam.aspect = cw / ch; cam.near = Math.max(0.5, dist * 0.05); cam.far = dist * 8 + 400;
   cam.position.set(cx, dist * Math.sin(pitch), cy + dist * Math.cos(pitch));
@@ -477,7 +568,7 @@ export const armyScale = () => Math.max(2.2, 30 / (2 * vz));
 let dirty = true, lastKey = '', shadowKey = '';
 // 只有畫面內容變了才重畫；部隊行進中則持續重畫
 export function render(s, opts = {}) {
-  if (!renderer) return;
+  if (!renderer || !built) return false;
   const now = opts.t || 0;
   const av = opts.armies || [];
   const anim = av.some(a => a.moving);
@@ -491,9 +582,9 @@ export function render(s, opts = {}) {
   for (const im of trees) im.visible = showTrees;
   seasonTrees(s.season);
   const night = !!opts.night;
-  hemi.intensity = night ? 0.42 : 1.25; hemi.color.set(night ? '#6f86b8' : '#dfe9f2');
-  sun.intensity = night ? 0.5 : 2.3; sun.color.set(night ? '#9db4e6' : '#fff1d6');
-  scene.background.set(night ? '#070b12' : '#0e161c'); scene.fog.color.copy(scene.background);
+  hemi.intensity = night ? 0.5 : 1.7; hemi.color.set(night ? '#6f86b8' : '#f4eedf');
+  sun.intensity = night ? 0.5 : 1.5; sun.color.set(night ? '#9db4e6' : '#fff4e2');
+  scene.background.set(night ? '#141822' : '#cfc3a6'); scene.fog.color.copy(scene.background);
   for (const c of s.cities) {
     const g = nodes.get(c.id); if (!g) continue;
     const k = nodeScale(g.userData.w) * (g.userData.kind === 'city' ? 1 : 0.7);
