@@ -192,6 +192,14 @@ const zMin = () => Math.max(CW / MAP_W, CH / MAP_H);
 let use3d = null;
 const is3d = () => { if (use3d === null) use3d = localStorage.getItem('pxqx.2d') !== '1' && M3.init($('map3d')); return use3d; };
 const cam3 = () => M3.setView(V, CW, CH, regionBlend(V.z, zMin()));
+// 裝置跑不動 3D（連續幾次重畫都很慢）就自動改用 2D 地圖
+let slow3d = 0;
+function guard3d(ms) {
+  slow3d = ms > 180 ? slow3d + 1 : 0;
+  if (slow3d < 4 || !use3d) return;
+  use3d = false; $('map3d').style.display = 'none'; labelsDirty = true;
+  toast('這台裝置的 3D 地圖太慢，已改用 2D 地圖');
+}
 // 螢幕 ↔ 邏輯座標
 function s2l(sx, sy) { if (!is3d()) return [V.x + sx / V.z, V.y + sy / V.z]; cam3(); return M3.unproject(sx, sy); }
 function s2flat(sx, sy) { if (!is3d()) return [V.x + sx / V.z, V.y + sy / V.z]; cam3(); return M3.unprojectFlat(sx, sy); }
@@ -307,7 +315,7 @@ function drawCanvas(t = performance.now()) {
     dpr: DPR, selected: sel, pick: pickMode ? pickMode.set : null, armies: armyViews(), t, night, fx,
     hover: hoverCity, blend: bl, zhou: focusZhou(),
   };
-  if (is3d()) { cam3(); M3.render(S, o); drawOverlay($('map').getContext('2d'), S, V, o, M3); }
+  if (is3d()) { cam3(); const t0 = performance.now(), drew = M3.render(S, o); if (drew) guard3d(performance.now() - t0); drawOverlay($('map').getContext('2d'), S, V, o, M3); }
   else drawInkMap($('map').getContext('2d'), S, V, o);
   drawMapChrome(bl);
 }

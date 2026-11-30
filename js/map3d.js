@@ -6,11 +6,12 @@ import { biomeAt } from './region.js';
 import { drawTerrain, reliefReady } from './terramap.js';
 import { facColor } from './art.js';
 
-const STEP = 0.8;
+const LOW = typeof matchMedia !== 'undefined' && matchMedia('(max-width: 760px), (pointer: coarse)').matches;
+const STEP = LOW ? 1.5 : 1.2;   // 地形網格間距（邏輯單位）
+
 const GW = Math.round(MAP_W / STEP) + 1, GH = Math.round(MAP_H / STEP) + 1;
 const SEA_Y = -0.12, FLOOR_Y = -1.3;
 const FOV = 30, RAD = Math.PI / 180;
-const LOW = typeof matchMedia !== 'undefined' && matchMedia('(max-width: 760px), (pointer: coarse)').matches;
 
 let renderer, scene, cam, sun, hemi, terrain, water, texCv, tex, texKey = '';
 let HGT = null, RIV = null;
@@ -191,11 +192,16 @@ function portGeo(id) {
   }
   return { geo: b.geo(), flag: [1.3, 2.1, -0.9], w: 3.8 };
 }
+let SHARED = null;
 function flagMesh(mat) {
   const g = new T.Group();
-  const pole = new T.Mesh(new T.BoxGeometry(0.06, 1.5, 0.06), new T.MeshLambertMaterial({ color: '#2a1d12' })); pole.position.y = 0.75; g.add(pole);
-  const cloth = new T.PlaneGeometry(0.95, 0.6, 6, 1); cloth.translate(0.5, 1.2, 0);
-  const f = new T.Mesh(cloth, mat); g.add(f); g.userData.cloth = f;
+  // 幾何與旗桿材質全場共用，移除部隊時就沒有需要釋放的 GPU 資源
+  if (!SHARED) {
+    const cloth = new T.PlaneGeometry(0.95, 0.6, 6, 1); cloth.translate(0.5, 1.2, 0);
+    SHARED = { pole: new T.BoxGeometry(0.06, 1.5, 0.06), poleMat: new T.MeshLambertMaterial({ color: '#2a1d12' }), cloth, base: new T.CylinderGeometry(1.0, 1.08, 0.1, 24), body: stdMat() };
+  }
+  const pole = new T.Mesh(SHARED.pole, SHARED.poleMat); pole.position.y = 0.75; g.add(pole);
+  const f = new T.Mesh(SHARED.cloth, mat); g.add(f); g.userData.cloth = f;
   return g;
 }
 function facMat(fid) {
@@ -231,12 +237,12 @@ export function init(canvas) {
   } catch (e) { renderer = null; return false; }
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
-  renderer.shadowMap.enabled = !LOW; renderer.shadowMap.type = T.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = !LOW; renderer.shadowMap.type = T.PCFShadowMap; renderer.shadowMap.autoUpdate = false;
   scene = new T.Scene(); scene.background = new T.Color('#0e161c'); scene.fog = new T.Fog('#0e161c', 100, 1000);
   cam = new T.PerspectiveCamera(FOV, 1, 1, 4000);
   hemi = new T.HemisphereLight('#dfe9f2', '#6b5a44', 1.25); scene.add(hemi);
   sun = new T.DirectionalLight('#fff1d6', 2.3); sun.castShadow = !LOW;
-  sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.35;
+  sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.35;
   scene.add(sun); scene.add(sun.target);
 
   buildHeights();
@@ -268,7 +274,7 @@ export function init(canvas) {
   nx.putImageData(nd, 0, 0);
   const bump = new T.CanvasTexture(nc); bump.wrapS = bump.wrapT = T.RepeatWrapping; bump.repeat.set(96, 60); bump.anisotropy = 4;
   terrain = new T.Mesh(tg, new T.MeshStandardMaterial({ map: tex, roughness: 0.96, metalness: 0, bumpMap: bump, bumpScale: 1.6 }));
-  terrain.receiveShadow = true; terrain.castShadow = true; scene.add(terrain);
+  terrain.receiveShadow = true; terrain.castShadow = false; scene.add(terrain);
   // 沙盤側壁與桌面
   const sk = new Builder();
   const side = (x0, z0, x1, z1, n) => {
@@ -368,18 +374,25 @@ function scheduleTrees() {
     const blob = new T.IcosahedronGeometry(0.62, 0); blob.scale(1, 0.85, 1); blob.translate(0, 0.6, 0);
     const TINT = [['#2f6b3c', '#3c7a44'], ['#3f7a3a', '#5a8a3e'], ['#5d8f45', '#7a9a4a']];
     const M = new T.Matrix4(), Q = new T.Quaternion(), S = new T.Vector3(), Pv = new T.Vector3(), col = new T.Color(), c2 = new T.Color();
+    // 分區建網格：鏡頭外的區塊整塊略過不畫
+    const TILE = 48, mat = new T.MeshLambertMaterial({ flatShading: true });
     [cone, blob].forEach((g, t) => {
-      const L = list[t]; if (!L.length) return;
-      const im = new T.InstancedMesh(g, new T.MeshLambertMaterial({ flatShading: true }), L.length);
+      const tiles = new Map();
+      for (const e of list[t]) { const k = Math.floor(e[0] / TILE) + ',' + Math.floor(e[2] / TILE); if (!tiles.has(k)) tiles.set(k, []); tiles.get(k).push(e); }
+      for (const L of tiles.values()) {
+      const im = new T.InstancedMesh(g, mat, L.length);
       L.forEach(([x, h, y, s, kind, r], i) => {
         Q.setFromAxisAngle(v3.set(0, 1, 0), r * 6.28); S.set(s, s * (t ? 1 : 0.9 + r * 0.5), s); Pv.set(x, h - 0.05, y);
         M.compose(Pv, Q, S); im.setMatrixAt(i, M);
         col.set(TINT[kind][0]).lerp(c2.set(TINT[kind][1]), r); if (!t) col.multiplyScalar(0.82);
         im.setColorAt(i, col);
       });
-      im.castShadow = !LOW; im.receiveShadow = false; im.userData.base = im.instanceColor.array.slice();
+      im.castShadow = false; im.receiveShadow = false; im.userData.base = im.instanceColor.array.slice();
+      im.userData.conifer = !t; im.computeBoundingSphere();
       scene.add(im); trees.push(im);
+      }
     });
+    dirty = true;
     treeSeason = -1;
   };
   treeJob = idle(work);
@@ -390,8 +403,8 @@ function seasonTrees(season) {
   if (season === treeSeason || !trees.length) return;
   treeSeason = season;
   const k = SEASON_TREE[season] || [1, 1, 1];
-  trees.forEach((im, t) => {
-    const a = im.instanceColor.array, b = im.userData.base, w = t ? 1 : 0.3;      // 針葉林四季變化小
+  trees.forEach(im => {
+    const a = im.instanceColor.array, b = im.userData.base, w = im.userData.conifer ? 0.3 : 1;      // 針葉林四季變化小
     for (let i = 0; i < a.length; i += 3) for (let q = 0; q < 3; q++) a[i + q] = b[i + q] * (1 + (k[q] - 1) * w);
     im.instanceColor.needsUpdate = true;
   });
@@ -411,13 +424,13 @@ function syncTexture(s) {
     c.fillStyle = `rgba(244,246,250,${Math.min(0.85, (h - snow) / 3.5)})`;
     c.fillRect((i - 0.5) * STEP * k, (j - 0.5) * STEP * k, STEP * k + 0.5, STEP * k + 0.5);
   }
-  tex.needsUpdate = true;
+  tex.needsUpdate = true; dirty = true;
 }
 
 // ---------- 視角與投影 ----------
 export function resize(cw, ch, dpr) {
   if (!renderer) return;
-  renderer.setPixelRatio(LOW ? Math.min(dpr, 1.5) : dpr); renderer.setSize(cw, ch, false);
+  renderer.setPixelRatio(LOW ? Math.min(dpr, 1.5) : Math.min(dpr, 1.5)); renderer.setSize(cw, ch, false); dirty = true;
 }
 export function setView(V, cw, ch, bl) {
   if (!renderer) return;
@@ -461,10 +474,22 @@ export const nodeScale = (w = 4.5) => Math.max(1.35, 22 / (w * vz));
 export const armyScale = () => Math.max(2.2, 30 / (2 * vz));
 
 // ---------- 每幀 ----------
+let dirty = true, lastKey = '', shadowKey = '';
+// 只有畫面內容變了才重畫；部隊行進中則持續重畫
 export function render(s, opts = {}) {
   if (!renderer) return;
   const now = opts.t || 0;
-  syncTexture(s); seasonTrees(s.season);
+  const av = opts.armies || [];
+  const anim = av.some(a => a.moving);
+  const key = [cam.position.x.toFixed(2), cam.position.y.toFixed(2), cam.position.z.toFixed(2), CW, CH, opts.selected, opts.hover, opts.night ? 1 : 0, s.season, texKey,
+    av.map(a => `${a.id}:${a.x.toFixed(2)},${a.y.toFixed(2)},${a.sel ? 1 : 0}${a.hover ? 1 : 0}${a.fid}`).join(';'), s.cities.map(c => c.owner || '-').join('')].join('|');
+  syncTexture(s);
+  if (!dirty && !anim && key === lastKey) return false;
+  dirty = false; lastKey = key;
+  // 樹在遠景時太小，乾脆不畫
+  const showTrees = vz * pitchSin() > 2.4;
+  for (const im of trees) im.visible = showTrees;
+  seasonTrees(s.season);
   const night = !!opts.night;
   hemi.intensity = night ? 0.42 : 1.25; hemi.color.set(night ? '#6f86b8' : '#dfe9f2');
   sun.intensity = night ? 0.5 : 2.3; sun.color.set(night ? '#9db4e6' : '#fff1d6');
@@ -492,9 +517,9 @@ export function render(s, opts = {}) {
     let g = armies.get(a.id);
     if (!g) {
       g = new T.Group();
-      const body = new T.Mesh(armyGeo(), stdMat()); body.castShadow = true; g.add(body);
-      const base = new T.Mesh(new T.CylinderGeometry(1.0, 1.08, 0.1, 24), facMat(a.fid)); base.position.y = 0.02; base.receiveShadow = true; g.add(base);
-      const fl = flagMesh(facMat(a.fid)); fl.position.set(-0.28, 0, -0.1); fl.scale.set(1.25, 1.5, 1.25); g.add(fl);
+      const fl = flagMesh(facMat(a.fid));
+      const body = new T.Mesh(armyGeo(), SHARED.body); body.castShadow = true; g.add(body);
+      const base = new T.Mesh(SHARED.base, facMat(a.fid)); base.position.y = 0.02; base.receiveShadow = true; g.add(base); fl.position.set(-0.28, 0, -0.1); fl.scale.set(1.25, 1.5, 1.25); g.add(fl);
       g.userData = { base, fl, face: 0 };
       scene.add(g); armies.set(a.id, g);
     }
@@ -509,6 +534,10 @@ export function render(s, opts = {}) {
     else if (a.hover) place(ringHover, a.x, a.y, 1.4 * ak);
   }
   for (const [id, g] of armies) if (!alive.has(id)) { scene.remove(g); armies.delete(id); }
+  // 陰影只在鏡頭或部隊位置改變時重算
+  const sk = key.split('|').slice(0, 5).join('|') + av.length + (anim ? now : '');
+  if (sk !== shadowKey) { shadowKey = sk; renderer.shadowMap.needsUpdate = true; }
   renderer.render(scene, cam);
+  return true;
 }
 export const stats = () => ({ job: treeJob, trees: trees.map(t => t.count), tri: renderer ? renderer.info.render.triangles : 0, calls: renderer ? renderer.info.render.calls : 0 });
