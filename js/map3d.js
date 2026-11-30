@@ -1,0 +1,514 @@
+// 3D 地圖：立體地形、城池關港模型、樹林、部隊。座標：X = 邏輯 x，Z = 邏輯 y，Y = 高度。
+import * as T from './vendor/three.module.min.js';
+import { CITIES, EDGES, MAP_W, MAP_H } from './data.js';
+import { elevation, isSea, riverPaths, LAKES, hash } from './geo.js';
+import { biomeAt } from './region.js';
+import { drawTerrain, reliefReady } from './terramap.js';
+import { facColor } from './art.js';
+
+const STEP = 0.8;
+const GW = Math.round(MAP_W / STEP) + 1, GH = Math.round(MAP_H / STEP) + 1;
+const SEA_Y = -0.12, FLOOR_Y = -1.3;
+const FOV = 30, RAD = Math.PI / 180;
+const LOW = typeof matchMedia !== 'undefined' && matchMedia('(max-width: 760px), (pointer: coarse)').matches;
+
+let renderer, scene, cam, sun, hemi, terrain, water, texCv, tex, texKey = '';
+let HGT = null, RIV = null;
+let CW = 1, CH = 1, pitch = 58 * RAD, dist = 100, vz = 3;
+let trees = [], treeJob = null;
+const nodes = new Map(), armies = new Map(), facMats = new Map();
+let ringCity, ringArmy, ringHover;
+const v3 = new T.Vector3();
+
+export const active = () => !!renderer;
+export const pitchSin = () => Math.sin(pitch);
+
+// ---------- 高度場 ----------
+function buildHeights() {
+  const n = GW * GH, sea = new Float32Array(n), riv = new Float32Array(n), h = new Float32Array(n);
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) sea[j * GW + i] = isSea(i * STEP, j * STEP) ? 1 : 0;
+  // 河湖遮罩：畫在小畫布上再讀回
+  const cv = document.createElement('canvas'); cv.width = GW; cv.height = GH;
+  const c = cv.getContext('2d'); c.scale(1 / STEP, 1 / STEP); c.lineCap = c.lineJoin = 'round'; c.strokeStyle = c.fillStyle = '#fff';
+  for (const r of riverPaths) { c.lineWidth = r.w * 0.42 + 0.7; c.beginPath(); r.pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); }
+  for (const L of LAKES) { c.beginPath(); c.ellipse(L.x[0], L.x[1], L.rx, L.ry, 0, 0, 7); c.fill(); }
+  const px = c.getImageData(0, 0, GW, GH).data;
+  for (let k = 0; k < n; k++) riv[k] = px[k * 4] / 255;
+  const blur = (a, rad) => {
+    const t = new Float32Array(n);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) { let s = 0, m = 0; for (let d = -rad; d <= rad; d++) { const x = i + d; if (x >= 0 && x < GW) { s += a[j * GW + x]; m++; } } t[j * GW + i] = s / m; }
+      for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) { let s = 0, m = 0; for (let d = -rad; d <= rad; d++) { const y = j + d; if (y >= 0 && y < GH) { s += t[y * GW + i]; m++; } } a[j * GW + i] = s / m; }
+    }
+  };
+  blur(sea, 2); blur(riv, 1);
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+    const k = j * GW + i, e = elevation(i * STEP, j * STEP);
+    let y = 0.28 + 8.5 * Math.pow(Math.max(0, e - 0.12), 1.45);
+    const m = Math.min(1, riv[k] * 1.4);
+    y += (Math.max(-0.4, y - 2.6) - y) * m;
+    const s = sea[k], t = Math.max(0, Math.min(1, (s - 0.25) / 0.5)), ss = t * t * (3 - 2 * t);
+    h[k] = y + (FLOOR_Y + 0.1 - y) * ss;
+  }
+  blur(h, 1);
+  // 據點周圍整平，模型才不會懸空或陷入山坡
+  for (const ct of CITIES) {
+    const ci = Math.round(ct.x / STEP), cj = Math.round(ct.y / STEP), R = 4.6 / STEP | 0;
+    const hc = Math.max(0.22, h[cj * GW + ci]);
+    for (let j = cj - R; j <= cj + R; j++) for (let i = ci - R; i <= ci + R; i++) {
+      if (i < 0 || j < 0 || i >= GW || j >= GH) continue;
+      const d = Math.hypot(i * STEP - ct.x, j * STEP - ct.y), w = Math.max(0, Math.min(1, (4.4 - d) / 2));
+      const k = j * GW + i; if (ct.kind === 'port' && h[k] < 0) continue;
+      h[k] += (hc - h[k]) * w * w * (3 - 2 * w);
+    }
+  }
+  HGT = h; RIV = riv;
+}
+export function heightAt(x, y) {
+  if (!HGT) return 0;
+  const fx = Math.max(0, Math.min(GW - 1.001, x / STEP)), fy = Math.max(0, Math.min(GH - 1.001, y / STEP));
+  const i = fx | 0, j = fy | 0, u = fx - i, v = fy - j, k = j * GW + i;
+  return (HGT[k] * (1 - u) + HGT[k + 1] * u) * (1 - v) + (HGT[k + GW] * (1 - u) + HGT[k + GW + 1] * u) * v;
+}
+const groundAt = (x, y) => Math.max(SEA_Y, heightAt(x, y));
+
+// ---------- 幾何小工具：合併成單一網格（頂點色） ----------
+class Builder {
+  constructor() { this.p = []; this.n = []; this.c = []; }
+  add(geo, color, m) {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    if (m) g.applyMatrix4(m);
+    const col = new T.Color(color);
+    const P = g.attributes.position.array, N = g.attributes.normal.array;
+    for (let i = 0; i < P.length; i += 3) { this.p.push(P[i], P[i + 1], P[i + 2]); this.n.push(N[i], N[i + 1], N[i + 2]); this.c.push(col.r, col.g, col.b); }
+    return this;
+  }
+  box(w, h, d, x, y, z, color, ry = 0) {
+    const m = new T.Matrix4().makeRotationY(ry); m.setPosition(x, y + h / 2, z);
+    return this.add(new T.BoxGeometry(w, h, d), color, m);
+  }
+  // 四坡屋頂
+  roof(w, h, d, x, y, z, color, ry = 0) {
+    const g = new T.ConeGeometry(Math.SQRT1_2, h, 4, 1); g.rotateY(Math.PI / 4); g.scale(w, 1, d);
+    const m = new T.Matrix4().makeRotationY(ry); m.setPosition(x, y + h / 2, z);
+    return this.add(g, color, m);
+  }
+  blob(r, x, y, z, color, sy = 1) {
+    const g = new T.IcosahedronGeometry(r, 0); g.scale(1, sy, 1);
+    return this.add(g, color, new T.Matrix4().makeTranslation(x, y, z));
+  }
+  cyl(r, h, x, y, z, color, seg = 12) { return this.add(new T.CylinderGeometry(r, r, h, seg), color, new T.Matrix4().makeTranslation(x, y + h / 2, z)); }
+  geo() {
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.Float32BufferAttribute(this.p, 3));
+    g.setAttribute('normal', new T.Float32BufferAttribute(this.n, 3));
+    g.setAttribute('color', new T.Float32BufferAttribute(this.c, 3));
+    return g;
+  }
+}
+const C = { wall: '#a8957a', wallTop: '#c4b190', wallDk: '#7d6c55', tile: '#34343a', tileLt: '#4a4a52', red: '#8e3122', redDk: '#6a2218', plaster: '#d6cab0', wood: '#6b4a2c', woodDk: '#4a321e', earth: '#8f7b5a', stone: '#8a8072', stoneDk: '#655c50', gold: '#c9a35a', sail: '#e6dcc2' };
+
+function crenels(b, x0, z0, x1, z1, y, step = 0.42) {
+  const len = Math.hypot(x1 - x0, z1 - z0), n = Math.max(2, Math.round(len / step));
+  for (let i = 0; i <= n; i += 1) { const t = i / n; b.box(0.2, 0.16, 0.2, x0 + (x1 - x0) * t, y, z0 + (z1 - z0) * t, C.wallTop); }
+}
+// 兩層樓閣（城門樓、宮殿共用）
+function hall(b, x, y, z, w, d, tiers = 1) {
+  let yy = y, ww = w, dd = d;
+  for (let t = 0; t < tiers; t++) {
+    b.box(ww, 0.42, dd, x, yy, z, C.red);
+    b.box(ww * 0.86, 0.1, dd * 1.04, x, yy + 0.16, z, C.plaster);
+    b.roof(ww * 1.5, 0.16, dd * 1.6, x, yy + 0.42, z, C.tileLt);
+    b.roof(ww * 1.22, 0.46, dd * 1.26, x, yy + 0.46, z, C.tile);
+    yy += 0.6; ww *= 0.7; dd *= 0.7;
+  }
+  b.box(0.08, 0.14, 0.08, x, yy + 0.24, z, C.gold);
+}
+function townGeo(size, id) {
+  const b = new Builder();
+  const W = size === '大' ? 5.4 : size === '中' ? 4.5 : 3.7, D = W * 0.82, wh = size === '小' ? 0.62 : 0.78, th = 0.3;
+  b.box(W + 0.7, 0.1, D + 0.7, 0, -0.04, 0, C.earth);
+  b.box(W - 0.2, 0.06, D - 0.2, 0, 0.06, 0, '#a08c68');
+  // 城牆
+  b.box(W, wh, th, 0, 0, -D / 2, C.wall); b.box(W, wh, th, 0, 0, D / 2, C.wall);
+  b.box(th, wh, D, -W / 2, 0, 0, C.wall); b.box(th, wh, D, W / 2, 0, 0, C.wall);
+  crenels(b, -W / 2, D / 2 + 0.05, W / 2, D / 2 + 0.05, wh); crenels(b, -W / 2, -D / 2 - 0.05, W / 2, -D / 2 - 0.05, wh);
+  crenels(b, -W / 2 - 0.05, -D / 2, -W / 2 - 0.05, D / 2, wh); crenels(b, W / 2 + 0.05, -D / 2, W / 2 + 0.05, D / 2, wh);
+  // 角樓
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const x = sx * W / 2, z = sz * D / 2;
+    b.box(0.62, wh + 0.3, 0.62, x, 0, z, C.wallDk);
+    b.box(0.5, 0.26, 0.5, x, wh + 0.3, z, C.red);
+    b.roof(0.95, 0.36, 0.95, x, wh + 0.56, z, C.tile);
+  }
+  // 南門樓與門洞
+  b.box(1.3, wh + 0.14, th + 0.3, 0, 0, D / 2, C.wallDk);
+  b.box(0.44, 0.5, th + 0.34, 0, 0, D / 2, '#1d1712');
+  hall(b, 0, wh + 0.14, D / 2, 1.0, 0.42, size === '大' ? 2 : 1);
+  if (size !== '小') { b.box(0.9, wh + 0.1, th + 0.2, 0, 0, -D / 2, C.wallDk); hall(b, 0, wh + 0.1, -D / 2, 0.7, 0.36, 1); }
+  // 民居
+  const nh = size === '大' ? 12 : size === '中' ? 8 : 5;
+  for (let k = 0; k < nh; k++) {
+    const hx = (hash(k, id, 3) - 0.5) * (W - 1.4), hz = (hash(k, id, 4) - 0.5) * (D - 1.3);
+    if (Math.abs(hx) < 1.0 && Math.abs(hz) < 0.8) continue;
+    const hw = 0.5 + hash(k, id, 5) * 0.3, ry = hash(k, id, 6) > 0.5 ? 0 : Math.PI / 2;
+    b.box(hw, 0.26, 0.36, hx, 0.08, hz, C.plaster, ry);
+    b.roof(hw * 1.25, 0.24, 0.5, hx, 0.34, hz, hash(k, id, 7) > 0.5 ? C.tile : C.tileLt, ry);
+  }
+  // 府衙／宮殿
+  b.box(1.7, 0.16, 1.2, 0, 0.08, -0.1, C.stone);
+  hall(b, 0, 0.24, -0.1, size === '大' ? 1.25 : 1.0, 0.7, size === '大' ? 3 : size === '中' ? 2 : 1);
+  return { geo: b.geo(), flag: [W / 2 - 0.2, wh + 0.9, D / 2], w: W };
+}
+function passGeo(id) {
+  const b = new Builder();
+  b.box(5.0, 1.3, 0.6, 0, 0, 0, C.stone);
+  crenels(b, -2.5, 0.22, 2.5, 0.22, 1.3, 0.4); crenels(b, -2.5, -0.22, 2.5, -0.22, 1.3, 0.4);
+  b.box(0.6, 0.8, 0.66, 0, 0, 0, '#1d1712');
+  b.box(1.5, 0.2, 0.9, 0, 1.3, 0, C.stoneDk);
+  hall(b, 0, 1.5, 0, 1.15, 0.56, 2);
+  for (const sx of [-1, 1]) {
+    b.box(0.7, 1.7, 0.8, sx * 2.5, 0, 0, C.stoneDk); b.roof(1.0, 0.36, 1.1, sx * 2.5, 1.7, 0, C.tile);
+    // 兩側山崖
+    for (let k = 0; k < 4; k++) b.blob(1.0 + hash(k, id, 11) * 0.9, sx * (3.6 + k * 0.9), 0.5 + hash(k, id, 12) * 0.8, (hash(k, id, 13) - 0.5) * 1.6, k % 2 ? '#7b705f' : '#8d826f', 1.5);
+  }
+  return { geo: b.geo(), flag: [0.9, 2.7, 0], w: 5 };
+}
+function portGeo(id) {
+  const b = new Builder();
+  b.box(3.6, 0.16, 1.6, 0, 0, -0.9, C.earth);
+  // 棧橋與木樁
+  b.box(0.7, 0.1, 2.6, -0.6, 0.12, 0.9, C.wood); b.box(2.2, 0.1, 0.6, 0.2, 0.12, 0.3, C.wood);
+  for (let k = 0; k < 6; k++) b.box(0.1, 0.5, 0.1, -0.6 + (k % 2 ? 0.34 : -0.34), -0.2, -0.1 + (k >> 1) * 1.0, C.woodDk);
+  // 倉房與望樓
+  b.box(1.1, 0.4, 0.7, -1.0, 0.16, -1.0, C.plaster); b.roof(1.4, 0.36, 1.0, -1.0, 0.56, -1.0, C.tile);
+  b.box(0.8, 0.36, 0.6, 0.3, 0.16, -1.1, C.plaster); b.roof(1.05, 0.3, 0.85, 0.3, 0.52, -1.1, C.tileLt);
+  b.box(0.42, 1.2, 0.42, 1.3, 0.16, -0.9, C.wood); b.box(0.6, 0.24, 0.6, 1.3, 1.36, -0.9, C.red); b.roof(0.9, 0.34, 0.9, 1.3, 1.6, -0.9, C.tile);
+  // 船
+  for (const [x, z, ry] of [[0.9, 1.3, 0.3], [-1.7, 1.6, -0.5]]) {
+    b.box(1.3, 0.2, 0.42, x, -0.02, z, C.woodDk, ry); b.box(0.5, 0.2, 0.34, x, 0.16, z, C.wood, ry);
+    b.box(0.05, 1.0, 0.05, x, 0.16, z, C.woodDk); b.box(0.04, 0.62, 0.7, x, 0.5, z, C.sail, ry);
+  }
+  return { geo: b.geo(), flag: [1.3, 2.1, -0.9], w: 3.8 };
+}
+function flagMesh(mat) {
+  const g = new T.Group();
+  const pole = new T.Mesh(new T.BoxGeometry(0.06, 1.5, 0.06), new T.MeshLambertMaterial({ color: '#2a1d12' })); pole.position.y = 0.75; g.add(pole);
+  const cloth = new T.PlaneGeometry(0.95, 0.6, 6, 1); cloth.translate(0.5, 1.2, 0);
+  const f = new T.Mesh(cloth, mat); g.add(f); g.userData.cloth = f;
+  return g;
+}
+function facMat(fid) {
+  const col = fid ? facColor(fid) : '#9a9080';
+  if (!facMats.has(col)) facMats.set(col, new T.MeshLambertMaterial({ color: col, side: T.DoubleSide, emissive: col, emissiveIntensity: 0.18 }));
+  return facMats.get(col);
+}
+// 部隊：騎馬主將＋步卒，底座與大旗用勢力色
+let ARMY_GEO = null;
+function armyGeo() {
+  if (ARMY_GEO) return ARMY_GEO;
+  const b = new Builder();
+  const man = (x, z, s = 1) => {
+    b.box(0.2 * s, 0.34 * s, 0.14 * s, x, 0.2 * s, z, '#4c4a50'); b.box(0.08 * s, 0.2 * s, 0.1 * s, x - 0.05 * s, 0, z, '#2c2a2c'); b.box(0.08 * s, 0.2 * s, 0.1 * s, x + 0.05 * s, 0, z, '#2c2a2c');
+    b.box(0.13 * s, 0.13 * s, 0.13 * s, x, 0.54 * s, z, '#d8b48e'); b.roof(0.2 * s, 0.1 * s, 0.2 * s, x, 0.66 * s, z, '#2a2a2c');
+    b.box(0.03, 0.95 * s, 0.03, x + 0.14 * s, 0.05, z, '#3a2a1a'); b.roof(0.07, 0.14, 0.07, x + 0.14 * s, 0.98 * s, z, '#c8c8cc');
+  };
+  for (const [x, z] of [[-0.5, 0.42], [0, 0.5], [0.5, 0.42], [-0.6, -0.42], [0.55, -0.45], [-0.1, -0.6]]) man(x, z);
+  // 馬與主將
+  b.box(0.24, 0.26, 0.66, 0, 0.3, 0, '#5a3d28'); b.box(0.16, 0.3, 0.18, 0, 0.5, 0.36, '#5a3d28'); b.box(0.14, 0.14, 0.26, 0, 0.74, 0.46, '#4a3020');
+  for (const [x, z] of [[-0.08, 0.26], [0.08, 0.26], [-0.08, -0.26], [0.08, -0.26]]) b.box(0.07, 0.32, 0.07, x, 0, z, '#3e2a1c');
+  b.box(0.22, 0.34, 0.16, 0, 0.56, -0.04, '#6a2a22'); b.box(0.14, 0.14, 0.14, 0, 0.9, -0.04, '#d8b48e'); b.roof(0.22, 0.14, 0.22, 0, 1.04, -0.04, '#b8963c');
+  ARMY_GEO = b.geo();
+  return ARMY_GEO;
+}
+const stdMat = () => new T.MeshLambertMaterial({ vertexColors: true });
+
+// ---------- 建場景 ----------
+export function init(canvas) {
+  if (renderer) return true;
+  try {
+    renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+  } catch (e) { renderer = null; return false; }
+  renderer.outputColorSpace = T.SRGBColorSpace;
+  renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
+  renderer.shadowMap.enabled = !LOW; renderer.shadowMap.type = T.PCFSoftShadowMap;
+  scene = new T.Scene(); scene.background = new T.Color('#0e161c'); scene.fog = new T.Fog('#0e161c', 100, 1000);
+  cam = new T.PerspectiveCamera(FOV, 1, 1, 4000);
+  hemi = new T.HemisphereLight('#dfe9f2', '#6b5a44', 1.25); scene.add(hemi);
+  sun = new T.DirectionalLight('#fff1d6', 2.3); sun.castShadow = !LOW;
+  sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.35;
+  scene.add(sun); scene.add(sun.target);
+
+  buildHeights();
+  // 地形
+  const pos = new Float32Array(GW * GH * 3), uv = new Float32Array(GW * GH * 2), idx = new Uint32Array((GW - 1) * (GH - 1) * 6);
+  for (let j = 0, k = 0; j < GH; j++) for (let i = 0; i < GW; i++, k++) {
+    pos[k * 3] = i * STEP; pos[k * 3 + 1] = HGT[k]; pos[k * 3 + 2] = j * STEP;
+    uv[k * 2] = i / (GW - 1); uv[k * 2 + 1] = 1 - j / (GH - 1);
+  }
+  for (let j = 0, q = 0; j < GH - 1; j++) for (let i = 0; i < GW - 1; i++) {
+    const a = j * GW + i, b = a + 1, c = a + GW, d = c + 1;
+    idx[q++] = a; idx[q++] = c; idx[q++] = b; idx[q++] = b; idx[q++] = c; idx[q++] = d;
+  }
+  const tg = new T.BufferGeometry();
+  tg.setAttribute('position', new T.BufferAttribute(pos, 3)); tg.setAttribute('uv', new T.BufferAttribute(uv, 2)); tg.setIndex(new T.BufferAttribute(idx, 1));
+  tg.computeVertexNormals();
+  texCv = document.createElement('canvas'); texCv.width = 1920; texCv.height = 1200;
+  texCv.getContext('2d').fillStyle = '#8a8a66'; texCv.getContext('2d').fillRect(0, 0, 1920, 1200);
+  tex = new T.CanvasTexture(texCv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  // 細紋：平鋪的雜訊凹凸，拉近時地表才不會糊成一片
+  const nc = document.createElement('canvas'); nc.width = nc.height = 256;
+  const nx = nc.getContext('2d'), nd = nx.createImageData(256, 256);
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+    const w = (f, sd) => { const fx = x / 256 * f, fy = y / 256 * f, i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, su = u * u * (3 - 2 * u), sv = v * v * (3 - 2 * v);
+      const g = (a, b) => hash(((a % f) + f) % f, ((b % f) + f) % f, sd); return (g(i, j) * (1 - su) + g(i + 1, j) * su) * (1 - sv) + (g(i, j + 1) * (1 - su) + g(i + 1, j + 1) * su) * sv; };
+    const vv = (w(8, 3) * 0.45 + w(24, 5) * 0.3 + w(64, 9) * 0.25) * 255;
+    nd.data.set([vv, vv, vv, 255], (y * 256 + x) * 4);
+  }
+  nx.putImageData(nd, 0, 0);
+  const bump = new T.CanvasTexture(nc); bump.wrapS = bump.wrapT = T.RepeatWrapping; bump.repeat.set(96, 60); bump.anisotropy = 4;
+  terrain = new T.Mesh(tg, new T.MeshStandardMaterial({ map: tex, roughness: 0.96, metalness: 0, bumpMap: bump, bumpScale: 1.6 }));
+  terrain.receiveShadow = true; terrain.castShadow = true; scene.add(terrain);
+  // 沙盤側壁與桌面
+  const sk = new Builder();
+  const side = (x0, z0, x1, z1, n) => {
+    for (let s = 0; s < n; s++) {
+      const ax = x0 + (x1 - x0) * s / n, az = z0 + (z1 - z0) * s / n, bx = x0 + (x1 - x0) * (s + 1) / n, bz = z0 + (z1 - z0) * (s + 1) / n;
+      const ha = Math.max(heightAt(ax, az), SEA_Y), hb = Math.max(heightAt(bx, bz), SEA_Y), y0 = FLOOR_Y - 1.2;
+      sk.p.push(ax, ha, az, ax, y0, az, bx, hb, bz, bx, hb, bz, ax, y0, az, bx, y0, bz);
+      const nx = z1 - z0, nz = -(x1 - x0), l = Math.hypot(nx, nz) || 1;
+      for (let q = 0; q < 6; q++) { sk.n.push(nx / l, 0, nz / l); sk.c.push(0.2, 0.15, 0.11); }
+    }
+  };
+  side(0, MAP_H, MAP_W, MAP_H, 240); side(MAP_W, MAP_H, MAP_W, 0, 150); side(MAP_W, 0, 0, 0, 240); side(0, 0, 0, MAP_H, 150);
+  scene.add(new T.Mesh(sk.geo(), new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })));
+  const table = new T.Mesh(new T.PlaneGeometry(6000, 6000), new T.MeshLambertMaterial({ color: '#141c22' }));
+  table.rotation.x = -Math.PI / 2; table.position.set(MAP_W / 2, FLOOR_Y - 1.2, MAP_H / 2); table.receiveShadow = true; scene.add(table);
+  // 水面
+  const wg = new T.PlaneGeometry(MAP_W, MAP_H); wg.rotateX(-Math.PI / 2);
+  water = new T.Mesh(wg, new T.MeshStandardMaterial({ color: '#2c6680', transparent: true, opacity: 0.78, roughness: 0.22, metalness: 0.25 }));
+  water.position.set(MAP_W / 2, SEA_Y, MAP_H / 2); water.receiveShadow = true; scene.add(water);
+  buildRoads();
+  // 據點
+  for (const c of CITIES) {
+    const m = c.kind === 'pass' ? passGeo(c.id) : c.kind === 'port' ? portGeo(c.id) : townGeo(c.size, c.id);
+    const g = new T.Group(), mesh = new T.Mesh(m.geo, stdMat());
+    mesh.castShadow = mesh.receiveShadow = true; g.add(mesh);
+    const fl = flagMesh(facMat(null)); fl.position.set(...m.flag); fl.scale.setScalar(c.kind === 'city' ? 1.1 : 0.9); g.add(fl);
+    g.position.set(c.x, Math.max(heightAt(c.x, c.y), c.kind === 'port' ? 0.1 : 0.2), c.y);
+    g.userData = { flag: fl, w: m.w, kind: c.kind };
+    scene.add(g); nodes.set(c.id, g);
+  }
+  const ring = (col, op) => {
+    const g = new T.RingGeometry(0.9, 1, 64); g.rotateX(-Math.PI / 2);
+    const m = new T.Mesh(g, new T.MeshBasicMaterial({ color: col, transparent: true, opacity: op, depthTest: false, side: T.DoubleSide }));
+    m.renderOrder = 10; m.visible = false; scene.add(m); return m;
+  };
+  ringCity = ring('#ffde8c', 0.95); ringArmy = ring('#ffde8c', 0.95); ringHover = ring('#fff2c0', 0.6);
+  scheduleTrees();
+  return true;
+}
+
+function buildRoads() {
+  const b = { p: [], c: [], i: [] };
+  const strip = (pts, hw, col, lift, dash) => {
+    for (let k = 0; k < pts.length - 1; k++) {
+      if (dash && k % 5 > 2) continue;
+      const [ax, az] = pts[k], [bx, bz] = pts[k + 1];
+      let nx = -(bz - az), nz = bx - ax; const l = Math.hypot(nx, nz) || 1; nx = nx / l * hw; nz = nz / l * hw;
+      const top = (x, z) => Math.max(groundAt(x, z), groundAt(x - nx, z - nz), groundAt(x + nx, z + nz));
+      const ya = top(ax, az) + lift, yb = top(bx, bz) + lift, o = b.p.length / 3;
+      b.p.push(ax - nx, ya, az - nz, ax + nx, ya, az + nz, bx - nx, yb, bz - nz, bx + nx, yb, bz + nz);
+      for (let q = 0; q < 4; q++) b.c.push(...col);
+      b.i.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
+    }
+  };
+  for (const [a, bb, type] of EDGES) {
+    const A = CITIES[a - 1], B = CITIES[bb - 1];
+    const mx = (A.x + B.x) / 2 + (hash(a, bb, 1) - 0.5) * 4, my = (A.y + B.y) / 2 + (hash(a, bb, 2) - 0.5) * 4;
+    const n = Math.max(12, Math.ceil(Math.hypot(B.x - A.x, B.y - A.y) / 0.4)), pts = [];
+    for (let k = 0; k <= n; k++) {
+      const t = k / n;
+      pts.push(type === 'water' ? [A.x + (B.x - A.x) * t, A.y + (B.y - A.y) * t] : [(1 - t) * (1 - t) * A.x + 2 * t * (1 - t) * mx + t * t * B.x, (1 - t) * (1 - t) * A.y + 2 * t * (1 - t) * my + t * t * B.y]);
+    }
+    if (type === 'water') strip(pts, 0.16, [0.82, 0.93, 0.97], 0.05, true);
+    else { strip(pts, 0.3, [0.3, 0.22, 0.14], 0.1); strip(pts, 0.18, [0.7, 0.57, 0.36], 0.14); }
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(b.p, 3)); g.setAttribute('color', new T.Float32BufferAttribute(b.c, 3)); g.setIndex(b.i);
+  const m = new T.Mesh(g, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, side: T.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+  scene.add(m);
+}
+
+// 樹林：分批取樣地貌，完成後一次建成實例化網格
+function scheduleTrees() {
+  const list = [[], []];      // 針葉、闊葉
+  const P = { forest: 0.95, jungle: 0.8, hill: 0.12, mountain: 0.16, plain: 0.035, paddy: 0.028, steppe: 0.008, marsh: 0.05, loess: 0.025 };
+  const dens = LOW ? 0.55 : 1;
+  let row = 0;
+  const idle = f => setTimeout(() => { const t0 = performance.now(); f({ timeRemaining: () => 14 - (performance.now() - t0) }); }, 0);
+  const work = dl => {
+    for (let done = 0; row < MAP_H && (done < 10 || dl.timeRemaining() > 2); done++) {
+      const y0 = row + 0.5;
+      for (let x0 = 0.5; x0 < MAP_W; x0 += 1) {
+        const x = x0 + (hash(x0, y0, 71) - 0.5) * 0.9, y = y0 + (hash(x0, y0, 72) - 0.5) * 0.9;
+        const r = hash(x0, y0, 73), b = biomeAt(x, y), p = (P[b] || 0) * dens;
+        if (r > p) continue;
+        const h = heightAt(x, y); if (h < 0.15 || h > 6.2) continue;
+        if (RIV[Math.round(y / STEP) * GW + Math.round(x / STEP)] > 0.25) continue;
+        let near = false; for (const c of CITIES) if (Math.abs(c.x - x) < 3.6 && Math.abs(c.y - y) < 3.2) { near = true; break; }
+        if (near) continue;
+        const conifer = b === 'mountain' || (b !== 'jungle' && y < 120 + hash(x0, y0, 74) * 40);
+        list[conifer ? 0 : 1].push([x, h, y, 0.75 + hash(x0, y0, 75) * 0.7, b === 'jungle' ? 0 : b === 'forest' ? 1 : 2, hash(x0, y0, 76)]);
+      }
+      row++;
+    }
+    if (row < MAP_H) { treeJob = idle(work); return; }
+    const cone = new T.ConeGeometry(0.5, 1.5, 6, 1, true); cone.translate(0, 0.75, 0);
+    const blob = new T.IcosahedronGeometry(0.62, 0); blob.scale(1, 0.85, 1); blob.translate(0, 0.6, 0);
+    const TINT = [['#2f6b3c', '#3c7a44'], ['#3f7a3a', '#5a8a3e'], ['#5d8f45', '#7a9a4a']];
+    const M = new T.Matrix4(), Q = new T.Quaternion(), S = new T.Vector3(), Pv = new T.Vector3(), col = new T.Color(), c2 = new T.Color();
+    [cone, blob].forEach((g, t) => {
+      const L = list[t]; if (!L.length) return;
+      const im = new T.InstancedMesh(g, new T.MeshLambertMaterial({ flatShading: true }), L.length);
+      L.forEach(([x, h, y, s, kind, r], i) => {
+        Q.setFromAxisAngle(v3.set(0, 1, 0), r * 6.28); S.set(s, s * (t ? 1 : 0.9 + r * 0.5), s); Pv.set(x, h - 0.05, y);
+        M.compose(Pv, Q, S); im.setMatrixAt(i, M);
+        col.set(TINT[kind][0]).lerp(c2.set(TINT[kind][1]), r); if (!t) col.multiplyScalar(0.82);
+        im.setColorAt(i, col);
+      });
+      im.castShadow = !LOW; im.receiveShadow = false; im.userData.base = im.instanceColor.array.slice();
+      scene.add(im); trees.push(im);
+    });
+    treeSeason = -1;
+  };
+  treeJob = idle(work);
+}
+let treeSeason = -1;
+const SEASON_TREE = [[1.05, 1.1, 0.95], [1, 1, 1], [1.5, 0.95, 0.55], [1.25, 1.3, 1.4]];
+function seasonTrees(season) {
+  if (season === treeSeason || !trees.length) return;
+  treeSeason = season;
+  const k = SEASON_TREE[season] || [1, 1, 1];
+  trees.forEach((im, t) => {
+    const a = im.instanceColor.array, b = im.userData.base, w = t ? 1 : 0.3;      // 針葉林四季變化小
+    for (let i = 0; i < a.length; i += 3) for (let q = 0; q < 3; q++) a[i + q] = b[i + q] * (1 + (k[q] - 1) * w);
+    im.instanceColor.needsUpdate = true;
+  });
+}
+
+// 地表貼圖：底圖＋勢力淡染＋州界，雪線另外補上
+function syncTexture(s) {
+  const key = `${s.season}|${s.cities.map(c => c.owner || '-').join(',')}`;
+  if (key === texKey || !reliefReady()) return;
+  texKey = key;
+  const c = texCv.getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  drawTerrain(c, s, { x: 0, y: 0 }, texCv.width / MAP_W, 0, true);
+  const k = texCv.width / MAP_W, snow = s.season === 3 ? 4.2 : 6.6;
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+    const h = HGT[j * GW + i]; if (h < snow) continue;
+    c.fillStyle = `rgba(244,246,250,${Math.min(0.85, (h - snow) / 3.5)})`;
+    c.fillRect((i - 0.5) * STEP * k, (j - 0.5) * STEP * k, STEP * k + 0.5, STEP * k + 0.5);
+  }
+  tex.needsUpdate = true;
+}
+
+// ---------- 視角與投影 ----------
+export function resize(cw, ch, dpr) {
+  if (!renderer) return;
+  renderer.setPixelRatio(LOW ? Math.min(dpr, 1.5) : dpr); renderer.setSize(cw, ch, false);
+}
+export function setView(V, cw, ch, bl) {
+  if (!renderer) return;
+  CW = cw; CH = ch; vz = V.z;
+  const cx = V.x + cw / 2 / V.z, cy = V.y + ch / 2 / V.z;
+  pitch = (60 - 16 * bl) * RAD;
+  dist = (ch / 2) / (Math.tan(FOV / 2 * RAD) * V.z);
+  cam.aspect = cw / ch; cam.near = Math.max(0.5, dist * 0.05); cam.far = dist * 8 + 400;
+  cam.position.set(cx, dist * Math.sin(pitch), cy + dist * Math.cos(pitch));
+  cam.lookAt(cx, 0, cy);
+  cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
+  scene.fog.near = dist * 1.3; scene.fog.far = dist * 4.5 + 200;
+  // 光從西北來；陰影範圍跟著鏡頭
+  const r = Math.min(420, dist * 1.25 + 20);
+  sun.target.position.set(cx, 0, cy - r * 0.15); sun.position.set(cx - r * 0.9, r * 1.15, cy - r * 0.75);
+  const sc = sun.shadow.camera; sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.near = 1; sc.far = r * 4; sc.updateProjectionMatrix();
+}
+export function project(x, y, up = 0) {
+  v3.set(x, groundAt(x, y) + up, y).project(cam);
+  return [(v3.x + 1) / 2 * CW, (1 - v3.y) / 2 * CH];
+}
+export function unproject(sx, sy) {
+  v3.set(sx / CW * 2 - 1, 1 - sy / CH * 2, 0.5).unproject(cam);
+  const o = cam.position, dx = v3.x - o.x, dy = v3.y - o.y, dz = v3.z - o.z;
+  let h = 0, x = 0, z = 0;
+  for (let i = 0; i < 6; i++) {
+    const t = dy < -1e-6 ? (h - o.y) / dy : 1e5;
+    x = o.x + dx * t; z = o.z + dz * t;
+    h = groundAt(x, z);
+  }
+  return [x, z];
+}
+// 不含地形起伏的落點（平移、縮放用，才不會因山勢抖動）
+export function unprojectFlat(sx, sy) {
+  v3.set(sx / CW * 2 - 1, 1 - sy / CH * 2, 0.5).unproject(cam);
+  const o = cam.position, dy = v3.y - o.y, t = dy < -1e-6 ? -o.y / dy : 1e5;
+  return [o.x + (v3.x - o.x) * t, o.z + (v3.z - o.z) * t];
+}
+// 據點、部隊模型在目前縮放下的放大倍率（遠看時放大，保持可辨識）
+export const nodeScale = (w = 4.5) => Math.max(1.35, 22 / (w * vz));
+export const armyScale = () => Math.max(2.2, 30 / (2 * vz));
+
+// ---------- 每幀 ----------
+export function render(s, opts = {}) {
+  if (!renderer) return;
+  const now = opts.t || 0;
+  syncTexture(s); seasonTrees(s.season);
+  const night = !!opts.night;
+  hemi.intensity = night ? 0.42 : 1.25; hemi.color.set(night ? '#6f86b8' : '#dfe9f2');
+  sun.intensity = night ? 0.5 : 2.3; sun.color.set(night ? '#9db4e6' : '#fff1d6');
+  scene.background.set(night ? '#070b12' : '#0e161c'); scene.fog.color.copy(scene.background);
+  for (const c of s.cities) {
+    const g = nodes.get(c.id); if (!g) continue;
+    const k = nodeScale(g.userData.w) * (g.userData.kind === 'city' ? 1 : 0.7);
+    g.scale.setScalar(k);
+    const fl = g.userData.flag; fl.userData.cloth.material = facMat(c.owner);
+    fl.rotation.y = Math.sin(now / 420 + c.id) * 0.22 - 0.2;
+  }
+  const place = (ring, x, y, r, pulse) => {
+    ring.visible = true; ring.position.set(x, groundAt(x, y) + 0.25, y);
+    ring.scale.setScalar(r * (1 + (pulse ? Math.sin(now / 260) * 0.05 : 0)));
+  };
+  ringCity.visible = ringArmy.visible = ringHover.visible = false;
+  const sc = opts.selected && s.cities.find(c => c.id === opts.selected);
+  if (sc) place(ringCity, sc.x, sc.y, nodes.get(sc.id).userData.w * 0.78 * nodeScale(nodes.get(sc.id).userData.w), true);
+  const hc = opts.hover && opts.hover !== opts.selected && s.cities.find(c => c.id === opts.hover);
+  if (hc) place(ringHover, hc.x, hc.y, nodes.get(hc.id).userData.w * 0.72 * nodeScale(nodes.get(hc.id).userData.w));
+  // 部隊
+  const alive = new Set(), ak = armyScale();
+  for (const a of opts.armies || []) {
+    alive.add(a.id);
+    let g = armies.get(a.id);
+    if (!g) {
+      g = new T.Group();
+      const body = new T.Mesh(armyGeo(), stdMat()); body.castShadow = true; g.add(body);
+      const base = new T.Mesh(new T.CylinderGeometry(1.0, 1.08, 0.1, 24), facMat(a.fid)); base.position.y = 0.02; base.receiveShadow = true; g.add(base);
+      const fl = flagMesh(facMat(a.fid)); fl.position.set(-0.28, 0, -0.1); fl.scale.set(1.25, 1.5, 1.25); g.add(fl);
+      g.userData = { base, fl, face: 0 };
+      scene.add(g); armies.set(a.id, g);
+    }
+    const u = g.userData, m = facMat(a.fid);
+    u.base.material = m; u.fl.userData.cloth.material = m;
+    g.position.set(a.x, groundAt(a.x, a.y) + 0.05 + (a.moving ? Math.abs(Math.sin(now / 150 + a.id)) * 0.06 * ak : 0), a.y);
+    g.scale.setScalar(ak);
+    if (a.path && a.path.length >= 2) { const [nx, ny] = a.path[1]; if (Math.hypot(nx - a.x, ny - a.y) > 0.3) u.face = Math.atan2(nx - a.x, ny - a.y); }
+    g.rotation.y += (((u.face - g.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * 0.2;
+    u.fl.rotation.y = -g.rotation.y + Math.sin(now / 300 + a.id) * 0.25 - 0.2;
+    if (a.sel) place(ringArmy, a.x, a.y, 1.5 * ak, true);
+    else if (a.hover) place(ringHover, a.x, a.y, 1.4 * ak);
+  }
+  for (const [id, g] of armies) if (!alive.has(id)) { scene.remove(g); armies.delete(id); }
+  renderer.render(scene, cam);
+}
+export const stats = () => ({ job: treeJob, trees: trees.map(t => t.count), tri: renderer ? renderer.info.render.triangles : 0, calls: renderer ? renderer.info.render.calls : 0 });

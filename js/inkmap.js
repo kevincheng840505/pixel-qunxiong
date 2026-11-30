@@ -2,7 +2,7 @@
 import { ALL_FACTIONS as FACTIONS, CITIES, EDGES } from './data.js';
 import { MAP_W, MAP_H, hash, smooth, isSea, riverPaths, LAKES, COAST, elevation } from './geo.js';
 import { facColor, facDark } from './art.js';
-import { drawTerrain, drawZhouNames } from './terramap.js';
+import { drawTerrain, drawZhouNames, ZHOU_LABEL } from './terramap.js';
 
 export const MK = 4;                      // 底圖倍率：1920×1200
 const W = MAP_W * MK, H = MAP_H * MK;
@@ -364,4 +364,80 @@ export function drawInkTitle(ctx, t = 0) {
     const x = bx + i * 18, y = by + Math.abs(i - 2) * 8, f = Math.sin(t / 180 + i) * 3;
     ctx.beginPath(); ctx.moveTo(x - 6, y - 2 + f); ctx.quadraticCurveTo(x - 2, y - 3, x, y); ctx.quadraticCurveTo(x + 2, y - 3, x + 6, y - 2 + f); ctx.stroke();
   }
+}
+
+// ---------- 3D 模式的疊層：州名、路線、戰火、天候畫在透明畫布上，位置由 3D 鏡頭投影 ----------
+// M：map3d 模組（project、pitchSin）
+export function drawOverlay(ctx, s, view, opts, M) {
+  const cw = ctx.canvas.width, ch = ctx.canvas.height, dpr = opts.dpr || 1, z = view.z * dpr, bl = opts.blend || 0, now = opts.t || 0;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cw, ch);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineCap = ctx.lineJoin = 'round';
+  const ps = M.pitchSin(), W = cw / dpr, H = ch / dpr;
+  const P = (x, y, up = 0.15) => M.project(x, y, up);
+  // 沿地表取樣的折線
+  const trace = pts => {
+    ctx.beginPath(); let first = true;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
+      for (let k = first ? 0 : 1; k <= n; k++) { const [sx, sy] = P(ax + (bx - ax) * k / n, ay + (by - ay) * k / n); if (first) { ctx.moveTo(sx, sy); first = false; } else ctx.lineTo(sx, sy); }
+    }
+  };
+  if (bl < 1) {
+    ctx.save(); ctx.globalAlpha = 1 - bl; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const [name, [x, y]] of Object.entries(ZHOU_LABEL)) {
+      const [sx, sy] = P(x, y, 0); if (sx < -80 || sy < -40 || sx > W + 80 || sy > H + 40) continue;
+      const on = name === opts.zhou, fs = on ? 30 : 26;
+      ctx.font = `900 ${fs}px "Noto Serif TC", "Songti TC", serif`;
+      const t = name.split('').join(' ');
+      ctx.lineWidth = fs * 0.2; ctx.strokeStyle = 'rgba(20,14,8,.6)'; ctx.strokeText(t, sx, sy);
+      ctx.fillStyle = on ? '#ffe2a0' : 'rgba(250,238,210,.92)'; ctx.fillText(t, sx, sy);
+    }
+    ctx.restore();
+  }
+  if (opts.night) for (const n of s.cities) {
+    const [sx, sy] = P(n.x, n.y, 0.6), r = (n.kind === 'city' ? 26 : 16) * (0.7 + bl * 0.6);
+    const fl = 0.85 + Math.sin(now / 180 + n.id * 1.7) * 0.1;
+    const rg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+    rg.addColorStop(0, `rgba(255,190,90,${0.5 * fl})`); rg.addColorStop(1, 'rgba(200,90,20,0)');
+    ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(sx, sy, r, 0, 7); ctx.fill();
+  }
+  if (opts.pick) for (const c of s.cities) if (opts.pick.has(c.id)) {
+    const [sx, sy] = P(c.x, c.y), r = 30 + Math.sin(now / 300 + c.id) * 2;
+    ctx.fillStyle = 'rgba(226,60,40,.2)'; ctx.beginPath(); ctx.ellipse(sx, sy, r, r * ps, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,120,90,.95)'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+  }
+  for (const a of opts.armies || []) if (a.path && a.path.length >= 2) {
+    const col = a.mine ? [255, 138, 60] : a.threat ? [226, 52, 36] : hexRgb(facColor(a.fid));
+    const al = a.sel || a.mine || a.threat ? 1 : 0.5;
+    if (a.terr) {
+      for (const sg of a.terr) {
+        if (sg.cross) continue;
+        trace([[sg.x1, sg.y1], [sg.x2, sg.y2]]);
+        ctx.strokeStyle = 'rgba(250,244,228,.9)'; ctx.lineWidth = 8; ctx.stroke();
+        ctx.strokeStyle = TERRAIN_COLOR[sg.t] || '#6f8f4e'; ctx.lineWidth = 5; ctx.stroke();
+      }
+      for (const sg of a.terr) if (sg.cross) {
+        const [sx, sy] = P(sg.x1, sg.y1);
+        ctx.fillStyle = sg.cross.ford ? 'rgba(60,110,160,.95)' : 'rgba(30,60,110,.95)'; ctx.strokeStyle = '#f6eed8'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.arc(sx, sy, sg.cross.ford ? 4 : 5.5, 0, 7); ctx.fill(); ctx.stroke();
+      }
+    }
+    trace(a.path); ctx.strokeStyle = `rgba(${col},${0.28 * al})`; ctx.lineWidth = a.sel ? 9 : 6; ctx.stroke();
+    trace(a.path); ctx.strokeStyle = `rgba(${col},${0.9 * al})`; ctx.lineWidth = a.sel ? 2.6 : 1.8; ctx.stroke();
+    trace(a.path); ctx.setLineDash([4, 8]); ctx.lineDashOffset = -now * 0.02;
+    ctx.strokeStyle = `rgba(255,238,195,${0.95 * al})`; ctx.lineWidth = a.sel ? 2 : 1.3; ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;
+    const [ex, ey] = P(...a.path[a.path.length - 1]), ph = (now / 1100 + a.id * 0.37) % 1;
+    ctx.strokeStyle = `rgba(${col},${(1 - ph) * al})`; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.ellipse(ex, ey, 8 + ph * 20, (8 + ph * 20) * ps, 0, 0, 7); ctx.stroke();
+  }
+  for (const a of opts.armies || []) if (a.threat) {
+    const [sx, sy] = P(a.x, a.y), ph = (now / 700) % 1;
+    ctx.strokeStyle = `rgba(226,52,36,${0.9 * (1 - ph)})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(sx, sy, 14 + ph * 16, (14 + ph * 16) * ps, 0, 0, 7); ctx.stroke();
+  }
+  const ak = 2.8 + 1.4 * bl;
+  for (const f of opts.fx || []) { const [sx, sy] = P(f.x, f.y, 0.4); ctx.save(); ctx.translate(sx, sy); ctx.scale(ak, ak); ctx.translate(-f.x, -f.y); drawFx(ctx, f, now); ctx.restore(); }
+  ctx.setTransform(z, 0, 0, z, -view.x * z, -view.y * z);
+  WS = Math.min(1, 2.7 * dpr / z);
+  drawMist(ctx, view, cw / z, ch / z, now, opts.night);
+  drawWeather(ctx, view, cw / z, ch / z, now, s.season, opts.night);
 }
