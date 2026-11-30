@@ -324,17 +324,88 @@ export function drawZhouNames(ctx, z, blend, focus) {
   ctx.restore();
 }
 
-// 小地圖：整張地圖縮圖＋勢力＋目前視窗
+// 小地圖「銅鏡」：圓形鏡面內嵌整張地圖（以對角線內切），外圈銅緣刻四方與刻度。
+// 鏡面座標換算：minimapLayout(w, h) 給出地圖在畫布上的縮放與位移，點擊也用同一套。
+let mmPaint = null, mmFrame = null;
+if (typeof Image !== 'undefined') { const im = new Image(); im.onload = () => { mmPaint = im; }; im.src = 'img/map/shanshui.webp'; }
+export function minimapLayout(w, h) {
+  const R = Math.min(w, h) / 2, face = R * 0.8, k = face * 2 * 0.97 / Math.hypot(MAP_W, MAP_H);
+  return { cx: w / 2, cy: h / 2, R, face, k, ox: w / 2 - MAP_W * k / 2, oy: h / 2 - MAP_H * k / 2 };
+}
+// 畫布上的點 → 地圖座標（點在地圖範圍外時夾回邊界）
+export function minimapToMap(px, py, w, h) {
+  const L = minimapLayout(w, h);
+  return [Math.max(0, Math.min(MAP_W, (px - L.ox) / L.k)), Math.max(0, Math.min(MAP_H, (py - L.oy) / L.k))];
+}
+function mirrorFrame(w, h) {
+  if (mmFrame && mmFrame.width === w && mmFrame.height === h) return mmFrame;
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const c = cv.getContext('2d'), L = minimapLayout(w, h), { cx, cy, R, face } = L;
+  // 銅緣：環形漸層＋銅綠斑
+  c.beginPath(); c.arc(cx, cy, R - 1, 0, Math.PI * 2); c.arc(cx, cy, face, 0, Math.PI * 2, true);
+  const g = c.createRadialGradient(cx - R * 0.3, cy - R * 0.35, face * 0.6, cx, cy, R);
+  g.addColorStop(0, '#e2c27a'); g.addColorStop(0.55, '#a77d3c'); g.addColorStop(0.85, '#6e4b1f'); g.addColorStop(1, '#3d2810');
+  c.fillStyle = g; c.fill('evenodd');
+  c.save(); c.clip('evenodd');
+  let sd = 7; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 90; i++) {
+    const a = rnd() * Math.PI * 2, r = face + (R - face) * rnd();
+    c.fillStyle = `rgba(${70 + rnd() * 30},${120 + rnd() * 30},${100 + rnd() * 20},${0.12 + rnd() * 0.18})`;
+    c.beginPath(); c.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1 + rnd() * R * 0.04, 0, Math.PI * 2); c.fill();
+  }
+  c.restore();
+  // 內外細線
+  c.lineWidth = Math.max(1, R * 0.018);
+  for (const [r, col] of [[R - 1.5, 'rgba(30,18,6,.9)'], [face + R * 0.05, 'rgba(60,36,12,.55)'], [face, 'rgba(30,18,6,.95)']]) { c.strokeStyle = col; c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.stroke(); }
+  // 刻度與四方字
+  const mid = (R + face) / 2;
+  c.strokeStyle = 'rgba(40,24,8,.75)'; c.lineWidth = Math.max(1, R * 0.012);
+  for (let i = 0; i < 24; i++) {
+    if (i % 6 === 0) continue;
+    const a = i / 24 * Math.PI * 2 - Math.PI / 2, r0 = mid - (R - face) * (i % 2 ? 0.12 : 0.22), r1 = mid + (R - face) * (i % 2 ? 0.12 : 0.22);
+    c.beginPath(); c.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); c.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); c.stroke();
+  }
+  c.font = `900 ${Math.round((R - face) * 0.72)}px "Noto Serif TC", serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+  ['北', '東', '南', '西'].forEach((t, i) => {
+    const a = i / 4 * Math.PI * 2 - Math.PI / 2, x = cx + Math.cos(a) * mid, y = cy + Math.sin(a) * mid;
+    c.fillStyle = 'rgba(255,236,190,.35)'; c.fillText(t, x + 0.6, y + 0.8);
+    c.fillStyle = i === 0 ? '#7a1a10' : '#2a1808'; c.fillText(t, x, y);
+  });
+  // 鏡面高光
+  c.save(); c.beginPath(); c.arc(cx, cy, face, 0, Math.PI * 2); c.clip();
+  const hl = c.createLinearGradient(cx - face, cy - face, cx + face * 0.2, cy + face * 0.2);
+  hl.addColorStop(0, 'rgba(255,250,235,.28)'); hl.addColorStop(0.35, 'rgba(255,250,235,.06)'); hl.addColorStop(0.6, 'rgba(255,250,235,0)');
+  c.fillStyle = hl; c.fillRect(0, 0, w, h);
+  const vg = c.createRadialGradient(cx, cy, face * 0.75, cx, cy, face);
+  vg.addColorStop(0, 'rgba(40,26,10,0)'); vg.addColorStop(1, 'rgba(40,26,10,.45)');
+  c.fillStyle = vg; c.fillRect(0, 0, w, h);
+  c.restore();
+  mmFrame = cv;
+  return cv;
+}
 export function drawMinimap(ctx, s, view, vw, vh) {
-  const w = ctx.canvas.width, h = ctx.canvas.height;
-  ctx.fillStyle = '#1d3644'; ctx.fillRect(0, 0, w, h);
-  const base = reliefImage();
-  if (base) ctx.drawImage(base, 0, 0, w, h);
-  ctx.globalAlpha = 0.8; ctx.drawImage(worldTint(s), 0, 0, w, h); ctx.globalAlpha = 1;
-  if (zhouLayer) { ctx.globalAlpha = 0.6; ctx.drawImage(zhouLayer, 0, 0, w, h); ctx.globalAlpha = 1; }
-  const k = w / MAP_W;
-  ctx.strokeStyle = '#ffe2a0'; ctx.lineWidth = 2; ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 3;
-  ctx.strokeRect(view.x * k, view.y * k, vw * k, vh * k); ctx.shadowBlur = 0;
+  const w = ctx.canvas.width, h = ctx.canvas.height, L = minimapLayout(w, h), { cx, cy, face, k, ox, oy } = L;
+  ctx.clearRect(0, 0, w, h);
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, face, 0, Math.PI * 2); ctx.clip();
+  // 鏡面底色：淡銅白，地圖以外是海
+  ctx.fillStyle = '#b9b49a'; ctx.fillRect(0, 0, w, h);
+  const mw = MAP_W * k, mh = MAP_H * k;
+  const base = mmPaint || reliefImage();
+  if (base) ctx.drawImage(base, ox, oy, mw, mh);
+  ctx.globalAlpha = 0.5; ctx.globalCompositeOperation = 'multiply'; ctx.drawImage(worldTint(s), ox, oy, mw, mh);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  if (zhouLayer) { ctx.globalAlpha = 0.45; ctx.drawImage(zhouLayer, ox, oy, mw, mh); ctx.globalAlpha = 1; }
+  // 地圖四邊淡出，融進鏡面
+  const fe = Math.max(4, mh * 0.08);
+  for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[ox, oy, ox, oy + fe, ox, oy, mw, fe], [ox, oy + mh, ox, oy + mh - fe, ox, oy + mh - fe, mw, fe], [ox, oy, ox + fe, oy, ox, oy, fe, mh], [ox + mw, oy, ox + mw - fe, oy, ox + mw - fe, oy, fe, mh]]) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1); g.addColorStop(0, 'rgba(185,180,154,1)'); g.addColorStop(1, 'rgba(185,180,154,0)');
+    ctx.fillStyle = g; ctx.fillRect(rx, ry, rw, rh);
+  }
+  ctx.strokeStyle = '#ffe2a0'; ctx.lineWidth = Math.max(1.5, w / 120); ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 3;
+  ctx.strokeRect(ox + view.x * k, oy + view.y * k, vw * k, vh * k); ctx.shadowBlur = 0;
+  ctx.restore();
+  ctx.drawImage(mirrorFrame(w, h), 0, 0);
 }
 
 // 地格資訊（給滑鼠停留卡片）

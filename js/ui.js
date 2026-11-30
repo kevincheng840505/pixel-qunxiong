@@ -5,7 +5,7 @@ import * as T from './tactics.js';
 import { runTactical } from './battleui.js';
 import { drawInkMap, drawInkTitle, clampView, drawOverlay } from './inkmap.js';
 import * as M3 from './map3d.js';
-import { regionBlend, drawMinimap, hexHere } from './terramap.js';
+import { regionBlend, drawMinimap, minimapToMap, hexHere } from './terramap.js';
 import { zhouAt, zhouOfCity, BIOME } from './region.js';
 import { aiMilitary, aiProposals } from './ai.js';
 import * as AR from './army.js';
@@ -392,14 +392,12 @@ function drawLabels() {
     let [px, py] = l2s(c.x, c.y);
     py += d3 ? (c.kind === 'city' ? 3.0 : 2.4) * V.z * M3.nodeScale() * M3.pitchSin() * 0.62 + 4 : (c.kind === 'city' ? 9 : 7) * (0.62 + 0.5 * bl) + 2;
     if (px < -50 || py < -20 || px > CW + 50 || py > CH + 10) continue;
-    html += `<div class="clabel k-${c.kind} ${c.owner === S.player ? 'mine' : ''} ${sel === c.id ? 'sel' : ''} ${picked ? 'pick' : ''}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${c.kind === 'city' ? `<i style="background:${A.facColor(c.owner)};color:${c.owner === 'gong' ? '#2b2118' : '#fff'}">${c.owner ? A.FAC_GLYPH[c.owner] : '－'}</i>` : ''}${c.name}</div>`;
-  }
-  for (const a of armies) {
-    let [px, py] = d3 ? l2s(a.x, a.y, 2.6 * M3.armyScale()) : l2s(a.x, a.y); py -= d3 ? 12 : 6.5 * (2.8 + 1.4 * bl);
-    if (px < -50 || py < -20 || px > CW + 50 || py > CH + 10 || bl < 0.3) continue;
-    html += `<div class="alabel ${a.fid === S.player ? 'mine' : ''}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${esc(a.name)} ${fmt(a.troops)}</div>`;
+    // 州郡圖上的城池資訊牌：多一行兵力與城防
+    const info = minor && c.kind !== 'port' ? `<span class="cinfo"><b>兵</b>${fmtK(c.troops)}<s style="--w:${Math.round(Math.min(1, c.wall / Math.max(1, R.capOf(c))) * 100)}%"></s></span>` : '';
+    html += `<div class="clabel k-${c.kind} ${c.owner === S.player ? 'mine' : ''} ${sel === c.id ? 'sel' : ''} ${picked ? 'pick' : ''} ${info ? 'info' : ''}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${c.kind === 'city' ? `<i style="background:${A.facColor(c.owner)};color:${c.owner === 'gong' ? '#2b2118' : '#fff'}">${c.owner ? A.FAC_GLYPH[c.owner] : '－'}</i>` : ''}${c.name}${info}</div>`;
   }
   $('maplabels').innerHTML = html;
+  drawPlaques(armies, d3, bl);
   const pb = $('pickbar');
   if (pickMode) { pb.classList.remove('hidden'); $('pick-title').textContent = pickMode.title; } else pb.classList.add('hidden');
   const fb = $('followbar'), fa = follow != null && AR.armyOf(S, follow);
@@ -410,6 +408,42 @@ function drawLabels() {
   $('mapwrap').querySelector('[data-mz="follow"]').classList.toggle('sel', follow != null);
   $('mapwrap').querySelector('[data-mz="night"]').textContent = night ? '☀' : '☾';
 }
+
+// 部隊頭像牌：武將頭像＋姓名兵力，元素重複使用（行軍時每幀更新位置不閃爍）
+const plaqueEls = new Map();
+let plaqueHits = [];
+function drawPlaques(armies, d3, bl) {
+  const box = $('plaques'), seen = new Set();
+  plaqueHits = [];
+  for (const a of armies) {
+    const compact = bl < 0.3;
+    if (compact && !(a.fid === S.player || a.sel || a.hover)) continue;
+    let [px, py] = d3 ? l2s(a.x, a.y, 1.6 * M3.armyScale()) : l2s(a.x, a.y);
+    py -= d3 ? 4 : 6.5 * (2.8 + 1.4 * bl);
+    if (px < -60 || py < -10 || px > CW + 60 || py > CH + 80) continue;
+    seen.add(a.id);
+    let el = plaqueEls.get(a.id);
+    if (!el) {
+      el = document.createElement('div'); el.className = 'aplq';
+      el.innerHTML = '<img alt=""><div class="nm"><span></span><em></em></div>';
+      box.appendChild(el); plaqueEls.set(a.id, el);
+    }
+    const ar = AR.armyOf(S, a.id), ld = ar && AR.leaderOf(S, ar);
+    const src = ld ? A.portrait(ld, a.fid) : '';
+    const img = el.firstChild; if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+    const nm = el.lastChild;
+    if (nm.firstChild.textContent !== a.name) nm.firstChild.textContent = a.name;
+    const tt = fmtK(a.troops); if (nm.lastChild.textContent !== tt) nm.lastChild.textContent = tt;
+    el.style.setProperty('--fc', A.facColor(a.fid));
+    el.className = `aplq${a.fid === S.player ? ' mine' : ''}${a.sel ? ' sel' : ''}${a.hover ? ' hov' : ''}${compact ? ' compact' : ''}`;
+    el.style.transform = `translate(${px.toFixed(1)}px,${py.toFixed(1)}px) translate(-50%,-100%)`;
+    // 點擊範圍：頭像圓心
+    const r = compact ? 15 : 22;
+    plaqueHits.push({ id: a.id, x: px, y: py - (compact ? 19 : 35), r });
+  }
+  for (const [id, el] of plaqueEls) if (!seen.has(id)) { el.remove(); plaqueEls.delete(id); }
+}
+const fmtK = n => n >= 10000 ? `${(n / 10000).toFixed(n >= 100000 ? 0 : 1)}萬` : n >= 1000 ? `${Math.round(n / 1000)}千` : `${Math.round(n)}`;
 
 // ---------- 跟拍 ----------
 // 剩餘月數
@@ -498,6 +532,7 @@ function nearAt(sx, sy) {
   if (is3d()) cam3();
   const sd = ([px, py]) => Math.hypot(px - sx, py - sy);
   let best = null, bd = is3d() ? 22 : 18;
+  for (const p of plaqueHits) if (Math.hypot(p.x - sx, p.y - sy) < p.r + 2) return { army: p.id };
   for (const a of armyViews()) { const d = sd(armyAt(a)); if (d < bd) { bd = d; best = { army: a.id }; } }
   if (best) return best;
   bd = is3d() ? 28 : 22;
@@ -544,8 +579,9 @@ window.addEventListener('resize', () => { if (S && $('screen-game').classList.co
 
 $('minimap').addEventListener('pointerdown', e => {
   e.stopPropagation();
-  const r = e.currentTarget.getBoundingClientRect();
-  flyTo((e.clientX - r.left) / r.width * MAP_W, (e.clientY - r.top) / r.height * MAP_H, V.z, 300);
+  const r = e.currentTarget.getBoundingClientRect(), cv = e.currentTarget;
+  const [x, y] = minimapToMap((e.clientX - r.left) / r.width * cv.width, (e.clientY - r.top) / r.height * cv.height, cv.width, cv.height);
+  flyTo(x, y, V.z, 300);
 });
 $('mapwrap').addEventListener('click', e => {
   const b = e.target.closest('[data-mz]');
