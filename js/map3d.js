@@ -364,23 +364,42 @@ function facMat(fid) {
   if (!facMats.has(col)) facMats.set(col, new T.MeshLambertMaterial({ color: col, side: T.DoubleSide, emissive: col, emissiveIntensity: 0.18 }));
   return facMats.get(col);
 }
-// 部隊：騎馬主將＋步卒，底座與大旗用勢力色
-let ARMY_GEO = null;
-function armyGeo() {
-  if (ARMY_GEO) return ARMY_GEO;
-  const b = new Builder();
-  const man = (x, z, s = 1) => {
-    b.box(0.2 * s, 0.34 * s, 0.14 * s, x, 0.2 * s, z, '#4c4a50'); b.box(0.08 * s, 0.2 * s, 0.1 * s, x - 0.05 * s, 0, z, '#2c2a2c'); b.box(0.08 * s, 0.2 * s, 0.1 * s, x + 0.05 * s, 0, z, '#2c2a2c');
-    b.box(0.13 * s, 0.13 * s, 0.13 * s, x, 0.54 * s, z, '#d8b48e'); b.roof(0.2 * s, 0.1 * s, 0.2 * s, x, 0.66 * s, z, '#2a2a2c');
-    b.box(0.03, 0.95 * s, 0.03, x + 0.14 * s, 0.05, z, '#3a2a1a'); b.roof(0.07, 0.14, 0.07, x + 0.14 * s, 0.98 * s, z, '#c8c8cc');
+// 部隊：騎馬主將領頭，步卒列陣在後；人數隨兵力增減（約每 1500 兵一人，2～12 人）。
+// 罩袍另成一個網格，用勢力色染。
+const squadN = troops => Math.max(2, Math.min(12, Math.round((troops || 0) / 1500)));
+const ARMY_GEO = new Map();
+function armyGeo(n) {
+  if (ARMY_GEO.has(n)) return ARMY_GEO.get(n);
+  const b = new Builder(), tb = new Builder();
+  const man = (x, z, s, weapon) => {
+    b.box(0.08 * s, 0.2 * s, 0.1 * s, x - 0.05 * s, 0, z, '#2c2a2c'); b.box(0.08 * s, 0.2 * s, 0.1 * s, x + 0.05 * s, 0, z, '#2c2a2c');
+    tb.box(0.22 * s, 0.3 * s, 0.15 * s, x, 0.2 * s, z, '#ffffff');
+    b.box(0.24 * s, 0.06 * s, 0.16 * s, x, 0.44 * s, z, '#3a3a40');
+    b.box(0.13 * s, 0.13 * s, 0.13 * s, x, 0.5 * s, z, '#d8b48e'); b.roof(0.21 * s, 0.11 * s, 0.21 * s, x, 0.62 * s, z, '#2a2a2c');
+    if (weapon === 0) { b.box(0.03, 1.0 * s, 0.03, x + 0.14 * s, 0.05, z, '#3a2a1a'); b.roof(0.07, 0.15, 0.07, x + 0.14 * s, 1.05 * s, z, '#c8c8cc'); }
+    else if (weapon === 1) { b.box(0.05 * s, 0.4 * s, 0.05 * s, x - 0.15 * s, 0.22 * s, z, '#5a4026'); }
+    else { b.box(0.04 * s, 0.26 * s, 0.24 * s, x + 0.14 * s, 0.14 * s, z, '#6a5236'); }
   };
-  for (const [x, z] of [[-0.5, 0.42], [0, 0.5], [0.5, 0.42], [-0.6, -0.42], [0.55, -0.45], [-0.1, -0.6]]) man(x, z);
-  // 馬與主將
-  b.box(0.24, 0.26, 0.66, 0, 0.3, 0, '#5a3d28'); b.box(0.16, 0.3, 0.18, 0, 0.5, 0.36, '#5a3d28'); b.box(0.14, 0.14, 0.26, 0, 0.74, 0.46, '#4a3020');
-  for (const [x, z] of [[-0.08, 0.26], [0.08, 0.26], [-0.08, -0.26], [0.08, -0.26]]) b.box(0.07, 0.32, 0.07, x, 0, z, '#3e2a1c');
-  b.box(0.22, 0.34, 0.16, 0, 0.56, -0.04, '#6a2a22'); b.box(0.14, 0.14, 0.14, 0, 0.9, -0.04, '#d8b48e'); b.roof(0.22, 0.14, 0.22, 0, 1.04, -0.04, '#b8963c');
-  ARMY_GEO = b.geo();
-  return ARMY_GEO;
+  // 隊形：每列 3～4 人，往後排
+  const cols = n > 6 ? 4 : 3;
+  for (let i = 0; i < n; i++) {
+    const r = Math.floor(i / cols), c = i % cols, w = Math.min(cols, n - r * cols);
+    man((c - (w - 1) / 2) * 0.34, -0.25 - r * 0.32, 1, (r + c) % 3 === 0 ? 2 : r === 0 ? 1 : 0);
+  }
+  // 主將與戰馬
+  b.box(0.24, 0.26, 0.66, 0, 0.3, 0.42, '#5a3d28'); b.box(0.16, 0.3, 0.18, 0, 0.5, 0.78, '#5a3d28'); b.box(0.14, 0.14, 0.26, 0, 0.74, 0.88, '#4a3020');
+  for (const [x, z] of [[-0.08, 0.68], [0.08, 0.68], [-0.08, 0.16], [0.08, 0.16]]) b.box(0.07, 0.32, 0.07, x, 0, z, '#3e2a1c');
+  tb.box(0.24, 0.36, 0.18, 0, 0.56, 0.38, '#ffffff'); b.box(0.14, 0.14, 0.14, 0, 0.92, 0.38, '#d8b48e'); b.roof(0.22, 0.16, 0.22, 0, 1.06, 0.38, '#b8963c');
+  b.box(0.03, 0.9, 0.03, 0.17, 0.5, 0.42, '#3a2a1a'); b.roof(0.06, 0.2, 0.06, 0.17, 1.4, 0.42, '#d8d8dc');
+  const out = { body: b.geo(), tab: tb.geo(), depth: 0.4 + Math.ceil(n / cols) * 0.32 };
+  ARMY_GEO.set(n, out);
+  return out;
+}
+const tabMats = new Map();
+function tabMat(fid) {
+  const col = fid ? facColor(fid) : '#9a9080';
+  if (!tabMats.has(col)) tabMats.set(col, new T.MeshLambertMaterial({ color: col, vertexColors: true }));
+  return tabMats.get(col);
 }
 const stdMat = () => new T.MeshLambertMaterial({ vertexColors: true });
 
@@ -702,7 +721,7 @@ export function unprojectFlat(sx, sy) {
 }
 // 據點、部隊模型在目前縮放下的放大倍率（遠看時放大，保持可辨識）
 export const nodeScale = (w = 4.5) => Math.max(1.35, 22 / (w * vz));
-export const armyScale = () => Math.max(2.2, 30 / (2 * vz));
+export const armyScale = () => Math.max(1.9, 30 / (2 * vz));
 
 // ---------- 每幀 ----------
 let dirty = true, lastKey = '', shadowKey = '';
@@ -713,7 +732,7 @@ export function render(s, opts = {}) {
   const av = opts.armies || [];
   const anim = av.some(a => a.moving);
   const key = [cam.position.x.toFixed(2), cam.position.y.toFixed(2), cam.position.z.toFixed(2), CW, CH, opts.selected, opts.hover, opts.night ? 1 : 0, s.season, texKey,
-    av.map(a => `${a.id}:${a.x.toFixed(2)},${a.y.toFixed(2)},${a.sel ? 1 : 0}${a.hover ? 1 : 0}${a.fid}`).join(';'), s.cities.map(c => c.owner || '-').join('')].join('|');
+    av.map(a => `${a.id}:${a.x.toFixed(2)},${a.y.toFixed(2)},${a.sel ? 1 : 0}${a.hover ? 1 : 0}${a.fid}${squadN(a.troops)}`).join(';'), s.cities.map(c => c.owner || '-').join('')].join('|');
   syncTexture(s);
   if (!dirty && !anim && key === lastKey) return false;
   dirty = false; lastKey = key;
@@ -758,13 +777,17 @@ export function render(s, opts = {}) {
     if (!g) {
       g = new T.Group();
       const fl = flagMesh(facMat(a.fid));
-      const body = new T.Mesh(armyGeo(), SHARED.body); body.castShadow = true; g.add(body);
-      const base = new T.Mesh(SHARED.base, facMat(a.fid)); base.position.y = 0.02; base.receiveShadow = true; g.add(base); fl.position.set(-0.28, 0, -0.1); fl.scale.set(1.25, 1.5, 1.25); g.add(fl);
-      g.userData = { base, fl, face: 0 };
+      const ag = armyGeo(squadN(a.troops));
+      const body = new T.Mesh(ag.body, SHARED.body); body.castShadow = true; g.add(body);
+      const tab = new T.Mesh(ag.tab, tabMat(a.fid)); tab.castShadow = true; g.add(tab);
+      const base = new T.Mesh(SHARED.base, facMat(a.fid)); base.position.y = 0.02; base.scale.set(0.85, 1, 0.85); base.receiveShadow = true; g.add(base); fl.position.set(-0.3, 0, -0.1); fl.scale.set(0.95, 1.15, 0.95); g.add(fl);
+      g.userData = { base, fl, face: 0, body, tab, n: squadN(a.troops) };
       scene.add(g); armies.set(a.id, g);
     }
     const u = g.userData, m = facMat(a.fid);
-    u.base.material = m; u.fl.userData.cloth.material = m;
+    u.base.material = m; u.fl.userData.cloth.material = m; u.tab.material = tabMat(a.fid);
+    const n = squadN(a.troops);
+    if (n !== u.n) { const ag = armyGeo(n); u.body.geometry = ag.body; u.tab.geometry = ag.tab; u.n = n; }
     g.position.set(a.x, groundAt(a.x, a.y) + 0.05 + (a.moving ? Math.abs(Math.sin(now / 150 + a.id)) * 0.06 * ak : 0), a.y);
     g.scale.setScalar(ak);
     if (a.path && a.path.length >= 2) { const [nx, ny] = a.path[1]; if (Math.hypot(nx - a.x, ny - a.y) > 0.3) u.face = Math.atan2(nx - a.x, ny - a.y); }
