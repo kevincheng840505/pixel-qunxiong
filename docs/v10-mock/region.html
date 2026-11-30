@@ -1,0 +1,91 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><link rel="stylesheet" href="ui.css"></head><body>
+<canvas id="map"></canvas><div class="vign"></div>
+<div class="top"><div class="seal" style="background:#8a4fb0">袁</div><div class="date">興平元年 秋 九月<small>西元 194 年</small></div>
+ <div class="res"><span><i>金</i>3,120</span><span><i class="f">糧</i>24,800</span><span><i class="o">令</i>4</span></div></div>
+<div class="crumb frame"><a>天下</a>　›　<em>荊州</em>　›　南陽・南郡</div>
+<div class="tabs frame"><b>天 下</b><b class="on">州 郡</b><b>戰 場</b></div>
+<div class="frame card" id="hex" style="left:18px;top:128px;width:300px"></div>
+<div class="frame card" id="march" style="right:18px;top:72px;width:350px"></div>
+<div class="frame legend" id="legend" style="left:18px;bottom:76px"></div>
+<div class="frame mini" style="right:18px;bottom:76px"><canvas id="mini" width="260" height="162"></canvas></div>
+<div class="bottom"><div class="btn">武將</div><div class="btn">外交</div><div class="btn">州情</div><div class="btn">史冊</div><div class="btn red">結束本月 ▶</div></div>
+<script type="module">
+import { renderRegion, renderWorld, ZHOU, BIOME, biomeAt } from './mock.js';
+import { CITIES } from '/js/data.js';
+const cv = document.getElementById('map'); cv.width = innerWidth; cv.height = innerHeight;
+await document.fonts.load('700 20px "Noto Serif TC"', CITIES.map(c => c.name).join('') + Object.keys(ZHOU).join('') + '孫呂袁紀蔡張黃文新野樊城渡博望坡宛屯田長坂麥雲夢漁村荊山鐵礦當陽縣伏礦0123456789,');
+const C = n => CITIES.find(c => c.name === n);
+const wan = C('宛'), xy = C('襄陽'), jl = C('江陵'), jx = C('江夏');
+const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+const p1 = lerp(wan, xy, 0.2), p2 = lerp(xy, jl, 0.5), p3 = lerp(jx, xy, 0.55);
+const phone = innerWidth < 700;
+const opts = { cx: phone ? 226 : 226, cy: phone ? 160 : 157, scale: phone ? 11 : 12, hex: phone ? 17 : 20,
+  armies: [{ ...p1, f: 'yuanh', n: '18,000', g: '紀' }, { ...p2, f: 'biao', n: '9,500', g: '蔡' }, { ...p3, f: 'biao', n: '6,000', g: '黃' }] };
+// 先畫一次拿到六角格，再算路徑
+const tmp = renderRegion(cv, opts);
+const path = []; const seen = new Set();
+for (let t = 0; t <= 1; t += 0.01) {
+  const q = lerp(p1, xy, t), [px, py] = tmp.T(q.x, q.y);
+  let best = null, bd = 1e9; for (const h of tmp.hexes) { const d = (h.px - px) ** 2 + (h.py - py) ** 2; if (d < bd) { bd = d; best = h; } }
+  const k = best.q + ',' + best.r; if (!seen.has(k)) { seen.add(k); path.push([best.q, best.r, best.b, best.river]); }
+}
+const R = renderRegion(cv, { ...opts, path: path.map(p => [p[0], p[1]]) });
+// 逐格花費標記
+const ctx = cv.getContext('2d');
+const MUL = { plain: 1, paddy: 1.1, hill: 1.35, forest: 1.45, jungle: 1.7, marsh: 2, mountain: 2.2, lake: 3, loess: 1.2 };
+let day = 0;
+path.forEach(([q, r, b, river], i) => {
+  const h = R.hexes.find(o => o.q === q && o.r === r); if (!h || i === 0) return;
+  day += (MUL[b] || 1) * 0.8 + (river ? 1.2 : 0);
+  if (i % 2 && i !== path.length - 1) return;
+  ctx.save(); ctx.font = '700 12px "Noto Serif TC"'; ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(20,14,10,.85)'; ctx.fillRect(h.px - 15, h.py - 22, 30, 15);
+  ctx.fillStyle = river ? '#9ad0f0' : '#ffe2a0'; ctx.fillText((river ? '渡' : '') + Math.round(day) + '日', h.px, h.py - 10.5); ctx.restore();
+});
+// 州郡圖才看得到的小據點與資源點
+import('/js/data.js').then(()=>{});
+const POI = [['新野', 112.36, 32.52, '縣', '#c9a66a'], ['樊城渡', 112.1, 32.12, '渡', '#6aa8c8'], ['博望坡', 112.95, 33.28, '伏', '#b05a3a'], ['宛城屯田', 112.15, 33.25, '田', '#9ac06a'],
+  ['長坂坡', 111.85, 30.85, '坡', '#b05a3a'], ['麥城', 111.95, 30.55, '縣', '#c9a66a'], ['雲夢漁村', 113.3, 30.55, '漁', '#6aa8c8'], ['荊山鐵礦', 111.0, 31.65, '礦', '#a8a8b8'], ['當陽', 111.6, 30.85, '縣', '#c9a66a']];
+for (const [n, lon, lat, g, col] of POI) {
+  const [px, py] = R.T((lon - 100) * 19.2, (42 - lat) * 15);
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 5;
+  ctx.beginPath(); ctx.arc(px, py, 10, 0, 7); ctx.fillStyle = '#1e150d'; ctx.fill(); ctx.shadowBlur = 0;
+  ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.stroke();
+  ctx.fillStyle = col; ctx.font = '700 11px "Noto Serif TC"'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(g, px, py + 1);
+  ctx.font = '600 11px "Noto Serif TC"'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(20,14,8,.85)'; ctx.strokeText(n, px, py + 19); ctx.fillStyle = '#f1e4c4'; ctx.fillText(n, px, py + 19);
+  ctx.restore();
+}
+// 目前查看的格子（漢水渡口旁丘陵）
+const look = R.hexes.filter(h => h.b === 'hill' && h.px > 420 && h.px < cv.width - 420 && h.py > 200 && h.py < cv.height - 150).sort((a, b) => Math.abs(a.px - cv.width * .42) + Math.abs(a.py - cv.height * .56) - Math.abs(b.px - cv.width * .42) - Math.abs(b.py - cv.height * .56))[0];
+if (look) { ctx.save(); R.hexPath(look.px, look.py, R.R - 1); ctx.strokeStyle = '#fff3c8'; ctx.lineWidth = 3; ctx.shadowColor = '#ffd27a'; ctx.shadowBlur = 12; ctx.stroke(); ctx.restore(); }
+document.getElementById('hex').innerHTML = `<h3>丘 陵<small>荊山餘脈・南漳</small></h3><div class="sub">海拔中・林木稀疏・近漢水</div><hr>
+<div class="row"><span>行軍</span><span>每格耗時</span><b class="dn">×1.35</b></div>
+<div class="row"><span>糧耗</span><span>翻山運糧</span><b class="dn">+20%</b></div>
+<div class="row"><span>防禦</span><span>據高而守</span><b class="up">+15%</b></div>
+<div class="row"><span>弓弩</span><span>居高臨下射程</span><b class="up">+1 格</b></div>
+<div class="row"><span>騎兵</span><span>衝鋒威力</span><b class="dn">−20%</b></div>
+<div class="row"><span>視野</span><span>登高望遠</span><b class="up">+2 格</b></div>
+<div class="row"><span>伏兵</span><span>可設伏</span><b class="up">✓</b></div>
+<div class="chips"><span class="chip">秋季・乾燥</span><span class="chip">火計 可</span><span class="chip">屯田 ✕</span></div>`;
+const L = path.reduce((m, p) => (m[p[2]] = (m[p[2]] || 0) + 1, m), {});
+document.getElementById('march').innerHTML = `<h3>行軍計畫<small>紀靈・18,000</small></h3><div class="sub">宛 ➝ 襄陽　經 新野・樊城渡口</div><hr>
+<div style="display:flex;height:14px;border:1px solid rgba(201,163,90,.4)">${Object.entries(L).map(([b, n]) => `<i style="flex:${n};background:rgb(${BIOME[b].c})"></i>`).join('')}<i style="flex:1;background:#4a86a8"></i></div>
+<div class="chips" style="margin:6px 0 8px">${Object.entries(L).map(([b, n]) => `<span><span class="sw" style="background:rgb(${BIOME[b].c})"></span>${BIOME[b].n} ${n} 格</span>`).join('　')}　<span><span class="sw" style="background:#4a86a8"></span>渡漢水</span></div>
+<div class="row"><span>預計</span><span>抵達城下</span><b>${Math.round(day)} 日</b></div>
+<div class="row"><span>糧耗</span><span>含地形加成</span><b>2,150</b></div>
+<div class="row"><span>補給線</span><span>距宛 ${path.length} 格・陸運</span><b class="up">暢通</b></div>
+<div class="row"><span>渡河</span><span>漢水無橋，需渡船</span><b class="dn">+2 日</b></div>
+<div class="row"><span>敵情</span><span>蔡瑁 9,500 據江陵道</span><b class="dn">遭遇</b></div>
+<div class="row"><span>攻城</span><span>襄陽 水城：陸攻城防</span><b class="dn">+40%</b></div>
+<hr><div style="font-size:13px;color:#e8c78a">建議：改走樊城水路，或先取漢水渡口以縮短補給線。</div>
+<div class="btns"><div class="btn red">出 征</div><div class="btn">改道</div><div class="btn">取消</div></div>`;
+document.getElementById('legend').innerHTML = `<h4>地 形</h4><div>${['plain','paddy','hill','forest','marsh','mountain'].map(b => `<span><span class="sw" style="background:rgb(${BIOME[b].c})"></span>${BIOME[b].n}</span>`).join('')}<span><span class="sw" style="background:#4a86a8"></span>江河・渡口</span><span><span class="sw" style="background:#c9a66a"></span>官道</span><span>◎ 縣・渡・田・礦</span><span><span class="sw" style="background:#b05a3a"></span>伏擊點</span></div>`;
+// 小地圖
+const mini = document.getElementById('mini'); const big = document.createElement('canvas'); big.width = 780; big.height = 486;
+const WT = renderWorldLite(big);
+function renderWorldLite(c2) { return renderWorld(c2, { lite: true }); }
+const mc = mini.getContext('2d'); mc.drawImage(big, 0, 0, 260, 162);
+const [a0, b0] = WT(R.vx0, R.vy0), [a1, b1] = WT(R.vx0 + cv.width / R.sc, R.vy0 + cv.height / R.sc);
+mc.strokeStyle = '#ffe2a0'; mc.lineWidth = 2; mc.shadowColor = '#000'; mc.shadowBlur = 4; mc.strokeRect(a0 / 3, b0 / 3, (a1 - a0) / 3, (b1 - b0) / 3);
+document.body.dataset.ready = 1;
+</script></body></html>
