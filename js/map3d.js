@@ -156,7 +156,7 @@ function attachModels() {
     g.userData.flag.position.set(fx * cs + fz * sn, fy, -fx * sn + fz * cs);
   }
   buildVillages('lo');
-  dirty = true;
+  dirty = true; shadowKey = '';   // 陰影快取也要重算，否則留著舊模型的影子
 }
 function attachHi() {
   for (const c of CITIES) {
@@ -165,7 +165,7 @@ function attachHi() {
     const o = modelGroup(hi, true); o.rotation.y = g.userData.yaw; o.visible = false; g.add(o); g.userData.hi = o;
   }
   buildVillages('hi');
-  dirty = true;
+  dirty = true; shadowKey = '';
 }
 function requestHi() {
   if (MODEL.hiReq || !MODEL.meta) return;
