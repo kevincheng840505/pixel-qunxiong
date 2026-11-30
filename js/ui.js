@@ -4,6 +4,8 @@ import * as B from './battle.js';
 import * as T from './tactics.js';
 import { runTactical } from './battleui.js';
 import { drawInkMap, drawInkTitle, clampView } from './inkmap.js';
+import { regionBlend, drawMinimap, hexHere } from './terramap.js';
+import { zhouAt, zhouOfCity, BIOME } from './region.js';
 import { aiMilitary, aiProposals } from './ai.js';
 import * as AR from './army.js';
 import { TERRAINS, WEATHER, routeOf } from './terrain.js';
@@ -229,6 +231,7 @@ function loop(t) {
   const dt = Math.min(100, t - lastT);
   if (dt < 30) return;
   lastT = t;
+  stepCam(t);
   const moving = stepDisp(dt);
   if (follow != null) followCam(dt);
   drawCanvas(t);
@@ -286,10 +289,12 @@ function armyViews() {
 function drawCanvas(t = performance.now()) {
   sizeMap();
   fx = fx.filter(f => !f.fade || t - f.fade < 700);
+  const bl = regionBlend(V.z, zMin());
   drawInkMap($('map').getContext('2d'), S, V, {
     dpr: DPR, selected: sel, pick: pickMode ? pickMode.set : null, armies: armyViews(), t, night, fx,
-    hover: hoverCity,
+    hover: hoverCity, blend: bl, zhou: focusZhou(),
   });
+  drawMapChrome(bl);
 }
 
 function drawMap() {
@@ -298,20 +303,68 @@ function drawMap() {
   drawLabels();
 }
 
+// 目前聚焦的州：州郡圖取畫面中心，天下圖取選取的據點
+function focusZhou() {
+  if (regionBlend(V.z, zMin()) >= 0.5) return zhouAt(V.x + CW / 2 / V.z, V.y + CH / 2 / V.z);
+  const c = sel && R.city(S, sel);
+  return c ? zhouOfCity(c) : null;
+}
+// 天下／州郡分頁與小地圖
+let chromeKey = '', miniT = 0;
+function drawMapChrome(bl) {
+  const region = bl >= 0.5, z = focusZhou();
+  const key = `${region}|${z}`;
+  if (key !== chromeKey) {
+    chromeKey = key;
+    $('tab-world').classList.toggle('on', !region);
+    $('tab-region').classList.toggle('on', region);
+    $('tab-region').textContent = region && z ? z : '州郡';
+    $('minimap').classList.toggle('hidden', !region);
+  }
+  const now = performance.now();
+  if (region && now - miniT > 120) {
+    miniT = now;
+    const mm = $('minimap');
+    drawMinimap(mm.getContext('2d'), S, V, CW / V.z, CH / V.z);
+  }
+}
+const REGION_Z = 2.4;
+// 鏡頭平滑移動（縮放以對數內插）
+let cam = null;
+function flyTo(x, y, z, ms = 420) {
+  follow = null;
+  cam = { t0: performance.now(), ms, x0: V.x + CW / 2 / V.z, y0: V.y + CH / 2 / V.z, z0: V.z, x, y, z };
+}
+function stepCam(t) {
+  if (!cam) return;
+  const u = Math.min(1, (t - cam.t0) / cam.ms), e = u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2;
+  const z = Math.exp(Math.log(cam.z0) + (Math.log(cam.z) - Math.log(cam.z0)) * e);
+  centerOn(cam.x0 + (cam.x - cam.x0) * e, cam.y0 + (cam.y - cam.y0) * e, z);
+  labelsDirty = true;
+  if (u >= 1) cam = null;
+}
+function goWorld() { const cx = V.x + CW / 2 / V.z, cy = V.y + CH / 2 / V.z; flyTo(cx, cy, zMin()); }
+function goRegion() {
+  const c = R.city(S, sel || (R.citiesOf(S, S.player)[0] || {}).id || 1);
+  const z0 = V.z / zMin() < 2.05 ? zMin() * REGION_Z : V.z;
+  const [x, y] = V.z / zMin() < 2.05 ? [c.x, c.y] : [V.x + CW / 2 / V.z, V.y + CH / 2 / V.z];
+  flyTo(x, y, z0);
+}
+
 function drawLabels() {
   const armies = armyViews();
-  const minor = V.z >= zMin() * 1.7;
+  const bl = regionBlend(V.z, zMin()), minor = bl >= 0.5;
   let html = '';
   for (const c of S.cities) {
     const picked = pickMode && pickMode.set.has(c.id);
     if (c.kind !== 'city' && !minor && c.id !== sel && !picked) continue;
-    const px = (c.x - V.x) * V.z, py = (c.y + (c.kind === 'city' ? 4 : 3.6) - V.y) * V.z;
+    const px = (c.x - V.x) * V.z, py = (c.y - V.y) * V.z + (c.kind === 'city' ? 9 : 7) * (0.62 + 0.5 * bl) + 2;
     if (px < -50 || py < -20 || px > CW + 50 || py > CH + 10) continue;
     html += `<div class="clabel k-${c.kind} ${c.owner === S.player ? 'mine' : ''} ${sel === c.id ? 'sel' : ''} ${picked ? 'pick' : ''}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${c.kind === 'city' ? `<i style="background:${A.facColor(c.owner)};color:${c.owner === 'gong' ? '#2b2118' : '#fff'}">${c.owner ? A.FAC_GLYPH[c.owner] : '－'}</i>` : ''}${c.name}</div>`;
   }
   for (const a of armies) {
-    const px = (a.x - V.x) * V.z, py = (a.y - 6.5 - V.y) * V.z;
-    if (px < -50 || py < -20 || px > CW + 50 || py > CH + 10 || V.z < zMin() * 1.3) continue;
+    const px = (a.x - V.x) * V.z, py = (a.y - V.y) * V.z - 6.5 * (2.8 + 1.4 * bl);
+    if (px < -50 || py < -20 || px > CW + 50 || py > CH + 10 || bl < 0.3) continue;
     html += `<div class="alabel ${a.fid === S.player ? 'mine' : ''}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${esc(a.name)} ${fmt(a.troops)}</div>`;
   }
   $('maplabels').innerHTML = html;
@@ -424,15 +477,26 @@ function hoverAt(e) {
   const h = nearAt(sx, sy);
   hoverCity = h && h.city || null; hoverArmy = h && h.army || null;
   $('mapwrap').classList.toggle('hovering', !!h);
-  if (!h) { tip.classList.add('hidden'); return; }
   let html;
-  if (h.army) {
+  if (!h) {
+    const lx = V.x + sx / V.z, ly = V.y + sy / V.z, hx = hexHere(S, lx, ly);
+    if (!hx || hx.b === 'sea') { tip.classList.add('hidden'); return; }
+    if (regionBlend(V.z, zMin()) < 0.5) {
+      if (!hx.zhou) { tip.classList.add('hidden'); return; }
+      html = `<b>${hx.zhou}</b><div>${BIOME[hx.b].n}</div><div class="muted">點一下進入州郡圖</div>`;
+    } else {
+    const TN = TERRAINS[BIOME[hx.b].move];
+    html = `<b>${BIOME[hx.b].n}</b>${hx.owner ? facTag(hx.owner) : ''}<div>${hx.zhou || ''}${hx.river ? `・臨${hx.river}` : ''}</div>`
+      + (TN && hx.b !== 'lake' ? `<div>行軍速度 ×${TN.mul}・疲勞 ×${TN.hard}</div>` : '<div>需乘船</div>');
+    }
+  } else if (h.army) {
     const a = AR.armyOf(S, h.army), ld = AR.leaderOf(S, a), st = armyStatus(a);
     html = `<b>${esc(ld.name)}軍</b> ${facTag(a.faction)}<div>兵 ${fmt(R.armyTroops(a))}・${a.units.length} 將</div>
       <div><span class="st st-${st.k}">${st.t}</span> ${a.path.length ? `往${R.city(S, a.dest).name}・約 ${Math.ceil(etaMonths(a))} 個月` : '待命中'}</div>`;
-  } else {
+  } else if (h) {
     const c = R.city(S, h.city), gs = c.owner ? R.gensIn(S, c.id, c.owner).length : 0, ars = armiesAt(c.id).length;
-    html = `<b>${c.name}</b> ${facTag(c.owner)}<div>${KIND_TAG(c)}・${TERRAIN[c.terrain]}</div><div>兵 ${fmt(c.troops)}・城防 ${c.wall}・武將 ${gs}${ars ? `・部隊 ${ars}` : ''}</div>`;
+    const ch = hexHere(S, c.x, c.y);
+    html = `<b>${c.name}</b> ${facTag(c.owner)}<div>${zhouOfCity(c)}・${KIND_TAG(c)}・${ch ? BIOME[ch.b].n : TERRAIN[c.terrain]}</div><div>兵 ${fmt(c.troops)}・城防 ${c.wall}・武將 ${gs}${ars ? `・部隊 ${ars}` : ''}</div>`;
   }
   tip.innerHTML = html;
   tip.classList.remove('hidden');
@@ -444,11 +508,18 @@ $('mapwrap').addEventListener('pointercancel', ptrEnd);
 $('mapwrap').addEventListener('wheel', e => { if (!S) return; e.preventDefault(); zoomAt(...wrapXY(e), Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
 window.addEventListener('resize', () => { if (S && $('screen-game').classList.contains('active')) { drawMap(); renderIntel(); } });
 
+$('minimap').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  const r = e.currentTarget.getBoundingClientRect();
+  flyTo((e.clientX - r.left) / r.width * MAP_W, (e.clientY - r.top) / r.height * MAP_H, V.z, 300);
+});
 $('mapwrap').addEventListener('click', e => {
   const b = e.target.closest('[data-mz]');
   if (!b || !S) return;
   const k = b.dataset.mz;
-  if (k === 'in') zoomAt(CW / 2, CH / 2, 1.4);
+  if (k === 'world') goWorld();
+  else if (k === 'region') goRegion();
+  else if (k === 'in') zoomAt(CW / 2, CH / 2, 1.4);
   else if (k === 'out') zoomAt(CW / 2, CH / 2, 1 / 1.4);
   else if (k === 'home') { const c = R.city(S, sel || (R.citiesOf(S, S.player)[0] || {}).id || 1); centerOn(c.x, c.y); drawMap(); }
   else if (k === 'cancel' && pickMode) { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); if (pm.onCancel) pm.onCancel(); }
@@ -482,6 +553,13 @@ function mapTap(sx, sy) {
   const av = near(armyViews(), a => a.x + 0.6, a => a.y - 2, 18);
   if (av) { selArmy = selArmy === av.id ? null : av.id; if (selArmy) sel = null; if (follow != null && selArmy) follow = selArmy; sheetFor(); renderMap(); renderPanel(); renderIntel(); return; }
   const c = near(S.cities, c => c.x, c => c.y, 22);
+  // 天下圖點空地：拉近進入該處的州郡圖
+  if (!c && regionBlend(V.z, zMin()) < 0.5 && zhouAt(lx, ly)) { flyTo(lx, ly, zMin() * REGION_Z); return; }
+  // 手機：州郡圖點空地顯示該格地形
+  if (!c && isNarrow()) {
+    const hx = hexHere(S, lx, ly);
+    if (hx && hx.b !== 'sea') { const TN = TERRAINS[BIOME[hx.b].move]; toast(`${hx.zhou || ''}・${BIOME[hx.b].n}${hx.river ? `・臨${hx.river}` : ''}${TN && hx.b !== 'lake' ? `・行軍 ×${TN.mul}` : ''}`, 1800); }
+  }
   selArmy = null;
   sel = c ? (sel === c.id ? null : c.id) : null;
   sheetFor();

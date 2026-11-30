@@ -451,3 +451,43 @@ body.marching #panel { opacity: .75; }
 .logline.story { color: #3a5a6a; }
 .duel .pseudo { display: flex; gap: 2px; justify-content: center; }
 .duel .pseudo img { width: 56px; height: 56px; }
+
+/* ---------- v1.0 天下／州郡分頁與小地圖 ---------- */
+#maptabs { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 4; display: flex; padding: 3px; gap: 3px;
+  background: rgba(22,15,10,.86); border: 1px solid rgba(201,163,90,.6); box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+#maptabs .btn { margin: 0; min-height: 30px; padding: 3px 16px; letter-spacing: 3px; background: transparent; color: #c9b48a; border: 0; box-shadow: none; border-radius: 0; }
+#maptabs .btn.on { background: linear-gradient(180deg, #9a3422, #5e1a10); color: #fff3d6; box-shadow: inset 0 0 0 1px var(--gold); }
+#minimap { position: absolute; left: 8px; bottom: 40px; z-index: 4; width: 200px; height: 125px; cursor: pointer;
+  border: 1px solid var(--gold); box-shadow: 0 0 0 2px rgba(20,12,8,.85), 0 6px 18px rgba(0,0,0,.5); }
+@media not all and (orientation: landscape) and (min-width: 700px) {
+  #maptabs { top: auto; bottom: 30px; }
+  #maptabs .btn { min-height: 28px; padding: 2px 12px; font-size: 13px; }
+  #minimap { width: 120px; height: 75px; bottom: 30px; left: 6px; }
+}
+
+/* ---------- v1.0 介面：黑漆描金 ---------- */
+#topbar { background: linear-gradient(180deg, rgba(26,17,10,.98), rgba(18,12,7,.96)); border-bottom: 1px solid rgba(201,163,90,.75); box-shadow: 0 3px 14px rgba(0,0,0,.55); }
+.tb-date { font-size: 18px; letter-spacing: 3px; text-shadow: 0 0 10px rgba(242,218,142,.25); }
+.tb-res span { background: rgba(0,0,0,.4); border-color: rgba(201,163,90,.45); border-radius: 16px; padding: 3px 10px; }
+#bottombar { background: linear-gradient(0deg, rgba(20,13,8,.99), rgba(28,19,11,.97)); border-top: 1px solid rgba(201,163,90,.75); }
+#bottombar .btn:not(.red), #topbar .btn {
+  background: linear-gradient(180deg, #3a2a1a, #22170e); color: var(--gold-hi); border: 1px solid rgba(201,163,90,.85);
+  box-shadow: inset 0 1px 0 rgba(255,220,160,.12), 0 2px 0 #000; letter-spacing: 3px;
+}
+#bottombar .btn.red { letter-spacing: 3px; }
+#mapwrap { background: #1d3644; border-bottom: 1px solid rgba(201,163,90,.6); box-shadow: inset 0 0 90px 10px rgba(0,0,0,.45); }
+#mapwrap::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 120px 30px rgba(0,0,0,.35); z-index: 1; }
+.mapui .btn:not(.red):not(.on) {
+  background: rgba(24,16,10,.86); color: var(--gold-hi); border: 1px solid rgba(201,163,90,.7); box-shadow: 0 4px 12px rgba(0,0,0,.45);
+}
+.mapui .btn.sel { background: linear-gradient(180deg, #9a3422, #5e1a10) !important; color: #fff3d6 !important; }
+.clabel {
+  background: rgba(24,18,12,.84); color: #f1e4c4; border: 1px solid rgba(214,180,110,.55); border-radius: 0;
+  box-shadow: 0 2px 6px rgba(0,0,0,.45); padding: 2px 6px 2px 2px; font-weight: 600; letter-spacing: 1px;
+}
+.clabel.k-pass, .clabel.k-port { background: rgba(24,18,12,.72); color: #e6d7b4; padding: 1px 5px; }
+.clabel.mine { border-color: #e0a060; box-shadow: 0 0 0 1px rgba(224,160,96,.45), 0 2px 6px rgba(0,0,0,.45); }
+.clabel.sel { background: rgba(60,30,14,.95); outline: 2px solid #ffd27a; outline-offset: 1px; }
+.clabel.pick { border-color: #ff7a5a; background: rgba(90,26,16,.92); }
+.alabel { background: rgba(20,14,8,.85); border: 1px solid rgba(214,180,110,.4); padding: 2px 5px; font-size: 11px; }
+#maptip .muted { color: #b8a27a; }
