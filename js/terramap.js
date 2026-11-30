@@ -136,7 +136,7 @@ const nearestCity = (s, x, y, max) => {
   return bc;
 };
 const wTint = { key: '', cv: null };
-function worldTint(s) {
+export function worldTint(s) {
   const key = ownerKey(s);
   if (wTint.key === key) return wTint.cv;
   const gw = MAP_W, gh = MAP_H, ids = FACTIONS.map(f => f.id);
@@ -273,7 +273,7 @@ function hexOwners(s) {
 export const hexOwnerAt = (s, q, r) => { const t = hexOwners(s); return t.own[r * HEX_COLS + q] || null; };
 
 // ---------- 季節色調 ----------
-const SEASON_WASH = ['rgba(150,200,120,.06)', 'rgba(60,140,60,.05)', 'rgba(210,150,50,.12)', 'rgba(225,232,240,.22)'];
+export const SEASON_WASH = ['rgba(150,200,120,.06)', 'rgba(60,140,60,.05)', 'rgba(210,150,50,.12)', 'rgba(225,232,240,.22)'];
 
 // 0 = 天下圖，1 = 州郡圖（依縮放平滑切換）
 export function regionBlend(z, zMin) {
