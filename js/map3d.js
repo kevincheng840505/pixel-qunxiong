@@ -86,7 +86,7 @@ const modelName = c => c.kind === 'pass' ? 'pass0' : c.kind === 'port' ? 'port0'
 const VILLAGE_N = 4;
 // 部隊模型（tools/blender_units.py）：寫實比例的步卒與騎馬主將，未壓縮（體積小，方便合併成小隊網格）
 let UNITS = null;
-const UNIT_NAMES = ['unit_spear', 'unit_shield', 'unit_bow', 'unit_general'];
+const UNIT_NAMES = ['unit_ji', 'unit_dao', 'unit_nu', 'unit_general'];   // 戟兵、刀盾兵、弩手、主將（漢末裝束）
 const UNITS_READY = typeof document === 'undefined' ? Promise.resolve() : Promise.all(UNIT_NAMES.map(n => {
   gltf = gltf || new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   return gltf.loadAsync(`img/models/${n}.glb`).then(g => {
@@ -436,7 +436,7 @@ function unitSquad(n) {
   put('unit_general', 0, 0.55, 0, 0.82);
   for (let i = 0; i < n; i++) {
     const r = Math.floor(i / cols), c = i % cols, w = Math.min(cols, n - r * cols);
-    const kind = r === 0 ? 'unit_shield' : r === rows - 1 && rows >= 3 ? 'unit_bow' : 'unit_spear';
+    const kind = r === 0 ? 'unit_dao' : r === rows - 1 && rows >= 3 ? 'unit_nu' : 'unit_ji';
     const jx = (hash(i, n, 61) - 0.5) * 0.06, jz = (hash(i, n, 62) - 0.5) * 0.06;
     put(kind, (c - (w - 1) / 2) * 0.32 + jx, -0.35 - r * 0.34 + jz, (hash(i, n, 63) - 0.5) * 0.25, 0.9);
   }
