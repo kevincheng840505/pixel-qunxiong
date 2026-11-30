@@ -191,11 +191,16 @@ function portGeo(id) {
   }
   return { geo: b.geo(), flag: [1.3, 2.1, -0.9], w: 3.8 };
 }
+let SHARED = null;
 function flagMesh(mat) {
   const g = new T.Group();
-  const pole = new T.Mesh(new T.BoxGeometry(0.06, 1.5, 0.06), new T.MeshLambertMaterial({ color: '#2a1d12' })); pole.position.y = 0.75; g.add(pole);
-  const cloth = new T.PlaneGeometry(0.95, 0.6, 6, 1); cloth.translate(0.5, 1.2, 0);
-  const f = new T.Mesh(cloth, mat); g.add(f); g.userData.cloth = f;
+  // 幾何與旗桿材質全場共用，移除部隊時就沒有需要釋放的 GPU 資源
+  if (!SHARED) {
+    const cloth = new T.PlaneGeometry(0.95, 0.6, 6, 1); cloth.translate(0.5, 1.2, 0);
+    SHARED = { pole: new T.BoxGeometry(0.06, 1.5, 0.06), poleMat: new T.MeshLambertMaterial({ color: '#2a1d12' }), cloth, base: new T.CylinderGeometry(1.0, 1.08, 0.1, 24), body: stdMat() };
+  }
+  const pole = new T.Mesh(SHARED.pole, SHARED.poleMat); pole.position.y = 0.75; g.add(pole);
+  const f = new T.Mesh(SHARED.cloth, mat); g.add(f); g.userData.cloth = f;
   return g;
 }
 function facMat(fid) {
@@ -492,9 +497,9 @@ export function render(s, opts = {}) {
     let g = armies.get(a.id);
     if (!g) {
       g = new T.Group();
-      const body = new T.Mesh(armyGeo(), stdMat()); body.castShadow = true; g.add(body);
-      const base = new T.Mesh(new T.CylinderGeometry(1.0, 1.08, 0.1, 24), facMat(a.fid)); base.position.y = 0.02; base.receiveShadow = true; g.add(base);
-      const fl = flagMesh(facMat(a.fid)); fl.position.set(-0.28, 0, -0.1); fl.scale.set(1.25, 1.5, 1.25); g.add(fl);
+      const fl = flagMesh(facMat(a.fid));
+      const body = new T.Mesh(armyGeo(), SHARED.body); body.castShadow = true; g.add(body);
+      const base = new T.Mesh(SHARED.base, facMat(a.fid)); base.position.y = 0.02; base.receiveShadow = true; g.add(base); fl.position.set(-0.28, 0, -0.1); fl.scale.set(1.25, 1.5, 1.25); g.add(fl);
       g.userData = { base, fl, face: 0 };
       scene.add(g); armies.set(a.id, g);
     }
