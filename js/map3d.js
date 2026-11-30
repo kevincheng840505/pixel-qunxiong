@@ -2,6 +2,7 @@
 import * as T from './vendor/three.module.min.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { MeshoptDecoder } from './vendor/meshopt_decoder.module.js';
+import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { CITIES, EDGES, MAP_W, MAP_H } from './data.js';
 import { elevation, isSea, riverPaths, LAKES, hash } from './geo.js';
 import { biomeAt } from './region.js';
@@ -9,7 +10,19 @@ import { worldTint, SEASON_WASH } from './terramap.js';
 import { facColor } from './art.js';
 
 const LOW = typeof matchMedia !== 'undefined' && matchMedia('(max-width: 760px), (pointer: coarse)').matches;
-const STEP = LOW ? 1.5 : 1.2;   // 地形網格間距（邏輯單位）
+// 畫質分級：手機預設「中」，桌機預設「高」；玩家可在選單切換，太慢時自動往下調
+// step、tex、trees 只在載入時生效；其餘可即時切換
+export const QUALITY = {
+  high: { n: '高', step: 1.2, shadow: true, dpr: 1.75, trees: 1, hiZoom: 12, tex: 4096 },
+  mid: { n: '中', step: 1.5, shadow: true, dpr: 1.25, trees: 0.6, hiZoom: 20, tex: 2880 },
+  low: { n: '低', step: 2.0, shadow: false, dpr: 1, trees: 0.35, hiZoom: Infinity, tex: 2048 },
+};
+const store = typeof localStorage !== 'undefined' ? localStorage : { getItem: () => null, setItem() {} };
+let qName = QUALITY[store.getItem('pxqx.q')] ? store.getItem('pxqx.q') : LOW ? 'mid' : 'high';
+let Q = QUALITY[qName];
+const LOADQ = Q;                 // 載入時的設定（地形網格、貼圖、樹木密度）
+export const quality = () => qName;
+const STEP = LOADQ.step;   // 地形網格間距（邏輯單位）
 
 const GW = Math.round(MAP_W / STEP) + 1, GH = Math.round(MAP_H / STEP) + 1;
 const SEA_Y = -0.12, FLOOR_Y = -1.3;
@@ -71,6 +84,23 @@ function loadModelSet(lod, names) {
 }
 const modelName = c => c.kind === 'pass' ? 'pass0' : c.kind === 'port' ? 'port0' : `city${c.size === '大' ? 'L' : c.size === '中' ? 'M' : 'S'}${c.id % 2}`;
 const VILLAGE_N = 4;
+// 部隊模型（tools/blender_units.py）：寫實比例的步卒與騎馬主將，未壓縮（體積小，方便合併成小隊網格）
+let UNITS = null;
+const UNIT_NAMES = ['unit_spear', 'unit_shield', 'unit_bow', 'unit_general'];
+const UNITS_READY = typeof document === 'undefined' ? Promise.resolve() : Promise.all(UNIT_NAMES.map(n => {
+  gltf = gltf || new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  return gltf.loadAsync(`img/models/${n}.glb`).then(g => {
+    g.scene.updateMatrixWorld(true);
+    const body = [], tab = [];
+    g.scene.traverse(o => {
+      if (!o.isMesh) return;
+      const geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+      for (const k of Object.keys(geo.attributes)) if (!['position', 'normal', 'color'].includes(k)) geo.deleteAttribute(k);
+      (/tab/.test(o.material.name) ? tab : body).push(geo.index ? geo.toNonIndexed() : geo);
+    });
+    return [n, { body: mergeGeometries(body), tab: mergeGeometries(tab) }];
+  });
+})).then(list => { UNITS = Object.fromEntries(list); ARMY_GEO.clear(); dirty = true; }).catch(e => console.warn('部隊模型讀取失敗，沿用簡易模型', e));
 const MODELS_READY = typeof document === 'undefined' ? Promise.resolve(false) : fetch('img/models/models.json').then(r => r.json()).then(meta => {
   MODEL.meta = meta;
   const names = [...new Set(CITIES.map(modelName))];
@@ -370,6 +400,7 @@ const squadN = troops => Math.max(2, Math.min(12, Math.round((troops || 0) / 150
 const ARMY_GEO = new Map();
 function armyGeo(n) {
   if (ARMY_GEO.has(n)) return ARMY_GEO.get(n);
+  if (UNITS) { const g = unitSquad(n); ARMY_GEO.set(n, g); return g; }
   const b = new Builder(), tb = new Builder();
   const man = (x, z, s, weapon) => {
     b.box(0.08 * s, 0.2 * s, 0.1 * s, x - 0.05 * s, 0, z, '#2c2a2c'); b.box(0.08 * s, 0.2 * s, 0.1 * s, x + 0.05 * s, 0, z, '#2c2a2c');
@@ -395,6 +426,22 @@ function armyGeo(n) {
   ARMY_GEO.set(n, out);
   return out;
 }
+// 寫實小隊：主將騎馬在前，後面依列排刀盾、長矛、弓手；每人略微錯位、轉向，不會像閱兵
+function unitSquad(n) {
+  const cols = n > 6 ? 4 : 3, rows = Math.ceil(n / cols), body = [], tab = [], M = new T.Matrix4(), Q = new T.Quaternion(), S1 = new T.Vector3(1, 1, 1), P = new T.Vector3();
+  const put = (name, x, z, yaw, k) => {
+    const u = UNITS[name]; Q.setFromAxisAngle(v3.set(0, 1, 0), yaw); P.set(x, 0, z); M.compose(P, Q, S1.setScalar(k));
+    body.push(u.body.clone().applyMatrix4(M)); tab.push(u.tab.clone().applyMatrix4(M));
+  };
+  put('unit_general', 0, 0.55, 0, 0.82);
+  for (let i = 0; i < n; i++) {
+    const r = Math.floor(i / cols), c = i % cols, w = Math.min(cols, n - r * cols);
+    const kind = r === 0 ? 'unit_shield' : r === rows - 1 && rows >= 3 ? 'unit_bow' : 'unit_spear';
+    const jx = (hash(i, n, 61) - 0.5) * 0.06, jz = (hash(i, n, 62) - 0.5) * 0.06;
+    put(kind, (c - (w - 1) / 2) * 0.32 + jx, -0.35 - r * 0.34 + jz, (hash(i, n, 63) - 0.5) * 0.25, 0.9);
+  }
+  return { body: mergeGeometries(body), tab: mergeGeometries(tab), depth: 0.6 + rows * 0.34 };
+}
 const tabMats = new Map();
 function tabMat(fid) {
   const col = fid ? facColor(fid) : '#9a9080';
@@ -411,11 +458,11 @@ export function init(canvas) {
   } catch (e) { renderer = null; return false; }
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
-  renderer.shadowMap.enabled = !LOW; renderer.shadowMap.type = T.PCFShadowMap; renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.enabled = Q.shadow; renderer.shadowMap.type = T.PCFShadowMap; renderer.shadowMap.autoUpdate = false;
   scene = new T.Scene(); scene.background = new T.Color('#0e161c'); scene.fog = new T.Fog('#0e161c', 100, 1000);
   cam = new T.PerspectiveCamera(FOV, 1, 1, 4000);
   hemi = new T.HemisphereLight('#dfe9f2', '#6b5a44', 1.25); scene.add(hemi);
-  sun = new T.DirectionalLight('#fff1d6', 2.3); sun.castShadow = !LOW;
+  sun = new T.DirectionalLight('#fff1d6', 2.3); sun.castShadow = Q.shadow;
   sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.35;
   scene.add(sun); scene.add(sun.target);
   ASSETS.then(build);
@@ -438,7 +485,7 @@ function build() {
   tg.setAttribute('position', new T.BufferAttribute(pos, 3)); tg.setAttribute('uv', new T.BufferAttribute(uv, 2)); tg.setIndex(new T.BufferAttribute(idx, 1));
   tg.computeVertexNormals();
   texCv = document.createElement('canvas'); texCv.width = PAINT ? PAINT.width : 1920; texCv.height = PAINT ? PAINT.height : 1200;
-  if (LOW && texCv.width > 2048) { texCv.width = 2048; texCv.height = 1280; }
+  if (texCv.width > LOADQ.tex) { texCv.height = Math.round(texCv.height * LOADQ.tex / texCv.width); texCv.width = LOADQ.tex; }
   texCv.getContext('2d').fillStyle = '#d6cbb0'; texCv.getContext('2d').fillRect(0, 0, texCv.width, texCv.height);
   tex = new T.CanvasTexture(texCv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   // 細紋：平鋪的雜訊凹凸，拉近時地表才不會糊成一片
@@ -590,7 +637,7 @@ function buildRoads() {
 function scheduleTrees() {
   const list = [[], []];      // 針葉、闊葉
   const P = { forest: 0.95, jungle: 0.8, hill: 0.12, mountain: 0.16, plain: 0.035, paddy: 0.028, steppe: 0.008, marsh: 0.05, loess: 0.025 };
-  const dens = LOW ? 0.55 : 1;
+  const dens = LOADQ.trees;
   let row = 0;
   const idle = f => setTimeout(() => { const t0 = performance.now(); f({ timeRemaining: () => 14 - (performance.now() - t0) }); }, 0);
   const work = dl => {
@@ -677,9 +724,25 @@ function syncTexture(s) {
 }
 
 // ---------- 視角與投影 ----------
+let lastDpr = 1;
+// 切換畫質：回傳是否有部分設定要重新開啟遊戲才生效
+export function setQuality(name) {
+  if (!QUALITY[name]) return false;
+  qName = name; Q = QUALITY[name]; store.setItem('pxqx.q', name);
+  if (renderer) {
+    renderer.setPixelRatio(Math.min(lastDpr, Q.dpr)); renderer.setSize(CW, CH, false);
+    if (renderer.shadowMap.enabled !== Q.shadow) {
+      renderer.shadowMap.enabled = Q.shadow; sun.castShadow = Q.shadow;
+      scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); });
+      shadowKey = '';
+    }
+    dirty = true;
+  }
+  return Q.step !== LOADQ.step || Q.trees !== LOADQ.trees || Q.tex !== LOADQ.tex;
+}
 export function resize(cw, ch, dpr) {
   if (!renderer) return;
-  renderer.setPixelRatio(LOW ? Math.min(dpr, 1.5) : Math.min(dpr, 1.5)); renderer.setSize(cw, ch, false); dirty = true;
+  lastDpr = dpr; renderer.setPixelRatio(Math.min(dpr, Q.dpr)); renderer.setSize(cw, ch, false); dirty = true;
 }
 export function setView(V, cw, ch, bl) {
   if (!renderer) return;
@@ -740,7 +803,7 @@ export function render(s, opts = {}) {
   const showTrees = vz * pitchSin() > 2.4;
   for (const im of trees) im.visible = showTrees;
   // 建築細節分級：拉近才換高細節模型
-  const hiOn = vz >= (LOW ? 20 : 12);
+  const hiOn = vz >= Q.hiZoom;
   if (hiOn) requestHi();
   for (const im of villageMeshes.lo) im.visible = showTrees && !(hiOn && villageMeshes.hi.length);
   for (const im of villageMeshes.hi) im.visible = showTrees && hiOn;
@@ -778,16 +841,18 @@ export function render(s, opts = {}) {
       g = new T.Group();
       const fl = flagMesh(facMat(a.fid));
       const ag = armyGeo(squadN(a.troops));
+      UNITS_READY.then(() => { dirty = true; });
       const body = new T.Mesh(ag.body, SHARED.body); body.castShadow = true; g.add(body);
       const tab = new T.Mesh(ag.tab, tabMat(a.fid)); tab.castShadow = true; g.add(tab);
-      const base = new T.Mesh(SHARED.base, facMat(a.fid)); base.position.y = 0.02; base.scale.set(0.85, 1, 0.85); base.receiveShadow = true; g.add(base); fl.position.set(-0.3, 0, -0.1); fl.scale.set(0.95, 1.15, 0.95); g.add(fl);
+      const base = new T.Mesh(SHARED.base, facMat(a.fid)); base.position.y = 0.02; base.scale.set(0.85, 1, 0.85); base.receiveShadow = true; g.add(base); fl.position.set(-0.32, 0, 0.15); fl.scale.set(0.6, 1.0, 0.6); g.add(fl);
       g.userData = { base, fl, face: 0, body, tab, n: squadN(a.troops) };
       scene.add(g); armies.set(a.id, g);
     }
     const u = g.userData, m = facMat(a.fid);
     u.base.material = m; u.fl.userData.cloth.material = m; u.tab.material = tabMat(a.fid);
     const n = squadN(a.troops);
-    if (n !== u.n) { const ag = armyGeo(n); u.body.geometry = ag.body; u.tab.geometry = ag.tab; u.n = n; }
+    const ag = armyGeo(n);
+    if (u.body.geometry !== ag.body) { u.body.geometry = ag.body; u.tab.geometry = ag.tab; u.n = n; }
     g.position.set(a.x, groundAt(a.x, a.y) + 0.05 + (a.moving ? Math.abs(Math.sin(now / 150 + a.id)) * 0.06 * ak : 0), a.y);
     g.scale.setScalar(ak);
     if (a.path && a.path.length >= 2) { const [nx, ny] = a.path[1]; if (Math.hypot(nx - a.x, ny - a.y) > 0.3) u.face = Math.atan2(nx - a.x, ny - a.y); }
