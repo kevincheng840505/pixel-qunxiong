@@ -3,7 +3,8 @@ import * as R from './rules.js';
 import * as B from './battle.js';
 import * as T from './tactics.js';
 import { runTactical } from './battleui.js';
-import { drawInkMap, drawInkTitle, clampView } from './inkmap.js';
+import { drawInkMap, drawInkTitle, clampView, drawOverlay } from './inkmap.js';
+import * as M3 from './map3d.js';
 import { regionBlend, drawMinimap, hexHere } from './terramap.js';
 import { zhouAt, zhouOfCity, BIOME } from './region.js';
 import { aiMilitary, aiProposals } from './ai.js';
@@ -187,6 +188,18 @@ let selArmy = null;
 let pickMode = null;     // { set:Set, title, onPick(id), onCancel() }
 const zMin = () => Math.max(CW / MAP_W, CH / MAP_H);
 
+// 3D 模式：以 WebGL 畫地圖；不支援時退回 2D
+let use3d = null;
+const is3d = () => { if (use3d === null) use3d = localStorage.getItem('pxqx.2d') !== '1' && M3.init($('map3d')); return use3d; };
+const cam3 = () => M3.setView(V, CW, CH, regionBlend(V.z, zMin()));
+// 螢幕 ↔ 邏輯座標
+function s2l(sx, sy) { if (!is3d()) return [V.x + sx / V.z, V.y + sy / V.z]; cam3(); return M3.unproject(sx, sy); }
+function s2flat(sx, sy) { if (!is3d()) return [V.x + sx / V.z, V.y + sy / V.z]; cam3(); return M3.unprojectFlat(sx, sy); }
+function l2s(x, y, up = 0) { if (!is3d()) return [(x - V.x) * V.z, (y - V.y) * V.z]; return M3.project(x, y, up); }
+// 讓邏輯點 (lx, ly) 落在螢幕 (sx, sy)
+function pinTo(lx, ly, sx, sy) {
+  for (let i = 0; i < 2; i++) { const [cx, cy] = s2flat(sx, sy); V.x += lx - cx; V.y += ly - cy; clampView(V, CW, CH); }
+}
 function sizeMap() {
   const w = $('mapwrap'), cv = $('map');
   DPR = Math.min(2, window.devicePixelRatio || 1);
@@ -195,6 +208,7 @@ function sizeMap() {
     const cx = V.x + CW / 2 / V.z, cy = V.y + CH / 2 / V.z;
     CW = cw; CH = ch;
     cv.width = Math.round(CW * DPR); cv.height = Math.round(CH * DPR);
+    if (is3d()) M3.resize(CW, CH, DPR);
     centerOn(cx, cy);
     labelsDirty = true;
   }
@@ -206,10 +220,9 @@ function centerOn(x, y, z) {
   clampView(V, CW, CH);
 }
 function zoomAt(sx, sy, f) {
-  const lx = V.x + sx / V.z, ly = V.y + sy / V.z;
+  const [lx, ly] = s2flat(sx, sy);
   V.z *= f; clampView(V, CW, CH);
-  V.x = lx - sx / V.z; V.y = ly - sy / V.z;
-  clampView(V, CW, CH);
+  pinTo(lx, ly, sx, sy);
   drawMap();
 }
 
@@ -290,10 +303,12 @@ function drawCanvas(t = performance.now()) {
   sizeMap();
   fx = fx.filter(f => !f.fade || t - f.fade < 700);
   const bl = regionBlend(V.z, zMin());
-  drawInkMap($('map').getContext('2d'), S, V, {
+  const o = {
     dpr: DPR, selected: sel, pick: pickMode ? pickMode.set : null, armies: armyViews(), t, night, fx,
     hover: hoverCity, blend: bl, zhou: focusZhou(),
-  });
+  };
+  if (is3d()) { cam3(); M3.render(S, o); drawOverlay($('map').getContext('2d'), S, V, o, M3); }
+  else drawInkMap($('map').getContext('2d'), S, V, o);
   drawMapChrome(bl);
 }
 
@@ -305,6 +320,8 @@ function drawMap() {
 
 // 部隊圖示在地圖上的縮放（與 inkmap.js 繪製時一致：圖示單位 → 邏輯座標）
 const armyScale = () => (2.8 + 1.4 * regionBlend(V.z, zMin())) / V.z;
+// 部隊圖示中心在螢幕上的位置（點選、停留判定用）
+const armyAt = a => { if (is3d()) return l2s(a.x, a.y, 0.8 * M3.armyScale()); const ak = armyScale(); return l2s(a.x + 0.6 * ak, a.y - 2 * ak); };
 // 目前聚焦的州：州郡圖取畫面中心，天下圖取選取的據點
 function focusZhou() {
   if (regionBlend(V.z, zMin()) >= 0.5) return zhouAt(V.x + CW / 2 / V.z, V.y + CH / 2 / V.z);
@@ -355,17 +372,19 @@ function goRegion() {
 
 function drawLabels() {
   const armies = armyViews();
+  const d3 = is3d(); if (d3) cam3();
   const bl = regionBlend(V.z, zMin()), minor = bl >= 0.5;
   let html = '';
   for (const c of S.cities) {
     const picked = pickMode && pickMode.set.has(c.id);
     if (c.kind !== 'city' && !minor && c.id !== sel && !picked) continue;
-    const px = (c.x - V.x) * V.z, py = (c.y - V.y) * V.z + (c.kind === 'city' ? 9 : 7) * (0.62 + 0.5 * bl) + 2;
+    let [px, py] = l2s(c.x, c.y);
+    py += d3 ? (c.kind === 'city' ? 3.0 : 2.4) * V.z * M3.nodeScale() * M3.pitchSin() * 0.62 + 4 : (c.kind === 'city' ? 9 : 7) * (0.62 + 0.5 * bl) + 2;
     if (px < -50 || py < -20 || px > CW + 50 || py > CH + 10) continue;
     html += `<div class="clabel k-${c.kind} ${c.owner === S.player ? 'mine' : ''} ${sel === c.id ? 'sel' : ''} ${picked ? 'pick' : ''}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${c.kind === 'city' ? `<i style="background:${A.facColor(c.owner)};color:${c.owner === 'gong' ? '#2b2118' : '#fff'}">${c.owner ? A.FAC_GLYPH[c.owner] : '－'}</i>` : ''}${c.name}</div>`;
   }
   for (const a of armies) {
-    const px = (a.x - V.x) * V.z, py = (a.y - V.y) * V.z - 6.5 * (2.8 + 1.4 * bl);
+    let [px, py] = d3 ? l2s(a.x, a.y, 2.6 * M3.armyScale()) : l2s(a.x, a.y); py -= d3 ? 12 : 6.5 * (2.8 + 1.4 * bl);
     if (px < -50 || py < -20 || px > CW + 50 || py > CH + 10 || bl < 0.3) continue;
     html += `<div class="alabel ${a.fid === S.player ? 'mine' : ''}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${esc(a.name)} ${fmt(a.troops)}</div>`;
   }
@@ -426,10 +445,11 @@ $('mapwrap').addEventListener('pointerdown', e => {
   if (e.target.closest('.mapui') || !S) return;
   $('mapwrap').setPointerCapture(e.pointerId);
   ptrs.set(e.pointerId, wrapXY(e));
-  if (ptrs.size === 1) drag = { p: wrapXY(e), vx: V.x, vy: V.y, moved: false };
+  if (ptrs.size === 1) drag = { p: wrapXY(e), l: s2flat(...wrapXY(e)), moved: false };
   else if (ptrs.size === 2) {
     const [a, b] = [...ptrs.values()];
-    pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, z: V.z, lx: V.x + (a[0] + b[0]) / 2 / V.z, ly: V.y + (a[1] + b[1]) / 2 / V.z };
+    const [plx, ply] = s2flat((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, z: V.z, lx: plx, ly: ply };
     if (drag) drag.moved = true;
   }
 });
@@ -440,20 +460,20 @@ $('mapwrap').addEventListener('pointermove', e => {
     const [a, b] = [...ptrs.values()];
     const d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
     V.z = pinch.z * d / pinch.d; clampView(V, CW, CH);
-    V.x = pinch.lx - mx / V.z; V.y = pinch.ly - my / V.z; clampView(V, CW, CH);
+    pinTo(pinch.lx, pinch.ly, mx, my);
     renderMap();
   } else if (drag) {
     const [x, y] = wrapXY(e);
     const dx = x - drag.p[0], dy = y - drag.p[1];
     if (!drag.moved && Math.hypot(dx, dy) > 6) { drag.moved = true; if (follow != null) { follow = null; labelsDirty = true; } }
-    if (drag.moved) { V.x = drag.vx - dx / V.z; V.y = drag.vy - dy / V.z; clampView(V, CW, CH); renderMap(); }
+    if (drag.moved) { pinTo(drag.l[0], drag.l[1], x, y); renderMap(); }
   }
 });
 const ptrEnd = e => {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.delete(e.pointerId);
   if (ptrs.size < 2) pinch = null;
-  if (ptrs.size === 1) { const p = [...ptrs.values()][0]; drag = { p, vx: V.x, vy: V.y, moved: true }; return; }
+  if (ptrs.size === 1) { const p = [...ptrs.values()][0]; drag = { p, l: s2flat(...p), moved: true }; return; }
   if (ptrs.size === 0) {
     if (drag && !drag.moved && e.type === 'pointerup') mapTap(...wrapXY(e));
     drag = null;
@@ -464,12 +484,13 @@ $('mapwrap').addEventListener('pointerleave', () => { hoverCity = hoverArmy = nu
 
 // 滑鼠停留：據點發光、顯示小卡
 function nearAt(sx, sy) {
-  const lx = V.x + sx / V.z, ly = V.y + sy / V.z;
-  let best = null, bd = 18;
-  const ak = armyScale(); for (const a of armyViews()) { const d = Math.hypot((a.x + 0.6 * ak - lx) * V.z, (a.y - 2 * ak - ly) * V.z); if (d < bd) { bd = d; best = { army: a.id }; } }
+  if (is3d()) cam3();
+  const sd = ([px, py]) => Math.hypot(px - sx, py - sy);
+  let best = null, bd = is3d() ? 22 : 18;
+  for (const a of armyViews()) { const d = sd(armyAt(a)); if (d < bd) { bd = d; best = { army: a.id }; } }
   if (best) return best;
-  bd = 22;
-  for (const c of S.cities) { const d = Math.hypot((c.x - lx) * V.z, (c.y - ly) * V.z); if (d < bd) { bd = d; best = { city: c.id }; } }
+  bd = is3d() ? 28 : 22;
+  for (const c of S.cities) { const d = sd(l2s(c.x, c.y, 0.4)); if (d < bd) { bd = d; best = { city: c.id }; } }
   return best;
 }
 function hoverAt(e) {
@@ -481,7 +502,7 @@ function hoverAt(e) {
   $('mapwrap').classList.toggle('hovering', !!h);
   let html;
   if (!h) {
-    const lx = V.x + sx / V.z, ly = V.y + sy / V.z, hx = hexHere(S, lx, ly);
+    const [lx, ly] = s2l(sx, sy), hx = hexHere(S, lx, ly);
     if (!hx || hx.b === 'sea') { tip.classList.add('hidden'); return; }
     if (regionBlend(V.z, zMin()) < 0.5) {
       if (!hx.zhou) { tip.classList.add('hidden'); return; }
@@ -541,20 +562,21 @@ $('mapwrap').addEventListener('click', e => {
 
 function mapTap(sx, sy) {
   if (busy) return;
-  const lx = V.x + sx / V.z, ly = V.y + sy / V.z;
-  const near = (list, fx, fy, r) => {
+  const [lx, ly] = s2l(sx, sy), d3 = is3d();
+  const near = (list, at, r) => {
     let best = null, bd = r;
-    for (const o of list) { const d = Math.hypot((fx(o) - lx) * V.z, (fy(o) - ly) * V.z); if (d < bd) { bd = d; best = o; } }
+    for (const o of list) { const [px, py] = at(o), d = Math.hypot(px - sx, py - sy); if (d < bd) { bd = d; best = o; } }
     return best;
   };
+  const cityAt = c => l2s(c.x, c.y, 0.4);
   if (pickMode) {
-    const c = near(S.cities.filter(c => pickMode.set.has(c.id)), c => c.x, c => c.y, 26);
+    const c = near(S.cities.filter(c => pickMode.set.has(c.id)), cityAt, d3 ? 32 : 26);
     if (c) { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(c.id); }
     return;
   }
-  const ak = armyScale(), av = near(armyViews(), a => a.x + 0.6 * ak, a => a.y - 2 * ak, 18);
+  const av = near(armyViews(), armyAt, d3 ? 22 : 18);
   if (av) { selArmy = selArmy === av.id ? null : av.id; if (selArmy) sel = null; if (follow != null && selArmy) follow = selArmy; sheetFor(); renderMap(); renderPanel(); renderIntel(); return; }
-  const c = near(S.cities, c => c.x, c => c.y, 22);
+  const c = near(S.cities, cityAt, d3 ? 28 : 22);
   // 天下圖點空地：拉近進入該處的州郡圖
   if (!c && regionBlend(V.z, zMin()) < 0.5 && zhouAt(lx, ly)) { flyTo(lx, ly, zMin() * REGION_Z); return; }
   // 手機：州郡圖點空地顯示該格地形
@@ -1448,4 +1470,4 @@ function openHelp() {
 }
 
 // 測試用：網址加上 ?debug 時開放內部狀態
-if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; } };
+if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, M3, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; } };
