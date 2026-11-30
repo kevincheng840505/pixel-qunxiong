@@ -1,5 +1,7 @@
 // 3D 地圖：立體地形、城池關港模型、樹林、部隊。座標：X = 邏輯 x，Z = 邏輯 y，Y = 高度。
 import * as T from './vendor/three.module.min.js';
+import { GLTFLoader } from './vendor/GLTFLoader.js';
+import { MeshoptDecoder } from './vendor/meshopt_decoder.module.js';
 import { CITIES, EDGES, MAP_W, MAP_H } from './data.js';
 import { elevation, isSea, riverPaths, LAKES, hash } from './geo.js';
 import { biomeAt } from './region.js';
@@ -46,6 +48,132 @@ const bakedAt = (x, y) => {
   return (a[k] * (1 - u) + a[k + 1] * u) * (1 - v) + (a[k + w] * (1 - u) + a[k + w + 1] * u) * v;
 };
 export const pitchSin = () => Math.sin(pitch);
+
+// ---------- 建築模型（tools/blender_buildings.py → img/models/*.glb） ----------
+// 每種模型有 lo、hi 兩級；lo 先載入全部換掉程式化模型，拉近時才下載 hi。
+const MODEL = { meta: null, lo: new Map(), hi: new Map(), hiReq: false };
+let MMAT = null;
+const modelMats = () => MMAT || (MMAT = {
+  body: new T.MeshLambertMaterial({ vertexColors: true }),
+  ink: new T.MeshBasicMaterial({ color: '#3a3027', side: T.FrontSide }),
+});
+let gltf = null;
+function loadModelSet(lod, names) {
+  if (typeof document === 'undefined') return Promise.resolve();
+  gltf = gltf || new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  return Promise.all(names.map(n => gltf.loadAsync(`img/models/${n}_${lod}.glb`).then(g => {
+    // 取出各網格與其相對模型根的變換（gltfpack 量化後網格節點帶縮放位移）
+    g.scene.updateMatrixWorld(true);
+    const parts = [];
+    g.scene.traverse(o => { if (o.isMesh) parts.push({ geo: o.geometry, ink: /ink/.test(o.material.name), m: o.matrixWorld.clone() }); });
+    MODEL[lod].set(n, parts);
+  }))).then(() => { dirty = true; });
+}
+const modelName = c => c.kind === 'pass' ? 'pass0' : c.kind === 'port' ? 'port0' : `city${c.size === '大' ? 'L' : c.size === '中' ? 'M' : 'S'}${c.id % 2}`;
+const VILLAGE_N = 4;
+const MODELS_READY = typeof document === 'undefined' ? Promise.resolve(false) : fetch('img/models/models.json').then(r => r.json()).then(meta => {
+  MODEL.meta = meta;
+  const names = [...new Set(CITIES.map(modelName))];
+  for (let v = 0; v < VILLAGE_N; v++) names.push('village' + v);
+  return loadModelSet('lo', names).then(() => true);
+}).catch(e => { console.warn('建築模型讀取失敗，沿用程式化模型', e); return false; });
+// 把一組網格掛到群組下（共用幾何與材質）
+function modelGroup(parts, shadow) {
+  const g = new T.Group(), M = modelMats();
+  for (const p of parts) {
+    const o = new T.Mesh(p.geo, p.ink ? M.ink : M.body);
+    o.matrixAutoUpdate = false; o.matrix.copy(p.m);
+    if (!p.ink) { o.castShadow = shadow; o.receiveShadow = true; }
+    g.add(o);
+  }
+  return g;
+}
+// 據點朝向：城門朝南；關的城門順著道路；港的碼頭朝水
+function nodeYaw(c) {
+  if (c.kind === 'pass') {
+    const nb = EDGES.filter(e => e[0] === c.id || e[1] === c.id).map(e => CITIES.find(o => o.id === (e[0] === c.id ? e[1] : e[0]))).filter(Boolean);
+    if (nb.length >= 2) return Math.atan2(nb[1].x - nb[0].x, nb[1].y - nb[0].y);
+    if (nb.length === 1) return Math.atan2(nb[0].x - c.x, nb[0].y - c.y);
+    return 0;
+  }
+  if (c.kind === 'port') {
+    let best = 0, bh = 1e9;
+    for (let k = 0; k < 16; k++) {
+      const a = k / 16 * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
+      let h = 0; for (const r of [1.5, 2.5, 3.5]) h += heightAt(c.x + dx * r, c.y + dz * r);
+      if (h < bh) { bh = h; best = a; }
+    }
+    return best;
+  }
+  return 0;
+}
+// 村落：城外平地上的小聚落，位置由雜湊決定（每次相同）
+let VILLAGES = [];
+function placeVillages() {
+  VILLAGES = [];
+  for (const c of CITIES) {
+    if (c.kind !== 'city') continue;
+    const n = (c.size === '大' ? 3 : c.size === '中' ? 2 : 1) + (hash(c.id, 5, 301) > 0.5 ? 1 : 0);
+    for (let k = 0, got = 0; k < 14 && got < n; k++) {
+      const a = hash(c.id, k, 302) * Math.PI * 2, r = (c.size === '大' ? 8.5 : 7) + hash(c.id, k, 303) * 4;
+      const x = c.x + Math.sin(a) * r, y = c.y + Math.cos(a) * r;
+      if (x < 3 || y < 3 || x > MAP_W - 3 || y > MAP_H - 3) continue;
+      const h = heightAt(x, y); if (h < 0.15 || h > 3) continue;
+      let flat = true; for (const [dx, dy] of [[2, 0], [-2, 0], [0, 1.6], [0, -1.6], [1.4, 1.2], [-1.4, -1.2]]) if (Math.abs(heightAt(x + dx, y + dy) - h) > 0.35) flat = false;
+      if (!flat || RIV[Math.round(y / STEP) * GW + Math.round(x / STEP)] > 0.05) continue;
+      if (CITIES.some(o => Math.hypot(o.x - x, o.y - y) < 6) || VILLAGES.some(v => Math.hypot(v.x - x, v.y - y) < 5)) continue;
+      VILLAGES.push({ x, y, h, v: Math.floor(hash(c.id, k, 304) * VILLAGE_N), r: hash(c.id, k, 305) * Math.PI * 2 }); got++;
+    }
+  }
+}
+// 村落用實例化網格：每種樣式、每級細節、每個材質各一個
+let villageMeshes = { lo: [], hi: [] };
+function buildVillages(lod) {
+  if (!VILLAGES.length || villageMeshes[lod].length) return;
+  const M = modelMats(), P = new T.Matrix4(), Q = new T.Quaternion(), S = new T.Vector3(1.7, 1.7, 1.7),   // 村落放大，與樹木比例相稱
+    Pv = new T.Vector3(), out = new T.Matrix4();
+  for (let v = 0; v < VILLAGE_N; v++) {
+    const parts = MODEL[lod].get('village' + v), L = VILLAGES.filter(q => q.v === v);
+    if (!parts || !L.length) continue;
+    for (const p of parts) {
+      const im = new T.InstancedMesh(p.geo, p.ink ? M.ink : M.body, L.length);
+      L.forEach((q, i) => { Q.setFromAxisAngle(v3.set(0, 1, 0), q.r); Pv.set(q.x, q.h - 0.03, q.y); P.compose(Pv, Q, S); im.setMatrixAt(i, out.multiplyMatrices(P, p.m)); });
+      im.computeBoundingSphere(); im.visible = false; im.receiveShadow = !p.ink;
+      scene.add(im); villageMeshes[lod].push(im);
+    }
+  }
+  dirty = true;
+}
+function attachModels() {
+  for (const c of CITIES) {
+    const g = nodes.get(c.id), n = modelName(c), lo = MODEL.lo.get(n);
+    if (!g || !lo || g.userData.lo) continue;
+    const meta = MODEL.meta[n];
+    g.remove(g.userData.proc); g.userData.proc = null;
+    const o = modelGroup(lo, true); o.rotation.y = g.userData.yaw; g.add(o); g.userData.lo = o;
+    g.userData.w = meta.w; g.userData.glb = true;
+    const [fx, fy, fz] = meta.flag, cs = Math.cos(g.userData.yaw), sn = Math.sin(g.userData.yaw);
+    g.userData.flag.position.set(fx * cs + fz * sn, fy, -fx * sn + fz * cs);
+  }
+  buildVillages('lo');
+  dirty = true; shadowKey = '';   // 陰影快取也要重算，否則留著舊模型的影子
+}
+function attachHi() {
+  for (const c of CITIES) {
+    const g = nodes.get(c.id), hi = MODEL.hi.get(modelName(c));
+    if (!g || !hi || g.userData.hi) continue;
+    const o = modelGroup(hi, true); o.rotation.y = g.userData.yaw; o.visible = false; g.add(o); g.userData.hi = o;
+  }
+  buildVillages('hi');
+  dirty = true; shadowKey = '';
+}
+function requestHi() {
+  if (MODEL.hiReq || !MODEL.meta) return;
+  MODEL.hiReq = true;
+  const names = [...new Set(CITIES.map(modelName))];
+  for (let v = 0; v < VILLAGE_N; v++) names.push('village' + v);
+  loadModelSet('hi', names).then(attachHi).catch(e => console.warn('高細節模型讀取失敗', e));
+}
 
 // ---------- 高度場 ----------
 function buildHeights() {
@@ -361,9 +489,10 @@ if (uHex > 0.01 && vW.y > -0.05) {
     const m = c.kind === 'pass' ? passGeo(c.id) : c.kind === 'port' ? portGeo(c.id) : townGeo(c.size, c.id);
     const g = new T.Group(), mesh = new T.Mesh(m.geo, stdMat());
     mesh.castShadow = mesh.receiveShadow = true; g.add(mesh);
+    const yaw = nodeYaw(c);
     const fl = flagMesh(facMat(null)); fl.position.set(...m.flag); fl.scale.setScalar(c.kind === 'city' ? 1.1 : 0.9); g.add(fl);
     g.position.set(c.x, Math.max(heightAt(c.x, c.y), c.kind === 'port' ? 0.1 : 0.2), c.y);
-    g.userData = { flag: fl, w: m.w, kind: c.kind };
+    g.userData = { flag: fl, w: m.w, kind: c.kind, proc: mesh, yaw };
     scene.add(g); nodes.set(c.id, g);
   }
   const ring = (col, op) => {
@@ -373,7 +502,9 @@ if (uHex > 0.01 && vW.y > -0.05) {
   };
   ringCity = ring('#ffde8c', 0.95); ringArmy = ring('#ffde8c', 0.95); ringHover = ring('#fff2c0', 0.6);
   buildClouds();
+  placeVillages();
   scheduleTrees();
+  MODELS_READY.then(ok => { if (ok) attachModels(); });
   built = true; dirty = true;
   for (const cb of builtCbs) cb();
 }
@@ -452,7 +583,9 @@ function scheduleTrees() {
         if (r > p) continue;
         const h = heightAt(x, y); if (h < 0.15 || h > 6.2) continue;
         if (RIV[Math.round(y / STEP) * GW + Math.round(x / STEP)] > 0.25) continue;
-        let near = false; for (const c of CITIES) if (Math.abs(c.x - x) < 3.6 && Math.abs(c.y - y) < 3.2) { near = true; break; }
+        let near = false;
+        for (const c of CITIES) { const r = c.size === '大' ? 1.25 : c.size === '中' ? 1.05 : 0.9; if (Math.abs(c.x - x) < 3.6 * r && Math.abs(c.y - y) < 3.2 * r) { near = true; break; } }
+        for (const v of VILLAGES) if (Math.abs(v.x - x) < 2.4 && Math.abs(v.y - y) < 2) { near = true; break; }
         if (near) continue;
         const conifer = b === 'mountain' || (b !== 'jungle' && y < 120 + hash(x0, y0, 74) * 40);
         list[conifer ? 0 : 1].push([x, h, y, 0.75 + hash(x0, y0, 75) * 0.7, b === 'jungle' ? 0 : b === 'forest' ? 1 : 2, hash(x0, y0, 76)]);
@@ -587,6 +720,15 @@ export function render(s, opts = {}) {
   // 樹在遠景時太小，乾脆不畫
   const showTrees = vz * pitchSin() > 2.4;
   for (const im of trees) im.visible = showTrees;
+  // 建築細節分級：拉近才換高細節模型
+  const hiOn = vz >= (LOW ? 20 : 12);
+  if (hiOn) requestHi();
+  for (const im of villageMeshes.lo) im.visible = showTrees && !(hiOn && villageMeshes.hi.length);
+  for (const im of villageMeshes.hi) im.visible = showTrees && hiOn;
+  for (const g of nodes.values()) {
+    const u = g.userData; if (!u.lo) continue;
+    const h = hiOn && !!u.hi; u.lo.visible = !h; if (u.hi) u.hi.visible = h;
+  }
   seasonTrees(s.season);
   const night = !!opts.night;
   hemi.intensity = night ? 0.5 : 1.7; hemi.color.set(night ? '#6f86b8' : '#f4eedf');
@@ -594,7 +736,7 @@ export function render(s, opts = {}) {
   scene.background.set(night ? '#141822' : '#cfc3a6'); scene.fog.color.copy(scene.background);
   for (const c of s.cities) {
     const g = nodes.get(c.id); if (!g) continue;
-    const k = nodeScale(g.userData.w) * (g.userData.kind === 'city' ? 1 : 0.7);
+    const k = nodeScale(g.userData.w) * (g.userData.kind === 'city' ? (g.userData.glb ? 0.8 : 1) : (g.userData.glb ? 0.9 : 0.7));
     g.scale.setScalar(k);
     const fl = g.userData.flag; fl.userData.cloth.material = facMat(c.owner);
     fl.rotation.y = Math.sin(now / 420 + c.id) * 0.22 - 0.2;

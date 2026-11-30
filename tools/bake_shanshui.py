@@ -65,10 +65,12 @@ H = H + (-1.2 - H) * s
 SEAS = s.astype(np.float32)
 # 據點周圍整平（與 js/map3d.js 的模型尺寸對應）
 for c in M['cities']:
-    ci, cj = int(round(c['x'] * N)), int(round(c['y'] * N)); R = int(5 * N)
+    ci, cj = int(round(c['x'] * N)), int(round(c['y'] * N)); R = int(7 * N)
     j0, j1, i0, i1 = max(0, cj - R), min(ny, cj + R + 1), max(0, ci - R), min(nx, ci + R + 1)
     d = np.hypot(XX[j0:j1, i0:i1] / N - c['x'], YY[j0:j1, i0:i1] / N - c['y'])
-    w = np.clip((4.4 - d) / 2, 0, 1); w = w * w * (3 - 2 * w)
+    # 整平半徑依模型大小（tools/blender_buildings.py：大城含護城河約 4.3、中城 3.5、小城 2.8）
+    rf = {'大': 4.4, '中': 3.6, '小': 3.0}.get(c.get('size'), 3.0) if c['kind'] == 'city' else 2.8 if c['kind'] == 'port' else 1.6
+    w = np.clip((rf + 1.8 - d) / 1.8, 0, 1); w = w * w * (3 - 2 * w)
     hc = max(0.22, float(H[cj, ci]))
     if c['kind'] == 'port': w = np.where(H[j0:j1, i0:i1] < 0, 0, w)
     H[j0:j1, i0:i1] += (hc - H[j0:j1, i0:i1]) * w
