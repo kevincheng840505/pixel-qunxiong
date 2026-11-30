@@ -88,10 +88,16 @@ const RANGES_XY = RANGES.map(([lon, lat, rx, ry, h]) => { const [x, y] = toXY(lo
 
 export function elevation(x, y) {
   let e = fbm(x * 2, y * 2, 7) * 0.4;
+  // 山脈：外形加上扭曲，內部以脊狀雜訊分出山脊與谷地
+  const wx = x + (fbm(x * 2, y * 2, 37) - 0.5) * 22, wy = y + (fbm(x * 2, y * 2, 41) - 0.5) * 16;
+  let rf = -1;
   for (const r of RANGES_XY) {
-    const dx = (x - r.x) / r.rx, dy = (y - r.y) / r.ry;
+    const dx = (wx - r.x) / r.rx, dy = (wy - r.y) / r.ry;
     const d = dx * dx + dy * dy;
-    if (d < 1) e += (1 - d) * (1 - d) * r.h * (0.6 + fbm(x * 2, y * 2, 31) * 0.8);
+    if (d < 1) {
+      if (rf < 0) { const n = 1 - Math.abs(fbm(x * 4, y * 4, 51) * 2 - 1); rf = n * n; }
+      e += (1 - d) * (1 - d) * r.h * (0.45 + rf * 1.1 + fbm(x * 2, y * 2, 31) * 0.2);
+    }
   }
   // 西部高原
   if (x < 50) e += (50 - x) / 50 * 0.5;

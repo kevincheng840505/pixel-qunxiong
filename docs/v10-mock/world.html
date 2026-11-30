@@ -1,0 +1,34 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><link rel="stylesheet" href="ui.css"></head><body>
+<canvas id="map"></canvas><div class="vign"></div>
+<div class="top"><div class="seal">曹</div><div class="date">興平元年 秋 九月<small>西元 194 年</small></div>
+ <div class="res"><span><i>金</i>2,480</span><span><i class="f">糧</i>18,600</span><span><i class="o">令</i>5</span></div></div>
+<div class="tabs frame"><b class="on">天 下</b><b>州 郡</b><b>戰 場</b></div>
+<div class="frame card" id="info" style="right:18px;top:72px;width:340px"></div>
+<div class="frame legend" id="legend" style="left:18px;bottom:76px"></div>
+<div class="bottom"><div class="btn">武將</div><div class="btn">外交</div><div class="btn">州情</div><div class="btn">史冊</div><div class="btn red">結束本月 ▶</div></div>
+<script type="module">
+import { renderWorld, ZHOU, BIOME, biomeAt } from './mock.js';
+import { CITIES } from '/js/data.js';
+const cv = document.getElementById('map'); cv.width = innerWidth; cv.height = innerHeight;
+await document.fonts.load('700 20px "Noto Serif TC"', CITIES.map(c => c.name).join('') + Object.keys(ZHOU).join('') + '孫呂袁紀0123456789,');
+await document.fonts.load('900 20px "Noto Serif TC"', '天下州郡戰場');
+// 荊州地貌比例
+const names = ZHOU['荊州'].split(' '), ns = CITIES.filter(c => names.includes(c.name));
+const cnt = {}; let tot = 0;
+for (const n of ns) for (let i = 0; i < 160; i++) { const a = i * 2.39996, r = Math.sqrt(i / 160) * 22; const b = biomeAt(n.x + Math.cos(a) * r, n.y + Math.sin(a) * r * .8); if (b === 'sea') continue; cnt[b] = (cnt[b] || 0) + 1; tot++; }
+const top = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 5);
+document.getElementById('info').innerHTML = `<h3>荊 州<small>13 據點・沃野千里</small></h3><div class="sub">劉表 11・袁術 1・中立 1　　州治 襄陽</div><hr>
+<div style="font-size:13px;color:#b8a27a;margin-bottom:4px">地貌組成</div>
+<div style="display:flex;height:14px;border:1px solid rgba(201,163,90,.4)">${top.map(([b, n]) => `<i style="flex:${n};background:rgb(${BIOME[b].c})"></i>`).join('')}</div>
+<div class="chips" style="margin:6px 0 2px">${top.map(([b, n]) => `<span><span class="sw" style="background:rgb(${BIOME[b].c})"></span>${BIOME[b].n} ${Math.round(n / tot * 100)}%</span>`).join('　')}</div><hr>
+<div style="font-size:13px;color:#b8a27a;margin-bottom:4px">州域特性（地形帶來的玩法）</div>
+<div class="row"><span>魚米之鄉</span><span>水田多，秋收糧產</span><b class="up">+25%</b></div>
+<div class="row"><span>江漢水網</span><span>水軍戰力・沿江行船</span><b class="up">+20%</b></div>
+<div class="row"><span>雲夢大澤</span><span>騎兵穿越沼澤速度</span><b class="dn">−40%</b></div>
+<div class="row"><span>南方瘴癘</span><span>夏季北方軍隊病損</span><b class="dn">−3%/月</b></div>
+<div class="row"><span>荊山險隘</span><span>上庸、夷陵守方城防</span><b class="up">+30%</b></div>
+<div class="btns"><div class="btn red">進入州郡圖</div><div class="btn">州情</div></div>`;
+document.getElementById('legend').innerHTML = `<h4>地 貌</h4><div>${['plain','paddy','loess','steppe','desert','hill','forest','jungle','marsh','mountain'].map(b => `<span><span class="sw" style="background:rgb(${BIOME[b].c})"></span>${BIOME[b].n}</span>`).join('')}</div>`;
+renderWorld(cv);
+document.body.dataset.ready = 1;
+</script></body></html>

@@ -1,0 +1,12 @@
+const { chromium } = require('playwright'); const fs=require('fs'),path=require('path');
+const [,,page,OUT,W,H,DSF]=process.argv;
+const REPO='/home/user/pixel-qunxiong', MOCK='/tmp/claude-0/sp/mock', FONT='/tmp/claude-0/sp/fontdl/package';
+(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:+W,height:+H},deviceScaleFactor:+DSF||1});
+await p.route('http://m.local/**',r=>{const u=decodeURIComponent(new URL(r.request().url()).pathname);let f;
+ if(u.startsWith('/js/')||u.startsWith('/img/'))f=path.join(REPO,u);else if(u.startsWith('/font/'))f=path.join(FONT,u.slice(6));else f=path.join(MOCK,u);
+ const ct={'.js':'text/javascript','.html':'text/html','.css':'text/css','.webp':'image/webp','.woff2':'font/woff2','.woff':'font/woff'}[path.extname(f)]||'application/octet-stream';
+ if(!fs.existsSync(f)){return r.fulfill({status:404});}r.fulfill({body:fs.readFileSync(f),contentType:ct});});
+p.on('pageerror',e=>console.log('ERR',e.message));p.on('console',m=>m.type()==='error'&&console.log('CONSOLE',m.text()));
+const t0=Date.now();await p.goto('http://m.local/'+page);await p.waitForSelector('body[data-ready]',{timeout:90000});await p.waitForTimeout(300);
+console.log('render ms',Date.now()-t0);
+await p.screenshot({path:OUT});await b.close();})();

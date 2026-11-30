@@ -1,7 +1,8 @@
 // 行軍地理：把每條道路切成路段，判定地形、道路等級與渡河點；並提供逐日天候。
 // 規則層，不碰畫面。地形判定與水墨地圖（inkmap.js）用同一套高度與林地函式，畫面上看到山就是山。
 import { CITIES, EDGES, cityId } from './data.js';
-import { elevation, smooth, hash, isSea, riverPaths, LAKES } from './geo.js';
+import { elevation, hash, isSea, riverPaths } from './geo.js';
+import { biomeAt, BIOME } from './region.js';
 
 export const LI_PER_UNIT = 16;     // 地圖 1 單位約 16 里（已含道路曲折）
 export const BASE_LI = 30;         // 步兵常行一日 30 里（一舍）
@@ -31,18 +32,11 @@ const has = (list, a, b) => list.some(([x, y]) => (x === a && y === b) || (x ===
 // 順流方向：江河大致由西向東流
 const DOWNSTREAM_EAST = true;
 
+// 行軍地形直接取自地圖上的地貌（region.js），畫面上看到什麼就走什麼
 export function terrainAt(x, y) {
-  const e = elevation(x, y);
-  for (const L of LAKES) {
-    const [lx, ly] = L.x, dx = (x - lx) / (L.rx + 5), dy = (y - ly) / (L.ry + 4);
-    if (dx * dx + dy * dy < 1) return 'marsh';
-  }
-  if (e > 0.56) return 'mountain';
-  if (smooth(x * 2, y * 2, 40, 83) > 0.74 && e <= 0.6) return 'forest';
-  if (e > 0.36) return 'hill';
-  // 淮河、雲夢一帶低窪多澤
-  if (e < 0.16 && y > 150 && smooth(x, y, 20, 91) > 0.6) return 'marsh';
-  return 'plain';
+  const b = biomeAt(x, y);
+  if (b === 'lake' || b === 'sea') return 'marsh';      // 陸路貼湖岸而行，視同沼澤
+  return BIOME[b].move;
 }
 
 function segIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
