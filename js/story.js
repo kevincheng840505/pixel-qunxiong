@@ -1308,6 +1308,7 @@ export function storyMonth(s, allAI = false) {
   const out = [];
   for (const ev of STORY) {
     if (s.story.done[ev.id] || !inWindow(s, ev)) continue;
+    if (s.story.wait && s.story.wait[ev.id] > s.year * 12 + s.month) continue;
     const h = helpers(s);
     const c = ev.who(s, h);
     if (!c) continue;

@@ -616,3 +616,11 @@ body.marching #panel { opacity: .75; }
 
 /* 選目的地時：隱藏分頁與引導，提示列放在最上方 */
 body.picking #maptabs, body.picking #coach { display: none; }
+@media (max-width: 600px) {
+  .scn-list { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px 10px 0; }
+  .scn-list .scn { min-width: 0; padding: 5px 6px; }
+  .scn-list .scn b { font-size: 15px; }
+  .scn-list .scn span { font-size: 12px; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .scn-list .scn small { display: none; }
+  .scn-desc { grid-column: 1 / -1; }
+}
