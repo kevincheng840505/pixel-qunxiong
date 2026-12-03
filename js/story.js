@@ -41,15 +41,19 @@ export function helpers(s) {
       let at = cn && h.owns(fid, cn) ? cid(cn) : null;
       if (at == null && rl && !rl.army && R.city(s, rl.city).owner === fid) at = rl.city;
       if (at == null) at = R.citiesOf(s, fid)[0].id;
+      const was = Object.values(s.factions).find(f => f.alive && f.ruler === x.id && f.id !== fid);
       x.faction = fid; x.status = 'active'; x.captor = null; x.city = at; x.loyalty = Math.max(x.loyalty || 0, loyalty); x.acted = false;
+      if (was) R.succession(s, was.id);   // 被俘的君主改投他人：原勢力另立新主
       return true;
     },
     leave(n, cn) {
       const x = g(n);
       if (!x || !['active', 'captive'].includes(x.status) || h.isRuler(n)) return false;
       R.leaveArmy(s, x);
+      const was = Object.values(s.factions).find(f => f.alive && f.ruler === x.id);
       x.faction = null; x.status = 'free'; x.captor = null;
       if (cn) x.city = cid(cn);
+      if (was) R.succession(s, was.id);
       return true;
     },
     // 由某人繼位（不經一般繼承規則）

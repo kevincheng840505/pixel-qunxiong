@@ -498,6 +498,15 @@ body.marching #panel { opacity: .75; }
 .sel-opts .seg .btn { background: transparent; border-color: transparent; box-shadow: none; color: var(--tx2); }
 .sel-opts .seg .btn.on { background: var(--acc); color: #fff; border-color: var(--acc); }
 .sel-opts .muted { color: var(--tx3); }
+.scn-list { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px 0; align-items: stretch; }
+.scn-list .scn { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 12px; cursor: pointer; font: inherit; text-align: left; min-width: 96px;
+  background: var(--bg2); color: var(--tx2); border: 1px solid var(--line); border-radius: var(--radius); }
+.scn-list .scn b { font-size: 18px; color: var(--acc-hi); }
+.scn-list .scn span { font-size: 15px; letter-spacing: 1px; color: var(--tx); }
+.scn-list .scn small { font-size: 11px; color: var(--tx3); }
+.scn-list .scn.on { background: var(--acc); border-color: var(--acc); }
+.scn-list .scn.on b, .scn-list .scn.on span, .scn-list .scn.on small { color: #fff; }
+.scn-desc { flex-basis: 100%; margin: 2px 0 0; color: var(--tx2); font-size: 13px; }
 
 /* ---------- 劇情畫面 ---------- */
 .story-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 10px; }
