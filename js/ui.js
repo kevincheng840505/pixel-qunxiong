@@ -158,6 +158,12 @@ function renderTop() {
   tweenNum($('tb-gold'), f.gold);
   tweenNum($('tb-food'), f.food);
   $('tb-orders').textContent = `${S.orders}`;
+  const omax = Math.max(R.calcOrders(S, S.player), S.orders);
+  $('tb-pips').innerHTML = Array.from({ length: omax }, (_, i) => `<i class="${i < S.orders ? 'on' : ''}"></i>`).join('');
+  // 結束本月：軍令用完才成為主要按鈕；否則顯示剩餘軍令
+  const be = $('btn-end'), done = S.orders <= 0;
+  be.classList.toggle('red', done); be.classList.toggle('pulse', done && !busy);
+  be.innerHTML = done ? '結束本月 ▶' : `結束本月<small>剩 ${S.orders}</small>`; be.title = done ? '' : `本月還有 ${S.orders} 點軍令未用`;
   const cb = $('coalition-banner');
   if (S.coalition) {
     cb.classList.remove('hidden');
@@ -606,6 +612,8 @@ $('mapwrap').addEventListener('click', e => {
     if (!n) { toast('目前地圖上沒有部隊'); return; }
     setFollow(n.id);
   } else if (k === 'unfollow') { follow = null; labelsDirty = true; }
+  else if (k === 'more') { b.parentElement.classList.toggle('open'); }
+  else if (k === 'mini') { document.body.classList.toggle('mm-on'); b.classList.toggle('sel', document.body.classList.contains('mm-on')); }
   else if (k === 'night') {
     night = !night; localStorage.setItem('pxqx.night', night ? '1' : '0'); labelsDirty = true;
     toast(night ? '入夜・城郭燈火通明' : '天明');
@@ -802,9 +810,9 @@ function renderPanel() {
     const dis = S.orders <= 0 ? 'disabled' : '';
     const ok = { farm: c.kind === 'city', market: c.kind !== 'pass' };
     html += `<div class="actions">
-      <button class="btn red" data-pa="muster" ${dis}>出陣</button>
-      ${['farm', 'market', 'wall', 'draft', 'govern', 'search'].map(a => `<button class="btn" data-pa="${a}" ${dis || (ok[a] === false ? 'disabled' : '')}>${R.ACTIONS[a].name}</button>`).join('')}
-      <button class="btn" data-pa="reward">賞賜</button>
+      <button class="btn red" data-pa="muster" ${dis}>出陣<small>令 1</small></button>
+      ${['draft', 'farm', 'market', 'wall', 'govern', 'search'].map(a => { const A_ = R.ACTIONS[a]; return `<button class="btn" data-pa="${a}" ${dis || (ok[a] === false ? 'disabled' : '')}>${A_.name}<small>令 1${A_.gold ? `・金 ${A_.gold}` : ''}</small></button>`; }).join('')}
+      <button class="btn" data-pa="reward">賞賜<small>金 100</small></button>
     </div>`;
     if (S.orders <= 0) html += `<div class="note">本月軍令已用完，請按「結束本月」。</div>`;
   } else {
@@ -827,11 +835,12 @@ function armyRow(a) {
     <span class="muted">${where}${a.path.length ? `<br>往 ${R.city(S, a.dest).name}` : ''}</span></div>`;
 }
 
-function genRow(g, showDone, extra = '') {
+function genRow(g, showDone, extra = '', hl = null) {
   const isRuler = g.faction && R.fac(S, g.faction).ruler === g.id;
+  const st = k => `<span class="${hl && hl.stat === k ? 'hl' : ''}">${STAT_NAME[k]}${g[k]}</span>`;
   return `<div class="grow ${extra}" data-g="${g.id}">${portraitImg(g)}<div><div class="nm">${isRuler ? '👑' : ''}${esc(g.name)}</div>
-    <div class="st"><span>勇${g.str}</span><span>謀${g.int}</span><span>治${g.pol}</span><span>德${g.cha}</span></div></div>
-    ${showDone ? `<span class="done">${g.army ? '出陣中' : g.acted ? '已行動' : '待命'}</span>` : ''}</div>`;
+    <div class="st">${st('str')}${st('int')}${st('pol')}${st('cha')}</div></div>
+    ${hl && hl.preview ? `<span class="pv">${hl.preview}</span>` : showDone ? `<span class="done">${g.army ? '出陣中' : g.acted ? '已行動' : '待命'}</span>` : ''}</div>`;
 }
 const genWhere = g => g.army ? `${AR.leaderOf(S, AR.armyOf(S, g.army)).name}軍` : g.city ? R.city(S, g.city).name : '－';
 
@@ -990,7 +999,7 @@ function pickGeneral(cid, act) {
   const gens = R.gensIn(S, cid, S.player).sort((x, y) => y[st] - x[st]);
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>${A_.name}・${c.name}</h3>
     <div class="note">${A_.desc}${A_.gold ? `（花費金 ${A_.gold}）` : ''}。依「${STAT_NAME[st]}」決定效果，請選擇負責的武將：</div>
-    <div class="glist">${gens.map(g => genRow(g, true, g.acted ? 'dis' : '')).join('')}</div>`,
+    <div class="glist">${gens.map(g => genRow(g, true, g.acted ? 'dis' : '', { stat: st, preview: g.acted ? '' : R.actionPreview(S, cid, g, act) })).join('')}</div>`,
   (a, el) => {
     const gid = +el.closest('[data-g]')?.dataset.g;
     if (!gid) return;
@@ -1477,7 +1486,7 @@ function openMenu() {
     <div class="sec">存檔</div>${[1, 2, 3].map(s => `<div class="row"><button class="btn" data-a="save" data-s="${s}">存到檔案 ${s}</button><span>${slotLabel(s)}</span></div>`).join('')}
     <div class="sec">地圖畫質</div><div class="row qrow">${[...QORDER.map(q => [q, M3.QUALITY[q].n + '畫質']), ['2d', '2D 地圖']].map(([q, t]) => `<button class="btn ${(q === '2d' ? !is3d() : is3d() && M3.quality() === q) ? 'on' : ''}" data-a="q" data-q="${q}">${t}</button>`).join('')}</div>
     <div class="muted qnote">高：陰影、高細節模型、密林；中：手機預設；低：關閉陰影、只用簡化模型。地形網格與樹林密度在下次開啟遊戲時套用。</div>
-    <div class="sec">其他</div><div class="row"><button class="btn" data-a="loadm">讀取存檔</button><button class="btn" data-a="help">玩法說明</button><button class="btn red" data-a="title">回到標題</button></div>`,
+    <div class="sec">其他</div><div class="row"><button class="btn" data-a="loadm">讀取存檔</button><button class="btn" data-a="help">玩法說明</button><button class="btn danger" data-a="title">回到標題</button></div>`,
   (a, el) => {
     if (a === 'save') { saveSlot(el.dataset.s); openMenu(); }
     if (a === 'q') {
@@ -1492,7 +1501,7 @@ function openMenu() {
     }
     if (a === 'loadm') openLoadMenu();
     if (a === 'help') openHelp();
-    if (a === 'title') { closeModal(); initTitle(); }
+    if (a === 'title') { closeModal(); choose('回到標題？', '<p>尚未存檔的進度會遺失（自動存檔保留到上個月）。</p>', [{ label: '回到標題', cls: 'danger' }], { closable: true }).then(k => { if (k === 0) initTitle(); }); }
   });
 }
 
@@ -1537,3 +1546,6 @@ function openHelp() {
 
 // 測試用：網址加上 ?debug 時開放內部狀態
 if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, M3, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; } };
+
+// 手機：點日期展開／收合本年時間軸
+$('tb-date').addEventListener('click', () => { document.body.classList.toggle('tl-on'); });
