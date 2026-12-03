@@ -32,22 +32,30 @@ export function show(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
 }
 
-export function toast(msg, ms = 2600) {
+export function toast(msg, ms = 2600, cls = '') {
   const t = document.createElement('div');
-  t.className = 'toast'; t.textContent = msg;
+  t.className = 'toast ' + cls; t.textContent = msg;
   $('toast').appendChild(t);
   setTimeout(() => t.remove(), ms);
   while ($('toast').children.length > 3) $('toast').firstChild.remove();
 }
 
 let modalHandler = null;
-function openModal(html, handler) {
+// dock：停靠在側邊（桌機右欄／手機底部），不遮住地圖
+function openModal(html, handler, { dock = false } = {}) {
   $('modal-box').innerHTML = html;
-  $('modal').classList.remove('hidden');
+  const m = $('modal');
+  if (dock && $('screen-game').classList.contains('active')) {
+    const ar = $('app').getBoundingClientRect(), tb = $('topbar').getBoundingClientRect(), bb = $('bottombar').getBoundingClientRect();
+    m.style.setProperty('--dock-top', `${tb.bottom - ar.top}px`);
+    m.style.setProperty('--dock-bottom', `${ar.bottom - bb.top}px`);
+    m.classList.add('docked');
+  } else m.classList.remove('docked');
+  m.classList.remove('hidden');
   $('modal-box').scrollTop = 0;
   modalHandler = handler;
 }
-function closeModal() { $('modal').classList.add('hidden'); modalHandler = null; }
+function closeModal() { $('modal').classList.add('hidden'); $('modal').classList.remove('docked'); modalHandler = null; }
 $('modal-box').addEventListener('click', e => {
   const b = e.target.closest('[data-a]');
   if (!b || b.disabled) return;
@@ -136,19 +144,39 @@ function startGame(intro) {
   centerOn(home.x, home.y, zMin() * 1.8);
   renderAll();
   if (intro) {
-    const f = R.fac(S, S.player);
-    choose(`西元 190 年・${f.name}`, `<div class="note">董卓挾天子據洛陽，關東諸侯組成<b>討董聯軍</b>。聯軍期間（至 191 年底）諸侯彼此停戰，可專心對付董卓、攻取中立據點或發展內政。</div>
-      <p>一個月一回合。點選城池下達內政，或按<b>出陣</b>讓武將帶兵離城，在地圖上指定目的地。部隊會在每月結束時沿道路前進，經過港口可走水路。</p>
-      <p class="muted">拖曳地圖移動視角，滾輪或雙指縮放。左上「軍情」看天下兵馬動向，右上可「跟拍」部隊、切換晝夜。</p>
-      ${S.opt.story !== 'off' ? '<p class="muted">歷史劇情會依年代、地盤與人物陸續發生；你的抉擇會改變天下大勢。「史冊」可回顧已發生的劇情。</p>' : ''}`, [{ label: '出發', cls: 'red' }])
-      .then(async () => { busy = true; await runStory(ST.storyMonth(S)); busy = false; renderAll(); saveSlot('auto', true); });
+    coach = { turn: S.turn, orders0: S.orders, off: localStorage.getItem('pxqx.coach') === 'done' };
+    if (S.coalition) toast(`${S.coalition.name}：聯軍期間諸侯彼此停戰，可專心攻取中立據點或發展內政`, 7000, 'news');
+    (async () => { busy = true; await runStory(ST.storyMonth(S)); busy = false; renderAll(); saveSlot('auto', true); })();
   }
+  renderCoach();
 }
+
+// ---------- 新手引導：第一個月的三個步驟，不擋畫面 ----------
+let coach = null;
+function renderCoach() {
+  const el = $('coach');
+  if (!S || !coach || coach.off) { el.classList.add('hidden'); return; }
+  if (S.turn > coach.turn) { coach.off = true; localStorage.setItem('pxqx.coach', 'done'); el.classList.add('hidden'); return; }
+  const mine = sel && R.city(S, sel).owner === S.player;
+  const used = S.orders < coach.orders0;
+  const steps = [
+    [mine, '點選自己的城池（藍框）'],
+    [used, '下達內政或「出陣」，每項耗 1 點軍令'],
+    [false, '軍令用完後按「結束本月」，部隊與內政一起推進'],
+  ];
+  const cur = steps.findIndex(x => !x[0]);
+  el.innerHTML = `<div class="ch"><b>第一個月</b><button class="cx" data-coach="x" aria-label="關閉引導">✕</button></div>
+    ${steps.map(([ok, t], i) => `<div class="cs ${ok ? 'ok' : i === cur ? 'now' : ''}"><i>${ok ? '✓' : i + 1}</i><span>${t}</span></div>`).join('')}`;
+  el.classList.remove('hidden');
+}
+$('coach').addEventListener('click', e => {
+  if (e.target.closest('[data-coach=x]')) { coach.off = true; localStorage.setItem('pxqx.coach', 'done'); renderCoach(); }
+});
 
 // ---------- 主畫面 ----------
 function renderAll() {
   if (!S) return;
-  renderTop(); renderMap(); renderPanel(); renderIntel(); renderTimeline();
+  renderTop(); renderMap(); renderPanel(); renderIntel(); renderTimeline(); renderCoach();
 }
 
 function renderTop() {
@@ -195,9 +223,10 @@ let pickMode = null;     // { set:Set, title, onPick(id), onCancel() }
 const zMin = () => Math.max(CW / MAP_W, CH / MAP_H);
 
 // 3D 模式：以 WebGL 畫地圖；不支援時退回 2D
-let use3d = null;
+let use3d = null, last3d = null;
 const is3d = () => {
   if (use3d === null) { use3d = localStorage.getItem('pxqx.2d') !== '1' && M3.init($('map3d')); if (use3d) M3.whenBuilt(() => { labelsDirty = true; }); }
+  if (use3d !== last3d) { last3d = use3d; $('mapwrap').classList.toggle('m2d', !use3d); }
   return use3d;
 };
 const cam3 = () => M3.setView(V, CW, CH, regionBlend(V.z, zMin()));
@@ -413,6 +442,7 @@ function drawLabels() {
   drawPlaques(armies, d3, bl);
   const pb = $('pickbar');
   if (pickMode) { pb.classList.remove('hidden'); $('pick-title').textContent = pickMode.title; } else pb.classList.add('hidden');
+  document.body.classList.toggle('picking', !!pickMode);
   const fb = $('followbar'), fa = follow != null && AR.armyOf(S, follow);
   if (fa && !pickMode) {
     fb.classList.remove('hidden');
@@ -1008,7 +1038,7 @@ function pickGeneral(cid, act) {
     S.orders--;
     closeModal(); toast(r.msg, 3500); R.log(S, r.msg);
     renderAll();
-  });
+  }, { dock: true });
   $('modal-box').querySelectorAll('.grow').forEach(el => el.setAttribute('data-a', 'g'));
 }
 
@@ -1020,7 +1050,7 @@ function openReward(cid) {
     const gid = +el.dataset.g; if (!gid) return;
     const r = R.reward(S, S.player, gid);
     toast(r.msg); openReward(cid); renderTop();
-  });
+  }, { dock: true });
 }
 
 // ---------- 出陣設定 ----------
@@ -1063,13 +1093,17 @@ function openMuster(from, dest) {
       ? `<b>${t.name}</b>${t.owner === S.player ? '' : facTag(t.owner)}<span class="muted">約 ${Math.max(1, Math.ceil(days()))} 日${t.owner && t.owner !== S.player ? `・守軍 ${fmt(t.troops)}・城防 ${t.wall}` : !t.owner ? `・守軍 ${fmt(t.troops)}` : ''}</span>`
       : '<span class="muted">尚未選擇</span>';
     const f = R.fac(S, S.player);
+    const step = !st.dest ? 0 : total() < 100 ? 1 : 2;
+    const steps = ['選目的地', '配將與兵力', '確認出發'].map((t, i) => `<span class="${i < step ? 'ok' : i === step ? 'now' : ''}"><i>${i < step ? '✓' : i + 1}</i>${t}</span>`).join('<u></u>');
     openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>出陣・${src.name}</h3>
-      <div class="row">目的地：${destHtml}<button class="btn small" data-a="dest">${st.dest ? '更改' : '在地圖上選擇'}</button></div>
+      <div class="steps">${steps}</div>
+      <div class="sec">① 目的地</div>
+      <div class="row">${destHtml}<button class="btn small" data-a="dest">${st.dest ? '更改' : '在地圖上選擇'}</button></div>
       ${st.dest ? terrainBar(from, path()) : ''}
       <div class="row"><span>行軍方式</span><span class="seg">${Object.entries(AR.MODES).map(([k, md]) => `<button class="btn small ${st.mode === k ? 'sel' : ''}" data-a="mode" data-v="${k}">${md.name}</button>`).join('')}</span></div>
       <div class="muted">${AR.MODES[st.mode].desc}。日行約 ${Math.round(AR.basePace(unitsNow().filter(u => u.troops > 0)) * AR.MODES[st.mode].mul)} 里（平地；衝車、輜重最慢，全騎兵最快；兩萬人以上縱隊拉長變慢）。</div>
       <div class="muted">抵達敵方或中立據點時攻城；路上遇到敵軍會打野戰。目的地是己方據點則抵達後入城。</div>
-      <div class="sec">武將（最多 5 位）</div>
+      <div class="sec">② 武將與兵力（最多 5 位）</div>
       <div class="glist">${avail.map(g => {
         const c = st.cfg.get(g.id);
         if (!c) return `<div class="grow" data-a="add" data-g="${g.id}">${portraitImg(g, 32)}<b>${esc(g.name)}</b><span>勇${g.str} 謀${g.int}</span><span class="muted">${g.trait}</span><span class="done">＋ 加入</span></div>`;
@@ -1079,6 +1113,7 @@ function openMuster(from, dest) {
           <div class="row" style="margin:0"><input type="range" min="0" max="${src.troops}" step="100" value="${c.troops}" data-i="tr${g.id}" style="flex:1"><b id="tr${g.id}">${fmt(c.troops)}</b></div>
         </div></div>`;
       }).join('')}</div>
+      <div class="sec">③ 糧草與出發</div>
       <div class="note">出陣兵力 <b id="tot">${fmt(total())}</b> / 城內 ${fmt(src.troops)}<br>
         攜帶糧草 <b id="food">${fmt(st.food)}</b>（每月耗 <span id="fpm">${fmt(total() * AR.FOOD_RATE)}</span>，現有 ${fmt(f.food)}）
         <input type="range" min="0" max="${f.food}" step="10" value="${st.food}" data-i="food" style="width:100%">
@@ -1091,9 +1126,9 @@ function openMuster(from, dest) {
       else if (a === 'type') { st.cfg.get(gid).type = el.dataset.v; autoFood(); draw(); }
       else if (a === 'mode') { st.mode = el.dataset.v; autoFood(); draw(); }
       else if (a === 'dest') {
-        closeModal();
+        if (isNarrow()) closeModal();
         const set = reachableFrom([from]);
-        enterPick(`${src.name}出陣：點選目的地`, set, id => { st.dest = id; autoFood(); draw(); }, draw);
+        enterPick(`${src.name}出陣：點選目的地`, set, id => { st.dest = id; autoFood(); draw(); }, isNarrow() ? draw : null);
       } else if (a === 'input:food') { st.food = +el.value; st.foodManual = true; $('food').textContent = fmt(st.food); }
       else if (a.startsWith('input:tr')) {
         const id = +a.slice(8); const c = st.cfg.get(id);
@@ -1114,9 +1149,13 @@ function openMuster(from, dest) {
         selArmy = r.army.id; sel = null;
         renderAll();
       }
-    });
+    }, { dock: true });
   };
-  if (!st.dest) { draw(); return; }
+  // 先在地圖上選目的地，再開面板配兵
+  if (!st.dest) {
+    enterPick(`${src.name}出陣：① 點選目的地`, reachableFrom([from]), id => { st.dest = id; autoFood(); draw(); }, null);
+    return;
+  }
   draw();
 }
 
@@ -1296,9 +1335,8 @@ async function runStory(list) {
     renderAll();
     if (S.over) return;
   }
-  if (news.length) {
-    await choose('天下大勢', news.map(({ ev, res }) => `<div class="note">${seal(ev)} <b>${esc(ev.title)}</b><br>${esc(res.txt)}</div>`).join(''), [{ label: '確定', cls: 'red' }]);
-  }
+  // 他國的劇情只做通知，不打斷操作；完整內容可在「史冊」與「紀錄」回顧
+  news.forEach(({ ev, res }, i) => setTimeout(() => toast(`【${ev.title}】${res.txt}`, 7000, 'news'), i * 900));
 }
 
 async function storyScene(it) {
