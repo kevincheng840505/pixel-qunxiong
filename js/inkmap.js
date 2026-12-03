@@ -311,17 +311,20 @@ export function drawInkTitle(ctx, t = 0) {
     const cv = document.createElement('canvas'); cv.width = W2; cv.height = H2;
     const c = cv.getContext('2d');
     const pg = c.createLinearGradient(0, 0, 0, H2);
-    pg.addColorStop(0, '#efe4c8'); pg.addColorStop(1, '#ddcca4');
+    pg.addColorStop(0, '#0a0f16'); pg.addColorStop(0.6, '#142233'); pg.addColorStop(1, '#1d3045');
     c.fillStyle = pg; c.fillRect(0, 0, W2, H2);
     for (let i = 0; i < 1500; i++) {
       const x = hash(i, 1, 7) * W2, y = hash(i, 2, 7) * H2, l = 3 + hash(i, 3, 7) * 9, a = hash(i, 4, 7) * Math.PI;
-      c.strokeStyle = 'rgba(120,96,60,.07)'; c.lineWidth = 0.7;
+      c.strokeStyle = 'rgba(140,180,230,.035)'; c.lineWidth = 0.7;
       c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); c.stroke();
     }
-    // 朱日
-    c.fillStyle = 'rgba(190,52,36,.85)'; c.beginPath(); c.arc(W2 * 0.74, H2 * 0.3, H2 * 0.11, 0, 7); c.fill();
+    // 冷月
+    const mg0 = c.createRadialGradient(W2 * 0.74, H2 * 0.3, 0, W2 * 0.74, H2 * 0.3, H2 * 0.4);
+    mg0.addColorStop(0, 'rgba(150,190,240,.28)'); mg0.addColorStop(1, 'rgba(150,190,240,0)');
+    c.fillStyle = mg0; c.fillRect(0, 0, W2, H2);
+    c.fillStyle = 'rgba(214,228,245,.92)'; c.beginPath(); c.arc(W2 * 0.74, H2 * 0.3, H2 * 0.1, 0, 7); c.fill();
     // 三層山
-    const layers = [[0.55, 0.18, 'rgba(90,100,100,.28)', 11], [0.68, 0.24, 'rgba(60,66,62,.5)', 23], [0.84, 0.3, 'rgba(26,24,20,.85)', 37]];
+    const layers = [[0.55, 0.18, 'rgba(70,96,128,.55)', 11], [0.68, 0.24, 'rgba(34,50,70,.85)', 23], [0.84, 0.3, 'rgba(8,12,18,.96)', 37]];
     for (const [base, amp, col, seed] of layers) {
       c.fillStyle = col;
       c.beginPath(); c.moveTo(0, H2);
@@ -332,17 +335,17 @@ export function drawInkTitle(ctx, t = 0) {
       c.lineTo(W2, H2); c.closePath(); c.fill();
       // 山腳霧
       const mg = c.createLinearGradient(0, H2 * (base + 0.02), 0, H2 * (base + 0.14));
-      mg.addColorStop(0, 'rgba(239,228,200,0)'); mg.addColorStop(1, 'rgba(239,228,200,.9)');
+      mg.addColorStop(0, 'rgba(40,62,88,0)'); mg.addColorStop(1, 'rgba(40,62,88,.55)');
       c.fillStyle = mg; c.fillRect(0, H2 * (base + 0.02), W2, H2 * 0.12);
     }
     // 近景松
     for (const [x0, s] of [[0.1, 1], [0.16, 0.7], [0.9, 0.85]]) {
       const x = W2 * x0, y = H2 * 0.95, h = H2 * 0.35 * s;
-      c.strokeStyle = 'rgba(20,16,12,.95)'; c.lineWidth = 3 * s;
+      c.strokeStyle = 'rgba(4,6,10,.98)'; c.lineWidth = 3 * s;
       c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + 10 * s, y - h * 0.5, x - 4 * s, y - h); c.stroke();
       for (let i = 0; i < 4; i++) {
         const yy = y - h * (0.45 + i * 0.16), ww = (40 - i * 7) * s;
-        c.fillStyle = 'rgba(20,24,18,.85)';
+        c.fillStyle = 'rgba(4,8,12,.92)';
         c.beginPath(); c.ellipse(x + (i % 2 ? 8 : -6) * s, yy, ww, 6 * s, (i % 2 ? 0.08 : -0.08), 0, 7); c.fill();
       }
     }
@@ -353,12 +356,12 @@ export function drawInkTitle(ctx, t = 0) {
   for (let i = 0; i < 3; i++) {
     const x = ((t / (60 + i * 25) + i * 330) % (W2 + 400)) - 200, y = H2 * (0.45 + i * 0.12);
     const g = ctx.createRadialGradient(x, y, 0, x, y, 160);
-    g.addColorStop(0, 'rgba(246,238,220,.75)'); g.addColorStop(1, 'rgba(246,238,220,0)');
+    g.addColorStop(0, 'rgba(120,150,190,.22)'); g.addColorStop(1, 'rgba(120,150,190,0)');
     ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.22); ctx.translate(-x, -y);
     ctx.fillStyle = g; ctx.fillRect(x - 160, y - 160, 320, 320); ctx.restore();
   }
   // 雁行
-  ctx.strokeStyle = 'rgba(20,16,12,.8)'; ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(190,210,235,.6)'; ctx.lineWidth = 1.6;
   const bx = W2 * 0.3 + ((t / 40) % (W2 * 0.8)) * 0.3, by = H2 * 0.22;
   for (let i = 0; i < 5; i++) {
     const x = bx + i * 18, y = by + Math.abs(i - 2) * 8, f = Math.sin(t / 180 + i) * 3;
