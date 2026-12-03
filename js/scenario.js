@@ -6,8 +6,18 @@ import { STORY } from './story.js';
 
 const BASE = Object.fromEntries(FACTIONS.map(f => [f.id, { difficulty: f.difficulty, blurb: f.blurb }]));
 
+const N_ALL = '薊 北平 南皮 晉陽 上黨 河東 平原 北海 東萊港 井陘關 陳留 濮陽 白馬津 倉亭津 譙 小沛 下邳 廣陵 壽春 合肥 汝南 虎牢關 孟津 弘農 潼關 武關';
+const troops = (list, n) => Object.fromEntries(list.split(' ').map(x => [x, n]));
+// 各劇本累積的劇情旗標
+const F207 = { qianfu: true, lianhuan: true, caosong: true, tianzi: 'cao', jiangdong: 'sun', yuxi: 'cao', lubu_yan: true, xuzhou: 'liu', yuanshu_emp: true, zhaoyun: true, sunjian_dead: true, baima: true, xuyou: true, guandu: true, wolong: true };
+const F219 = { ...F207, chibi: true, sunliu: true, jingzhou_cao: 'cao', sangu: true, jingzhou_loan: 'liu', zhaoqin: true, zhouyu_dead: true, tongguan: true, ruchuan: 'liu', luofeng: true, chengdu: 'liu', weiwang: true, xiaoyao: true };
+const F225 = { ...F219, dingjun: true, hanzhong_king: 'liu', qijun: 'liu', guanyu_dead: 'sun', wei_emp: 'cao', shu_emp: 'liu', zhangfei_dead: true, yiling: true, baidi: 'liu' };
+const F234 = { ...F225, nanzhong: 'liu', chushi: 'liu', jiangwei: true, jieting: true, kongcheng: true, wu_emp: 'sun' };
+const F263 = { ...F234, wuzhang: true, tuogu: true, gaoping: 'cao', beifa: true };
+
 // factions[fid]：ruler 君主；cities { 城名: 兵力 }（第一座為君主所在）；gens 武將（「名@城」指定駐地，否則在首城）
 // at：在野武將改放到某城；past：開局前已發生的事件（y[1] 早於起始年者自動略過）
+// wait { 事件: [年, 月] }：該事件最早於此時觸發；realm／rank 國號與爵位；heir 指定繼承人
 export const SCENARIOS = [
   {
     id: '190', year: 190, month: 0, title: '群雄討董', event: '反董卓聯盟',
@@ -140,6 +150,102 @@ export const SCENARIOS = [
     alliances: [['liu', 'biao']],
     truces: [['cao', 'ma', 12]],
   },
+  {
+    id: '219', year: 219, month: 0, title: '荊州之戰', event: '定軍山・水淹七軍・敗走麥城',
+    desc: '劉備北取漢中，與曹操決戰定軍山；關羽北伐襄樊，威震華夏；孫權覬覦荊州，呂蒙白衣渡江在即。',
+    intro: '赤壁之後十年，天下三分之勢已成。曹操進位魏王，劉備據有益州、荊州，正與夏侯淵爭奪漢中；關羽鎮守江陵，伺機北伐；孫權與劉備因荊州之爭貌合神離。這一年，三國的命運都將改寫。',
+    emperor: 'cao',
+    flags: F219,
+    past: ['tushan', 'baimen', 'shizi'],
+    wait: { hzwang: [219, 7], qijun: [219, 8], maicheng: [219, 11] },
+    factions: {
+      cao: { ruler: '曹操', realm: '魏', rank: 2, heir: '曹丕', gold: 5000, food: 24000, difficulty: '簡單', blurb: '魏王曹操據有天下三分之二，但漢中、襄樊兩面告急，年事已高。',
+        cities: { 鄴: 24000, 許昌: 18000, 洛陽: 14000, 長安: 15000, 漢中: 14000, 襄陽: 16000, 新野: 6000, 宛: 14000, 天水: 8000, 安定: 6000, 武威: 7000, 散關: 5000, ...troops(N_ALL, 6000), 合肥: 14000 },
+        gens: ['夏侯惇@許昌', '夏侯淵@漢中', '張郃@漢中', '郭淮@漢中', '曹仁@襄陽', '滿寵@襄陽', '文聘@襄陽', '徐晃@宛', '于禁@宛', '龐德@宛', '張遼@合肥', '臧霸@廣陵', '曹洪@長安', '曹真@長安', '許褚',
+          '賈詡@許昌', '程昱@許昌', '司馬懿', '陳群@許昌', '曹丕', '曹植', '曹叡', '夏侯霸@長安', '徐庶@洛陽', '王朗@許昌', '劉琮@許昌'] },
+      liu: { ruler: '劉備', gold: 2200, food: 12000, difficulty: '普通', blurb: '跨有荊益，五虎上將俱在。漢中一戰若勝，即可進位漢中王。',
+        cities: { 陽平關: 14000, 成都: 15000, 劍閣: 6000, 梓潼: 6000, 江州: 8000, 永安: 5000, 越巂: 3000, 建寧: 3000, 永昌: 2500, 上庸: 4000, 江陵: 16000, 江津: 4000, 夷陵關: 4000, 武陵: 5000, 零陵: 5000 },
+        gens: ['法正', '黃忠', '趙雲', '黃權', '王平', '魏延@劍閣', '張飛@劍閣', '馬超@劍閣', '馬岱@劍閣', '諸葛亮@成都', '蔣琬@成都', '費禕@成都', '馬謖@成都', '糜竺@成都', '李嚴@江州', '嚴顏@江州', '陳到@永安',
+          '關羽@江陵', '關平@江陵', '周倉@江陵', '廖化@江陵', '馬良@江陵', '關興@成都', '張苞@成都'] },
+      sun: { ruler: '孫權', gold: 2500, food: 12000, difficulty: '普通', blurb: '坐擁江東，湘水劃界後與劉備貌合神離。呂蒙、陸遜正謀奪荊州。',
+        cities: { 秣陵: 14000, 吳: 12000, 會稽: 9000, 京口: 7000, 句章港: 3000, 廬江: 8000, 濡須口: 9000, 豫章: 7000, 柴桑: 9000, 夏口: 6000, 江夏: 9000, 長沙: 8000, 桂陽: 5000, 巴丘: 6000 },
+        gens: ['呂蒙@巴丘', '陸遜@巴丘', '潘璋@巴丘', '朱然@江夏', '甘寧@濡須口', '周泰@濡須口', '徐盛@濡須口', '蔣欽@柴桑', '丁奉', '諸葛瑾@柴桑', '張昭', '顧雍@吳', '虞翻@會稽', '韓當@長沙', '朱治@吳', '孫尚香'] },
+    },
+    at: { 劉璋: '江陵' },
+    relations: [['cao', 'liu', -60], ['liu', 'sun', 10], ['cao', 'sun', 0]],
+    alliances: [['liu', 'sun']],
+    truces: [['cao', 'sun', 12]],
+  },
+  {
+    id: '225', year: 225, month: 0, title: '諸葛亮南征', event: '七擒孟獲・三國鼎立',
+    desc: '曹丕篡漢稱帝，劉備白帝託孤。蜀漢由諸葛亮輔佐少主劉禪，南中孟獲作亂；吳蜀重修舊好，共拒曹魏。',
+    intro: '漢朝已亡，曹丕稱帝於洛陽，劉備兵敗夷陵後病逝白帝城，十八歲的劉禪即位，大小政事皆決於丞相諸葛亮。南中蠻王孟獲聚眾反叛，諸葛亮決定親自南征，安定後方，再圖北伐。',
+    emperor: null,
+    flags: F225,
+    past: ['tushan', 'baimen', 'nanman'],
+    wait: { qiqin: [225, 3] },
+    factions: {
+      liu: { ruler: '劉禪', realm: '蜀', rank: 3, gold: 1500, food: 9000, difficulty: '困難', blurb: '夷陵新敗，國力疲弊，南中又起叛亂。全賴丞相諸葛亮支撐危局。',
+        cities: { 成都: 16000, 漢中: 12000, 陽平關: 8000, 劍閣: 6000, 梓潼: 6000, 江州: 9000, 永安: 8000 },
+        gens: ['諸葛亮', '蔣琬', '費禕', '馬謖', '譙周', '關興', '張苞', '馬岱', '趙雲@漢中', '魏延@漢中', '王平@漢中', '廖化@江州', '李嚴@永安', '陳到@永安'] },
+      cao: { ruler: '曹丕', realm: '魏', rank: 3, gold: 5000, food: 25000, difficulty: '簡單', blurb: '受禪稱帝，坐擁中原九州。欲乘吳蜀新敗，一舉南下。',
+        cities: { 洛陽: 20000, 許昌: 18000, 鄴: 20000, 長安: 16000, 襄陽: 15000, 新野: 6000, 宛: 14000, 上庸: 6000, 天水: 9000, 安定: 7000, 武威: 8000, 散關: 6000, ...troops(N_ALL, 6500), 合肥: 15000 },
+        gens: ['司馬懿', '陳群', '曹洪', '許褚', '黃權', '徐庶', '曹真@長安', '張郃@長安', '郭淮@天水', '夏侯霸@長安', '徐晃@宛', '文聘@襄陽', '滿寵@合肥', '臧霸@廣陵', '王朗@許昌', '曹植@陳留', '曹叡@鄴', '司馬師@許昌', '曹爽@許昌', '劉琮@許昌'] },
+      sun: { ruler: '孫權', realm: '吳', rank: 2, gold: 3000, food: 14000, difficulty: '普通', blurb: '夷陵大勝，盡得荊州。吳王孫權與蜀重修舊好，北拒曹魏。',
+        cities: { 秣陵: 15000, 吳: 12000, 會稽: 10000, 京口: 8000, 句章港: 3000, 廬江: 9000, 濡須口: 10000, 豫章: 7000, 柴桑: 9000, 夏口: 10000, 江夏: 10000, 長沙: 8000, 桂陽: 5000, 零陵: 5000, 武陵: 6000, 巴丘: 5000, 江津: 5000, 江陵: 15000, 夷陵關: 8000 },
+        gens: ['陸遜@夏口', '諸葛瑾@江陵', '朱然@江陵', '潘璋@夷陵關', '徐盛@濡須口', '周泰@濡須口', '丁奉@濡須口', '韓當@江夏', '張昭', '顧雍', '虞翻@會稽', '孫尚香'] },
+      meng: { ruler: '孟獲', gold: 600, food: 4000, difficulty: '困難', blurb: '南中蠻王，與雍闓等豪帥起兵反蜀，據險自守。',
+        cities: { 建寧: 7000, 越巂: 5000, 永昌: 4000 },
+        gens: ['祝融'] },
+    },
+    relations: [['cao', 'liu', -60], ['cao', 'sun', -30], ['liu', 'sun', 30], ['liu', 'meng', -50]],
+    alliances: [['liu', 'sun']],
+  },
+  {
+    id: '234', year: 234, month: 1, title: '五丈原', event: '最後的北伐・星落五丈原',
+    desc: '諸葛亮第五次北伐，屯兵五丈原，與司馬懿對峙渭水。孫權同時出兵合肥，三國最後的大決戰。',
+    intro: '七擒孟獲、六出祁山，諸葛亮已五度北伐。這一次他以木牛流馬運糧，屯田五丈原，與司馬懿隔渭水相持。吳帝孫權約定同時攻魏。然而丞相積勞成疾，蜀漢的命運，都繫於這最後一戰。',
+    emperor: null,
+    flags: F234,
+    past: ['tushan', 'baimen'],
+    wait: { wuzhang: [234, 8] },
+    factions: {
+      liu: { ruler: '劉禪', realm: '蜀', rank: 3, gold: 2000, food: 14000, difficulty: '困難', blurb: '丞相親率十萬大軍北伐，蜀中精銳盡出，糧草全靠木牛流馬。',
+        cities: { 漢中: 18000, 陽平關: 12000, 成都: 14000, 劍閣: 6000, 梓潼: 6000, 江州: 8000, 永安: 8000, 越巂: 4000, 建寧: 5000, 永昌: 4000 },
+        gens: ['諸葛亮', '魏延', '姜維', '馬岱', '費禕', '王平@陽平關', '廖化@陽平關', '蔣琬@成都', '譙周@成都', '關興@成都', '孟獲@建寧'] },
+      cao: { ruler: '曹叡', realm: '魏', rank: 3, gold: 5000, food: 26000, difficulty: '普通', blurb: '明帝曹叡在位，司馬懿堅壁不出，以待蜀軍糧盡。',
+        cities: { 洛陽: 20000, 長安: 20000, 散關: 10000, 天水: 10000, 安定: 7000, 武威: 8000, 許昌: 16000, 鄴: 18000, 襄陽: 15000, 新野: 6000, 宛: 14000, 上庸: 6000, ...troops(N_ALL, 6500), 合肥: 16000 },
+        gens: ['陳群', '黃權', '徐庶', '曹爽', '司馬懿@長安', '司馬師@長安', '司馬昭@長安', '郭淮@散關', '夏侯霸@天水', '鄧艾@長安', '滿寵@合肥'] },
+      sun: { ruler: '孫權', realm: '吳', rank: 3, gold: 3000, food: 15000, difficulty: '普通', blurb: '吳大帝孫權與蜀並尊二帝，約定同時出兵，親征合肥新城。',
+        cities: { 秣陵: 15000, 濡須口: 14000, 廬江: 10000, 吳: 12000, 會稽: 10000, 京口: 8000, 句章港: 3000, 豫章: 7000, 柴桑: 9000, 夏口: 12000, 江夏: 10000, 長沙: 8000, 桂陽: 5000, 零陵: 5000, 武陵: 6000, 巴丘: 5000, 江津: 5000, 江陵: 15000, 夷陵關: 8000 },
+        gens: ['丁奉@濡須口', '張昭', '顧雍', '孫尚香', '陸遜@夏口', '諸葛瑾@江陵', '朱然@江陵', '潘璋@夷陵關'] },
+    },
+    at: { 李嚴: '江州' },
+    relations: [['cao', 'liu', -70], ['cao', 'sun', -50], ['liu', 'sun', 40]],
+    alliances: [['liu', 'sun']],
+  },
+  {
+    id: '263', year: 263, month: 0, title: '滅蜀之戰', event: '鍾會伐蜀・偷渡陰平',
+    desc: '司馬昭專魏國之政，遣鍾會、鄧艾大舉伐蜀；姜維屯沓中、守劍閣，蜀漢危在旦夕。三國歸晉的序幕就此揭開。',
+    intro: '諸葛亮死後近三十年，姜維九伐中原，蜀中國力日漸疲弊。魏國大權早已落入司馬氏手中，司馬昭命鍾會率十餘萬大軍取漢中，鄧艾自隴西進兵。吳主孫休坐觀其變。這是三國時代的最後一章。',
+    emperor: null,
+    flags: F263,
+    past: ['tushan', 'baimen'],
+    wait: { yinping: [263, 10] },
+    factions: {
+      liu: { ruler: '劉禪', realm: '蜀', rank: 3, gold: 1200, food: 8000, difficulty: '困難', blurb: '後主昏庸，宦官黃皓弄權。唯有姜維據劍閣天險，獨撐危局。',
+        cities: { 成都: 12000, 劍閣: 14000, 陽平關: 10000, 漢中: 10000, 梓潼: 6000, 江州: 7000, 永安: 6000, 越巂: 4000, 建寧: 5000, 永昌: 4000 },
+        gens: ['譙周', '姜維@陽平關', '廖化@陽平關'] },
+      cao: { ruler: '司馬昭', realm: '魏', rank: 3, heir: '司馬炎', gold: 6000, food: 30000, difficulty: '簡單', blurb: '晉公司馬昭權傾朝野，篡魏只差一步。伐蜀之功，將為司馬氏代魏鋪路。',
+        cities: { 洛陽: 22000, 長安: 22000, 散關: 12000, 天水: 12000, 安定: 7000, 武威: 8000, 許昌: 16000, 鄴: 18000, 襄陽: 16000, 新野: 6000, 宛: 14000, 上庸: 7000, ...troops(N_ALL, 7000), 合肥: 16000 },
+        gens: ['司馬炎', '羊祜', '鍾會@長安', '杜預@長安', '鄧艾@天水', '王濬@宛'] },
+      sun: { ruler: '孫休', realm: '吳', rank: 3, gold: 2500, food: 13000, difficulty: '普通', blurb: '吳景帝孫休剷除權臣孫綝，勵精圖治。陸抗鎮守荊州，可救蜀，也可取蜀。',
+        cities: { 秣陵: 14000, 吳: 11000, 會稽: 9000, 京口: 7000, 句章港: 3000, 廬江: 8000, 濡須口: 10000, 豫章: 7000, 柴桑: 8000, 夏口: 9000, 江夏: 9000, 長沙: 7000, 桂陽: 5000, 零陵: 5000, 武陵: 6000, 巴丘: 5000, 江津: 5000, 江陵: 14000, 夷陵關: 8000 },
+        gens: ['丁奉', '孫皓@會稽', '陸抗@江陵'] },
+    },
+    relations: [['cao', 'liu', -70], ['cao', 'sun', -40], ['liu', 'sun', 20]],
+    alliances: [['liu', 'sun']],
+  },
 ];
 
 export const scenarioById = id => SCENARIOS.find(x => x.id === id) || SCENARIOS[0];
@@ -201,7 +307,7 @@ function applyScenario(s, sc, player) {
       return g;
     };
     const rl = place(o.ruler, null, 100);
-    f.alive = true; f.ruler = rl.id; f.realm = o.realm || ''; f.rank = o.rank || 0; R.facName(s, fid);
+    f.alive = true; f.ruler = rl.id; f.realm = o.realm || ''; f.rank = o.rank || 0; f.heir = o.heir || null; R.facName(s, fid);
     if (o.gold != null) f.gold = o.gold;
     if (o.food != null) f.food = o.food;
     for (const n of o.gens || []) { const [name, at] = split(n); place(name, at, 80 + R.randInt(s, 0, 15)); }
@@ -211,7 +317,9 @@ function applyScenario(s, sc, player) {
   for (const [a, b] of sc.alliances || []) { R.fac(s, a).alliance[b] = true; R.fac(s, b).alliance[a] = true; }
   for (const [a, b, m] of sc.truces || []) { R.fac(s, a).truce[b] = m; R.fac(s, b).truce[a] = m; }
   // 劇情：開局前的事件視為已發生
-  s.story = { done: {}, flags: { ...(sc.flags || {}) }, rec: [], pre: {} };
+  s.story = { done: {}, flags: { ...(sc.flags || {}) }, rec: [], pre: {}, wait: {} };
+  // 某些事件在史實月份之前不觸發，避免開局第一個月連發
+  for (const [id, [y, m]] of Object.entries(sc.wait || {})) s.story.wait[id] = y * 12 + m - 1;
   for (const ev of STORY) {
     if ((ev.y && ev.y[1] < sc.year) || (sc.past || []).includes(ev.id)) { s.story.done[ev.id] = true; s.story.pre[ev.id] = true; }
   }
