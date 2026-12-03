@@ -245,23 +245,16 @@ const zMin = () => Math.max(CW / MAP_W, CH / MAP_H);
 // 3D 模式：以 WebGL 畫地圖；不支援時退回 2D
 let use3d = null, last3d = null;
 const is3d = () => {
-  if (use3d === null) { use3d = localStorage.getItem('pxqx.2d') !== '1' && M3.init($('map3d')); if (use3d) M3.whenBuilt(() => { labelsDirty = true; }); }
+  if (use3d === null) { use3d = M3.init($('map3d')); if (use3d) M3.whenBuilt(() => { labelsDirty = true; }); }
   if (use3d !== last3d) { last3d = use3d; $('mapwrap').classList.toggle('m2d', !use3d); }
   return use3d;
 };
 const cam3 = () => M3.setView(V, CW, CH, regionBlend(V.z, zMin()));
 // 裝置跑不動 3D（連續幾次重畫都很慢）就自動改用 2D 地圖
 let slow3d = 0;
-const QORDER = ['high', 'mid', 'low'];
 function guard3d(ms) {
   slow3d = ms > 180 ? slow3d + 1 : 0;
   if (slow3d < 4 || !use3d) return;
-  // 先逐級降低畫質，已是最低才改用 2D
-  const qi = QORDER.indexOf(M3.quality());
-  if (qi >= 0 && qi < QORDER.length - 1) {
-    const nq = QORDER[qi + 1]; M3.setQuality(nq); slow3d = 0;
-    toast(`畫面較慢，已自動調成「${M3.QUALITY[nq].n}」畫質`); return;
-  }
   use3d = false; $('map3d').style.display = 'none'; labelsDirty = true;
   toast('這台裝置的 3D 地圖太慢，已改用 2D 地圖');
 }
@@ -1543,21 +1536,9 @@ function openLoadMenu() {
 function openMenu() {
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>選單</h3>
     <div class="sec">存檔</div>${[1, 2, 3].map(s => `<div class="row"><button class="btn" data-a="save" data-s="${s}">存到檔案 ${s}</button><span>${slotLabel(s)}</span></div>`).join('')}
-    <div class="sec">地圖畫質</div><div class="row qrow">${[...QORDER.map(q => [q, M3.QUALITY[q].n + '畫質']), ['2d', '2D 地圖']].map(([q, t]) => `<button class="btn ${(q === '2d' ? !is3d() : is3d() && M3.quality() === q) ? 'on' : ''}" data-a="q" data-q="${q}">${t}</button>`).join('')}</div>
-    <div class="muted qnote">高：陰影、高細節模型、密林；中：手機預設；低：關閉陰影、只用簡化模型。地形網格與樹林密度在下次開啟遊戲時套用。</div>
     <div class="sec">其他</div><div class="row"><button class="btn" data-a="loadm">讀取存檔</button><button class="btn" data-a="help">玩法說明</button><button class="btn danger" data-a="title">回到標題</button></div>`,
   (a, el) => {
     if (a === 'save') { saveSlot(el.dataset.s); openMenu(); }
-    if (a === 'q') {
-      const q = el.dataset.q;
-      if (q === '2d') { localStorage.setItem('pxqx.2d', '1'); use3d = false; $('map3d').style.display = 'none'; }
-      else {
-        localStorage.removeItem('pxqx.2d');
-        if (use3d === false) { use3d = null; $('map3d').style.display = ''; }
-        if (is3d()) { const later = M3.setQuality(q); toast(`已改為「${M3.QUALITY[q].n}」畫質${later ? '，部分設定下次開啟遊戲時套用' : ''}`); }
-      }
-      labelsDirty = true; drawMap(); openMenu();
-    }
     if (a === 'loadm') openLoadMenu();
     if (a === 'help') openHelp();
     if (a === 'title') { closeModal(); choose('回到標題？', '<p>尚未存檔的進度會遺失（自動存檔保留到上個月）。</p>', [{ label: '回到標題', cls: 'danger' }], { closable: true }).then(k => { if (k === 0) initTitle(); }); }
