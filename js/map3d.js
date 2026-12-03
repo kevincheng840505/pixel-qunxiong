@@ -36,6 +36,8 @@ const nodes = new Map(), armies = new Map(), facMats = new Map();
 let ringCity, ringArmy, ringHover;
 const v3 = new T.Vector3();
 const HEXU = { value: 0 };
+// 地表冷色調：白天把宣紙色的山水壓暗、偏藍灰，配合深色介面（0＝原色）
+const GRADEU = { value: 1 };
 
 export const active = () => !!renderer;
 
@@ -501,11 +503,11 @@ function build() {
   const bump = new T.CanvasTexture(nc); bump.wrapS = bump.wrapT = T.RepeatWrapping; bump.repeat.set(96, 60); bump.anisotropy = 4;
   const tm = new T.MeshLambertMaterial({ map: tex, bumpMap: bump, bumpScale: 0.8 });
   tm.onBeforeCompile = sh => {
-    sh.uniforms.uHex = HEXU;
+    sh.uniforms.uHex = HEXU; sh.uniforms.uGrade = GRADEU;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vW; uniform float uHex;
+varying vec3 vW; uniform float uHex; uniform float uGrade;
 // 與 region.js 相同的六角格（尖頂、奇數列右移，半徑 2）
 float hexEdge(vec2 p) {
   const float R = 2.0, HW = 3.4641016, HH = 3.0;
@@ -526,6 +528,12 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.16, 0.14, 0.12), smoothstep(0.8,
 if (uHex > 0.01 && vW.y > -0.05) {
   float e = hexEdge(vW.xz);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.22, 0.18, 0.13), (1.0 - smoothstep(0.03, 0.09, e)) * 0.32 * uHex);
+}
+// 冷色調：降飽和、壓暗、帶一點鋼藍
+if (uGrade > 0.0) {
+  vec3 c0 = gl_FragColor.rgb; float lum = dot(c0, vec3(0.299, 0.587, 0.114));
+  vec3 g = mix(vec3(lum), c0, 0.62) * vec3(0.74, 0.8, 0.9);
+  gl_FragColor.rgb = mix(c0, g, uGrade);
 }`);
   };
   terrain = new T.Mesh(tg, tm);
@@ -538,12 +546,12 @@ if (uHex > 0.01 && vW.y > -0.05) {
       const ha = Math.max(heightAt(ax, az), SEA_Y), hb = Math.max(heightAt(bx, bz), SEA_Y), y0 = FLOOR_Y - 1.2;
       sk.p.push(ax, ha, az, ax, y0, az, bx, hb, bz, bx, hb, bz, ax, y0, az, bx, y0, bz);
       const nx = z1 - z0, nz = -(x1 - x0), l = Math.hypot(nx, nz) || 1;
-      for (let q = 0; q < 6; q++) { sk.n.push(nx / l, 0, nz / l); sk.c.push(0.42, 0.33, 0.24); }
+      for (let q = 0; q < 6; q++) { sk.n.push(nx / l, 0, nz / l); sk.c.push(0.13, 0.16, 0.2); }
     }
   };
   side(0, MAP_H, MAP_W, MAP_H, 240); side(MAP_W, MAP_H, MAP_W, 0, 150); side(MAP_W, 0, 0, 0, 240); side(0, 0, 0, MAP_H, 150);
   scene.add(new T.Mesh(sk.geo(), new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })));
-  const table = new T.Mesh(new T.PlaneGeometry(6000, 6000), new T.MeshLambertMaterial({ color: '#5c4a36' }));
+  const table = new T.Mesh(new T.PlaneGeometry(6000, 6000), new T.MeshLambertMaterial({ color: '#141b24' }));
   table.rotation.x = -Math.PI / 2; table.position.set(MAP_W / 2, FLOOR_Y - 1.2, MAP_H / 2); table.receiveShadow = true; scene.add(table);
   // 水面
   const wg = new T.PlaneGeometry(MAP_W, MAP_H); wg.rotateX(-Math.PI / 2);
@@ -813,9 +821,11 @@ export function render(s, opts = {}) {
   }
   seasonTrees(s.season);
   const night = !!opts.night;
-  hemi.intensity = night ? 0.5 : 1.7; hemi.color.set(night ? '#6f86b8' : '#f4eedf');
-  sun.intensity = night ? 0.5 : 1.5; sun.color.set(night ? '#9db4e6' : '#fff4e2');
-  scene.background.set(night ? '#141822' : '#cfc3a6'); scene.fog.color.copy(scene.background);
+  // 白天也用偏冷、稍暗的光，配合深色介面；遠景融進深藍灰
+  hemi.intensity = night ? 0.5 : 1.3; hemi.color.set(night ? '#6f86b8' : '#d8e2ee');
+  sun.intensity = night ? 0.5 : 1.25; sun.color.set(night ? '#9db4e6' : '#eef2f8');
+  scene.background.set(night ? '#0d1118' : '#16202b'); scene.fog.color.copy(scene.background);
+  GRADEU.value = night ? 0 : 1;
   for (const c of s.cities) {
     const g = nodes.get(c.id); if (!g) continue;
     const k = nodeScale(g.userData.w) * (g.userData.kind === 'city' ? (g.userData.glb ? 0.8 : 1) : (g.userData.glb ? 0.9 : 0.7));

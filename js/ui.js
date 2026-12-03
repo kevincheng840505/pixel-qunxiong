@@ -154,7 +154,7 @@ function renderAll() {
 function renderTop() {
   const f = R.fac(S, S.player);
   $('tb-date').textContent = R.seasonName(S);
-  $('tb-fac').innerHTML = facTag(S.player) + `<span class="muted" style="color:#c8b890">${R.citiesOf(S, S.player).length} 據點</span>`;
+  $('tb-fac').innerHTML = facTag(S.player) + `<span class="muted">${R.citiesOf(S, S.player).length} 據點</span>`;
   tweenNum($('tb-gold'), f.gold);
   tweenNum($('tb-food'), f.food);
   $('tb-orders').textContent = `${S.orders}`;
@@ -680,7 +680,7 @@ function renderIntel() {
   const neutral = S.cities.filter(c => !c.owner).length;
   const mine = list.filter(x => x.g === 'mine').length;
   box.innerHTML = `<div class="ih"><b>天下大勢</b><span class="muted">${R.seasonName(S)}</span></div>
-    <div class="share">${share.map(({ f, n }) => `<i style="flex:${n};background:${A.facColor(f.id)}" title="${esc(f.name)} ${n}"></i>`).join('')}<i style="flex:${neutral};background:#b8ab8c" title="中立 ${neutral}"></i></div>
+    <div class="share">${share.map(({ f, n }) => `<i style="flex:${n};background:${A.facColor(f.id)}" title="${esc(f.name)} ${n}"></i>`).join('')}<i style="flex:${neutral};background:#56616e" title="中立 ${neutral}"></i></div>
     <div class="slegend">${share.slice(0, 4).map(({ f, n }) => `<span><i style="background:${A.facColor(f.id)}"></i>${esc(f.name)} ${Math.round(n / total * 100)}%</span>`).join('')}</div>
     <div class="ih"><b>軍情看板</b><span class="muted">我軍 ${mine}・來犯 ${threats}・天下 ${list.length}</span></div>
     <div class="ilist">${list.length ? list.map(({ a, g }) => {
@@ -788,7 +788,7 @@ function renderPanel() {
   const gens = c.owner ? R.gensIn(S, c.id, c.owner) : [];
   const cap = R.capOf(c), tcap = R.troopCapOf(c);
   const free = mine ? S.generals.filter(g => g.city === c.id && g.status === 'free') : [];
-  let html = `<div class="ph"><h2>${c.name}</h2>${facTag(c.owner)}<span class="tag" style="background:#5a4636">${KIND_TAG(c)}</span><span class="muted">${TERRAIN[c.terrain]}</span></div>
+  let html = `<div class="ph"><h2>${c.name}</h2>${facTag(c.owner)}<span class="tag" style="background:#344255">${KIND_TAG(c)}</span><span class="muted">${TERRAIN[c.terrain]}</span></div>
     <div class="stats">
       <span>兵力</span>${bar(c.troops, tcap, 'red')}<span>${fmt(c.troops)}</span>
       ${c.kind === 'city' ? `<span>農田</span>${bar(c.farm, cap)}<span>${c.farm}/${cap}</span>` : ''}
@@ -1394,7 +1394,7 @@ function openGeneral(id, back) {
   const g = R.gen(S, id);
   const isRuler = g.faction && R.fac(S, g.faction).ruler === g.id;
   openModal(`<button class="btn small close-x" data-a="${back ? 'back' : 'close'}">✕</button>
-    <div class="captive">${portraitImg(g, 96)}<div><h3>${isRuler ? '👑' : ''}${esc(g.name)}</h3>${g.faction ? facTag(g.faction) : '<span class="tag" style="background:#8a7a5a">在野</span>'}
+    <div class="captive">${portraitImg(g, 96)}<div><h3>${isRuler ? '👑' : ''}${esc(g.name)}</h3>${g.faction ? facTag(g.faction) : '<span class="tag" style="background:#4a5666">在野</span>'}
     <div class="muted">${genWhere(g)}${g.faction === S.player ? `・忠誠 ${g.loyalty}` : ''}</div></div></div>
     <div class="stats"><span>勇</span>${bar(g.str, 100, 'red')}<span>${g.str}</span><span>謀</span>${bar(g.int, 100, 'blue')}<span>${g.int}</span>
     <span>治</span>${bar(g.pol, 100)}<span>${g.pol}</span><span>德</span>${bar(g.cha, 100, 'gold')}<span>${g.cha}</span></div>
