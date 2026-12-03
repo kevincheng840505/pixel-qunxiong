@@ -9,8 +9,7 @@ import { biomeAt } from './region.js';
 import { worldTint, SEASON_WASH } from './terramap.js';
 import { facColor } from './art.js';
 
-const LOW = typeof matchMedia !== 'undefined' && matchMedia('(max-width: 760px), (pointer: coarse)').matches;
-// 畫質分級：手機預設「中」，桌機預設「高」；玩家可在選單切換，太慢時自動往下調
+// 畫質參數：目前一律用 high（mid、low 保留供日後調校）
 // step、tex、trees 只在載入時生效；其餘可即時切換
 export const QUALITY = {
   high: { n: '高', step: 1.2, shadow: true, dpr: 1.75, trees: 1, hiZoom: 12, tex: 4096 },
@@ -18,7 +17,8 @@ export const QUALITY = {
   low: { n: '低', step: 2.0, shadow: false, dpr: 1, trees: 0.35, hiZoom: Infinity, tex: 2048 },
 };
 const store = typeof localStorage !== 'undefined' ? localStorage : { getItem: () => null, setItem() {} };
-let qName = QUALITY[store.getItem('pxqx.q')] ? store.getItem('pxqx.q') : LOW ? 'mid' : 'high';
+// 一律高畫質（Kevin 2026-12-03：拿掉中、低畫質選項）
+let qName = 'high';
 let Q = QUALITY[qName];
 const LOADQ = Q;                 // 載入時的設定（地形網格、貼圖、樹木密度）
 export const quality = () => qName;
