@@ -123,7 +123,7 @@ export function actionPreview(s, cid, g, act) {
   switch (act) {
     case 'farm': case 'market': case 'wall': return `+${Math.max(0, Math.min(cap - c[act], devAmount(g)))}`;
     case 'draft': return `兵 +${Math.max(0, Math.min(troopCapOf(c) - c.troops, Math.round(500 + g.cha * 6 + c.order * 3)))}`;
-    case 'govern': return `民心 +${Math.round((5 + g.pol / 12) * (g.trait === '仁德' ? 1.5 : 1))}`;
+    case 'govern': return `民心 +${Math.max(0, Math.min(100 - c.order, Math.round((5 + g.pol / 12) * (g.trait === '仁德' ? 1.5 : 1))))}`;
     default: return '';
   }
 }
