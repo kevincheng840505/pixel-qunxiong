@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#2b2118">
+<meta name="theme-color" content="#0c1117">
 <meta name="description" content="群雄誌：網頁版水墨風三國群雄策略遊戲">
 <title>群雄誌</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%232b2118'/%3E%3Crect x='3' y='3' width='10' height='10' fill='%23b8322a'/%3E%3Crect x='5' y='5' width='6' height='6' fill='%23e8d9b0'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%230c1117'/%3E%3Crect x='3' y='3' width='10' height='10' fill='%233d8bfd'/%3E%3Crect x='5' y='5' width='6' height='6' fill='%23d9e1ea'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -23,7 +23,7 @@
         <button class="btn" data-act="load">讀取存檔</button>
         <button class="btn" data-act="help">玩法說明</button>
       </div>
-      <p class="tiny">v0.6 試玩版 ・ 歷史人物屬公有領域，本作數值與美術皆為原創</p>
+      <p class="tiny">v1.0 試玩版 ・ 歷史人物屬公有領域，本作數值與美術皆為原創</p>
     </div>
   </section>
 
@@ -38,22 +38,27 @@
   <!-- 主遊戲 -->
   <section id="screen-game" class="screen">
     <header id="topbar">
-      <div class="tb-date" id="tb-date"></div>
+      <button class="tb-date" id="tb-date" title="點擊展開本年時間軸"></button>
       <div class="tb-fac" id="tb-fac"></div>
-      <div class="tb-res"><span title="金"><i class="res">金</i><b id="tb-gold"></b></span><span title="糧"><i class="res">糧</i><b id="tb-food"></b></span><span title="軍令"><i class="res">令</i><b id="tb-orders"></b></span></div>
+      <div class="tb-res"><span title="金"><i class="res">金</i><b id="tb-gold"></b></span><span title="糧"><i class="res">糧</i><b id="tb-food"></b></span><span title="軍令：每項指令耗 1 點，每月重置" class="tb-ord"><i class="res">令</i><b id="tb-orders"></b><em id="tb-pips" class="pips"></em></span></div>
       <button class="btn small" id="btn-menu" aria-label="選單"><span class="lbl">選單</span><span class="ico">☰</span></button>
     </header>
     <div id="main">
       <div id="mapwrap">
+        <canvas id="map3d"></canvas>
         <canvas id="map" width="1280" height="720"></canvas>
         <div id="maplabels"></div>
+        <div id="plaques"></div>
         <div id="pickbar" class="mapui hidden"><span id="pick-title"></span><button class="btn small" data-mz="cancel">取消</button></div>
         <div id="followbar" class="mapui hidden"><span id="follow-title"></span><button class="btn small" data-mz="unfollow">✕</button></div>
         <div class="hudleft mapui"><div id="coalition-banner" class="hidden"></div><button class="btn small" id="intel-btn" data-mz="intel">軍情</button><div id="intel" class="hidden"></div></div>
-        <div class="mapfx mapui"><button class="btn small" data-mz="follow" title="跟拍：鏡頭跟著下一支即將交戰的部隊">跟拍</button><button class="btn small" data-mz="night" title="晝夜切換">☾</button></div>
-        <div class="mapctl mapui"><button class="btn" data-mz="in" aria-label="放大">＋</button><button class="btn" data-mz="out" aria-label="縮小">－</button><button class="btn" data-mz="home" aria-label="回到選取處">⌖</button></div>
+        <div id="maptabs" class="mapui"><button class="btn small" id="tab-world" data-mz="world">天下</button><button class="btn small" id="tab-region" data-mz="region">州郡</button></div>
+        <canvas id="minimap" class="mapui hidden" width="320" height="320" title="小地圖：點擊跳轉"></canvas>
+        <div class="mapfx mapui"><button class="btn small more" data-mz="more" aria-label="更多地圖選項">⋯</button><button class="btn small" data-mz="follow" title="跟拍：鏡頭跟著下一支即將交戰的部隊">跟拍</button><button class="btn small" data-mz="night" title="晝夜切換">☾</button></div>
+        <div class="mapctl mapui"><button class="btn" data-mz="in" aria-label="放大">＋</button><button class="btn" data-mz="out" aria-label="縮小">－</button><button class="btn mini" data-mz="mini" aria-label="小地圖">◎</button><button class="btn" data-mz="home" aria-label="回到選取處">⌖</button></div>
         <div id="timeline" class="mapui"></div>
         <div id="maptip" class="hidden"></div>
+        <div id="coach" class="hidden"></div>
       </div>
       <aside id="sheet"><div id="sheet-handle" role="button" aria-label="展開或收合資訊面板"><i></i><span id="sheet-hint"></span></div><div id="panel"></div></aside>
     </div>
@@ -62,7 +67,7 @@
       <button class="btn" data-act="diplomacy">外交</button>
       <button class="btn" data-act="log">紀錄</button>
       <button class="btn" data-act="story">史冊</button>
-      <button class="btn red" data-act="endturn" id="btn-end">結束本月 ▶</button>
+      <button class="btn" data-act="endturn" id="btn-end">結束本月 ▶</button>
     </nav>
   </section>
 

@@ -201,7 +201,7 @@ function applyScenario(s, sc, player) {
       return g;
     };
     const rl = place(o.ruler, null, 100);
-    f.alive = true; f.ruler = rl.id; f.name = rl.name;
+    f.alive = true; f.ruler = rl.id; f.realm = o.realm || ''; f.rank = o.rank || 0; R.facName(s, fid);
     if (o.gold != null) f.gold = o.gold;
     if (o.food != null) f.food = o.food;
     for (const n of o.gens || []) { const [name, at] = split(n); place(name, at, 80 + R.randInt(s, 0, 15)); }

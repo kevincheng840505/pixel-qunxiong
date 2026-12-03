@@ -1,189 +1,18 @@
-// 水墨古地圖：宣紙、淡墨山勢、青綠設色、河海紋、城郭關隘港口。邏輯座標 480×300，可平移縮放。
+// 地圖繪製：地形底圖（terramap.js）之上的道路、據點、部隊、行軍路線、夜色與天候。邏輯座標 480×300，可平移縮放。
 import { ALL_FACTIONS as FACTIONS, CITIES, EDGES } from './data.js';
 import { MAP_W, MAP_H, hash, smooth, isSea, riverPaths, LAKES, COAST, elevation } from './geo.js';
 import { facColor, facDark } from './art.js';
+import { drawTerrain, drawZhouNames, ZHOU_LABEL } from './terramap.js';
 
 export const MK = 4;                      // 底圖倍率：1920×1200
 const W = MAP_W * MK, H = MAP_H * MK;
 const ink = a => `rgba(30,24,18,${a})`;
 
-const SEASON_TINT = [
-  { land: 'rgba(120,160,90,A)', peak: 'rgba(60,120,110,A)', snow: 0 },
-  { land: 'rgba(90,140,70,A)', peak: 'rgba(40,100,96,A)', snow: 0 },
-  { land: 'rgba(190,140,60,A)', peak: 'rgba(150,90,40,A)', snow: 0 },
-  { land: 'rgba(150,170,190,A)', peak: 'rgba(110,130,150,A)', snow: 1 },
-];
-
-// ---------- 底圖（依季節快取） ----------
-const baseCache = {};
-function baseLayer(season) {
-  if (baseCache[season]) return baseCache[season];
-  const cv = document.createElement('canvas');
-  cv.width = W; cv.height = H;
-  const c = cv.getContext('2d');
-  const pg = c.createRadialGradient(W / 2, H / 2, H * 0.2, W / 2, H / 2, W * 0.7);
-  pg.addColorStop(0, '#f2ead4'); pg.addColorStop(1, '#d9caa4');
-  c.fillStyle = pg; c.fillRect(0, 0, W, H);
-  for (let i = 0; i < 9000; i++) {
-    const x = hash(i, 1, 3) * W, y = hash(i, 2, 3) * H, l = 3 + hash(i, 3, 3) * 10, a = hash(i, 4, 3) * Math.PI;
-    c.strokeStyle = hash(i, 5, 3) > 0.5 ? 'rgba(120,96,60,.06)' : 'rgba(255,255,245,.2)'; c.lineWidth = 0.7;
-    c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); c.stroke();
-  }
-  c.scale(MK, MK);
-  const T = SEASON_TINT[season];
-  // 地勢墨暈
-  const gw = 240, gh = 150;
-  const mk = () => { const cv2 = document.createElement('canvas'); cv2.width = gw; cv2.height = gh; return cv2; };
-  const g = mk(), tint = mk();
-  const gc = g.getContext('2d'), tc = tint.getContext('2d');
-  const img = gc.createImageData(gw, gh), timg = tc.createImageData(gw, gh);
-  const tcol = T.peak.match(/\d+/g).map(Number);
-  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
-    const lx = (x + 0.5) / gw * MAP_W, ly = (y + 0.5) / gh * MAP_H, o = (y * gw + x) * 4;
-    if (isSea(lx, ly)) continue;
-    const e = elevation(lx, ly);
-    img.data[o] = 40; img.data[o + 1] = 36; img.data[o + 2] = 30; img.data[o + 3] = Math.max(0, Math.min(1, (e - 0.28) * 1.4)) * 150;
-    timg.data[o] = tcol[0]; timg.data[o + 1] = tcol[1]; timg.data[o + 2] = tcol[2]; timg.data[o + 3] = Math.max(0, Math.min(1, (e - 0.35) * 2)) * (T.snow ? 60 : 110);
-  }
-  gc.putImageData(img, 0, 0); tc.putImageData(timg, 0, 0);
-  c.imageSmoothingEnabled = true;
-  c.drawImage(g, 0, 0, MAP_W, MAP_H);
-  c.drawImage(tint, 0, 0, MAP_W, MAP_H);
-  for (let i = 0; i < 260; i++) {
-    const x = hash(i, 7, 9) * MAP_W, y = hash(i, 8, 9) * MAP_H;
-    if (isSea(x, y) || elevation(x, y) > 0.45) continue;
-    const r = 8 + hash(i, 9, 9) * 18;
-    const rg = c.createRadialGradient(x, y, 0, x, y, r);
-    rg.addColorStop(0, T.land.replace('A', 0.12)); rg.addColorStop(1, T.land.replace('A', 0));
-    c.fillStyle = rg; c.fillRect(x - r, y - r, r * 2, r * 2);
-  }
-  // 海
-  c.save();
-  c.beginPath(); COAST.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
-  c.lineTo(MAP_W + 5, MAP_H + 5); c.lineTo(MAP_W + 5, -5); c.closePath();
-  const sg = c.createLinearGradient(380, 0, MAP_W, 0);
-  sg.addColorStop(0, 'rgba(80,110,130,.38)'); sg.addColorStop(1, 'rgba(50,80,110,.55)');
-  c.fillStyle = sg; c.fill(); c.clip();
-  c.strokeStyle = 'rgba(40,60,80,.42)'; c.lineWidth = 0.25;
-  for (let y = 2; y < MAP_H; y += 3.2) for (let x = 330 + ((y / 3.2) % 2) * 2.5; x < MAP_W; x += 5) {
-    c.beginPath(); c.arc(x, y, 2.4, Math.PI * 1.05, Math.PI * 1.95); c.stroke();
-  }
-  c.restore();
-  c.strokeStyle = ink(0.8); c.lineWidth = 0.55;
-  c.beginPath(); COAST.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke();
-  // 湖
-  for (const L of LAKES) {
-    const [x, y] = L.x;
-    c.fillStyle = 'rgba(80,110,130,.4)'; c.beginPath(); c.ellipse(x, y, L.rx, L.ry, 0.2, 0, 7); c.fill();
-    c.strokeStyle = ink(0.6); c.lineWidth = 0.35; c.stroke();
-    c.strokeStyle = 'rgba(40,60,80,.4)'; c.lineWidth = 0.2;
-    for (let k = -1; k <= 1; k++) { c.beginPath(); c.moveTo(x - L.rx * 0.5, y + k * 1.5); c.quadraticCurveTo(x, y + k * 1.5 - 1, x + L.rx * 0.5, y + k * 1.5); c.stroke(); }
-  }
-  // 河
-  for (const r of riverPaths) {
-    const path = () => { c.beginPath(); r.pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); };
-    path(); c.strokeStyle = season === 3 ? 'rgba(150,170,190,.7)' : 'rgba(80,110,130,.55)'; c.lineWidth = r.w * 0.75; c.stroke();
-    path(); c.strokeStyle = ink(0.7); c.lineWidth = 0.32; c.stroke();
-    path(); c.strokeStyle = 'rgba(245,240,226,.5)'; c.lineWidth = r.w * 0.18; c.stroke();
-  }
-  // 山
-  const peaks = [];
-  for (let y = 3; y < MAP_H - 3; y += 4.5) for (let x = 3; x < MAP_W - 3; x += 5.5) {
-    const jx = x + hash(x, y, 11) * 3, jy = y + hash(x, y, 12) * 2.5;
-    const e = elevation(jx, jy);
-    if (e > 0.62 && hash(x, y, 13) > 0.3 && !isSea(jx, jy + 3)) peaks.push([jx, jy, e]);
-  }
-  peaks.sort((a, b) => a[1] - b[1]).forEach(([x, y, e]) => drawPeak(c, x, y, e, T, season));
-  // 林
-  for (let y = 2; y < MAP_H; y += 3.2) for (let x = 2; x < MAP_W; x += 3.8) {
-    const f = smooth(x * 2, y * 2, 40, 83);
-    if (f < 0.66 || isSea(x, y) || elevation(x, y) > 0.6) continue;
-    if (hash(x, y, 84) > (f - 0.6) * 2.2) continue;
-    drawTree(c, x + hash(x, y, 85) * 2, y + hash(x, y, 86) * 1.5, season);
-  }
-  if (season === 3) for (let i = 0; i < 700; i++) {
-    c.fillStyle = 'rgba(255,255,255,.55)';
-    c.beginPath(); c.arc(hash(i, 1, 99) * MAP_W, hash(i, 2, 99) * MAP_H, 0.25 + hash(i, 3, 99) * 0.35, 0, 7); c.fill();
-  }
-  // 題字
-  c.fillStyle = ink(0.75); c.font = '900 8px "Noto Serif TC", "Songti TC", serif'; c.textAlign = 'center';
-  ['漢', '末', '輿', '圖'].forEach((ch, i) => c.fillText(ch, 455, 196 + i * 9));
-  c.fillStyle = 'rgba(179,38,30,.85)'; c.fillRect(449, 236, 12, 12);
-  c.fillStyle = '#f4e6c8'; c.font = '900 5px serif'; c.fillText('群雄', 455, 241); c.fillText('逐鹿', 455, 246.5);
-  baseCache[season] = cv;
-  return cv;
-}
-
-function drawPeak(c, x, y, e, T, season) {
-  const k = 0.7 + Math.min(1, (e - 0.6) * 1.5) * 0.7;
-  const w = 4.2 * k, h = 5.5 * k;
-  const g = c.createLinearGradient(x, y - h, x, y + 1);
-  g.addColorStop(0, season === 3 ? 'rgba(250,252,255,.95)' : T.peak.replace('A', 0.55));
-  g.addColorStop(0.6, 'rgba(60,58,50,.25)'); g.addColorStop(1, 'rgba(120,110,90,0)');
-  c.fillStyle = g;
-  c.beginPath(); c.moveTo(x - w, y + 1); c.quadraticCurveTo(x - w * 0.4, y - h * 0.5, x, y - h); c.quadraticCurveTo(x + w * 0.4, y - h * 0.5, x + w, y + 1); c.closePath(); c.fill();
-  c.strokeStyle = ink(0.8); c.lineWidth = 0.35;
-  c.beginPath(); c.moveTo(x - w, y + 1); c.quadraticCurveTo(x - w * 0.4, y - h * 0.5, x, y - h); c.stroke();
-  c.strokeStyle = ink(0.45); c.lineWidth = 0.25;
-  c.beginPath(); c.moveTo(x, y - h); c.quadraticCurveTo(x + w * 0.4, y - h * 0.5, x + w, y + 1); c.stroke();
-  c.beginPath(); c.moveTo(x - w * 0.2, y - h * 0.55); c.lineTo(x - w * 0.45, y); c.moveTo(x + w * 0.1, y - h * 0.6); c.lineTo(x - w * 0.05, y - 0.5); c.stroke();
-}
-function drawTree(c, x, y, season) {
-  const leaf = [ink(0.55), ink(0.6), 'rgba(140,70,30,.6)', ink(0.35)][season];
-  c.strokeStyle = ink(0.6); c.lineWidth = 0.2;
-  c.beginPath(); c.moveTo(x, y + 1.6); c.lineTo(x, y); c.stroke();
-  c.fillStyle = leaf;
-  for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(x + (hash(x, y, i) - 0.5) * 1.6, y - 0.4 + (hash(x, y, i + 5) - 0.5) * 1.2, 0.45, 0, 7); c.fill(); }
-}
-
-// ---------- 勢力範圍 ----------
-const terrCache = { key: '', cv: null };
-function territory(s) {
-  const key = s.cities.map(c => c.owner || '-').join(',');
-  if (terrCache.key === key) return terrCache.cv;
-  const gw = MAP_W, gh = MAP_H;
-  const own = new Int8Array(gw * gh).fill(-1);
-  const ids = FACTIONS.map(f => f.id);
-  const cities = s.cities.filter(c => c.kind === 'city');
-  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
-    const lx = x + 0.5, ly = y + 0.5;
-    if (isSea(lx, ly)) continue;
-    let best = 1e9, bc = null;
-    for (const c of cities) { const d = (c.x - lx) ** 2 + (c.y - ly) ** 2; if (d < best) { best = d; bc = c; } }
-    if (best < 30 * 30 && bc.owner) own[y * gw + x] = ids.indexOf(bc.owner);
-  }
-  const fill = document.createElement('canvas'); fill.width = gw; fill.height = gh;
-  const fc = fill.getContext('2d'); const img = fc.createImageData(gw, gh);
-  for (let i = 0; i < gw * gh; i++) {
-    const o = own[i]; if (o < 0) continue;
-    const col = facColor(FACTIONS[o].id).match(/\w\w/g).map(h => parseInt(h, 16));
-    img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = 60;
-  }
-  fc.putImageData(img, 0, 0);
-  const cv = terrCache.cv || document.createElement('canvas'); cv.width = W; cv.height = H;
-  const c = cv.getContext('2d');
-  c.clearRect(0, 0, W, H);
-  c.imageSmoothingEnabled = true; c.filter = 'blur(6px)';
-  c.drawImage(fill, 0, 0, W, H);
-  c.filter = 'none';
-  c.save(); c.scale(MK, MK);
-  c.fillStyle = 'rgba(60,30,20,.65)';
-  for (let y = 0; y < gh - 1; y++) for (let x = 0; x < gw - 1; x++) {
-    const o = own[y * gw + x], r = own[y * gw + x + 1], d = own[(y + 1) * gw + x];
-    if (o < 0) continue;
-    if (r !== o && r >= 0 && y % 2 === 0) c.fillRect(x + 0.8, y + 0.2, 0.45, 0.8);
-    if (d !== o && d >= 0 && x % 2 === 0) c.fillRect(x + 0.2, y + 0.8, 0.8, 0.45);
-  }
-  c.restore();
-  terrCache.key = key; terrCache.cv = cv;
-  return cv;
-}
-
 // ---------- 視角 ----------
 // view: { x, y, z }：螢幕像素 = (邏輯座標 - (x,y)) * z
 export function clampView(v, cw, ch) {
   const zMin = Math.max(cw / MAP_W, ch / MAP_H);
-  v.z = Math.max(zMin, Math.min(zMin * 5, v.z));
+  v.z = Math.max(zMin, Math.min(zMin * 6, v.z));
   v.x = Math.max(0, Math.min(MAP_W - cw / v.z, v.x));
   v.y = Math.max(0, Math.min(MAP_H - ch / v.z, v.y));
   return v;
@@ -193,51 +22,58 @@ export function clampView(v, cw, ch) {
 // opts: { selected, targets:[ids], routes:[[a,b]], armies:[{id,x,y,fid,name,troops,sel,path:[[x,y]...]}], pick:Set(ids) }
 export function drawInkMap(ctx, s, view, opts = {}) {
   const cw = ctx.canvas.width, ch = ctx.canvas.height, dpr = opts.dpr || 1;
-  const z = view.z * dpr;
+  const z = view.z * dpr, bl = opts.blend || 0;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#d9caa4'; ctx.fillRect(0, 0, cw, ch);
   ctx.imageSmoothingEnabled = true;
-  const sx = view.x * MK, sy = view.y * MK, sw = cw / z * MK, sh = ch / z * MK;
-  ctx.drawImage(baseLayer(s.season), sx, sy, sw, sh, 0, 0, cw, ch);
-  ctx.drawImage(territory(s), sx, sy, sw, sh, 0, 0, cw, ch);
+  drawTerrain(ctx, s, view, z, bl);
   ctx.setTransform(z, 0, 0, z, -view.x * z, -view.y * z);
   ctx.lineCap = 'round';
-  // 道路與水路
+  const px = 1 / z;                       // 一個螢幕像素的邏輯長度
+  // 道路與水路：天下圖細虛線，州郡圖為有路肩的土路
   for (const [a, b, type] of EDGES) {
     const A = CITIES[a - 1], B = CITIES[b - 1];
     const hl = opts.routes && opts.routes.some(([p, q]) => (p === a && q === b) || (p === b && q === a));
     const mx = (A.x + B.x) / 2 + (hash(a, b, 1) - 0.5) * 4, my = (A.y + B.y) / 2 + (hash(a, b, 2) - 0.5) * 4;
-    ctx.beginPath(); ctx.moveTo(A.x, A.y);
-    if (type === 'water') ctx.lineTo(B.x, B.y); else ctx.quadraticCurveTo(mx, my, B.x, B.y);
-    if (hl) { ctx.setLineDash([]); ctx.strokeStyle = 'rgba(179,38,30,.9)'; ctx.lineWidth = 1.1; }
-    else if (type === 'water') { ctx.setLineDash([0.6, 1.4]); ctx.strokeStyle = 'rgba(30,70,110,.75)'; ctx.lineWidth = 0.6; }
-    else { ctx.setLineDash([1.6, 1.2]); ctx.strokeStyle = 'rgba(80,52,30,.55)'; ctx.lineWidth = 0.45; }
-    ctx.stroke();
+    const path = () => { ctx.beginPath(); ctx.moveTo(A.x, A.y); if (type === 'water') ctx.lineTo(B.x, B.y); else ctx.quadraticCurveTo(mx, my, B.x, B.y); };
+    if (hl) { path(); ctx.setLineDash([]); ctx.strokeStyle = 'rgba(179,38,30,.9)'; ctx.lineWidth = 3 * px; ctx.stroke(); continue; }
+    if (type === 'water') {
+      path(); ctx.setLineDash([2 * px, 5 * px]); ctx.strokeStyle = `rgba(225,242,250,${0.55 + bl * 0.3})`; ctx.lineWidth = (1.6 + bl * 1.4) * px; ctx.stroke();
+      continue;
+    }
+    ctx.setLineDash(bl > 0.5 ? [] : [5 * px, 4 * px]);
+    path(); ctx.strokeStyle = `rgba(40,26,14,${0.35 + bl * 0.25})`; ctx.lineWidth = (1.8 + bl * 3.6) * px; ctx.stroke();
+    if (bl > 0.3) { path(); ctx.strokeStyle = `rgba(206,172,112,${bl})`; ctx.lineWidth = (2.2 * bl) * px; ctx.stroke(); }
   }
   ctx.setLineDash([]);
+  drawZhouNames(ctx, z, bl, opts.zhou);
   const now = opts.t || 0;
   // 據點
   const sorted = [...s.cities].sort((a, b) => a.y - b.y);
   for (const c of sorted) {
     if (opts.pick && opts.pick.has(c.id)) {
-      ctx.fillStyle = 'rgba(179,38,30,.18)'; ctx.beginPath(); ctx.arc(c.x, c.y, 6.5, 0, 7); ctx.fill();
-      ctx.strokeStyle = 'rgba(179,38,30,.8)'; ctx.lineWidth = 0.5; ctx.setLineDash([1, 0.8]); ctx.stroke(); ctx.setLineDash([]);
+      const pr = 18 * px * dpr; ctx.fillStyle = 'rgba(179,38,30,.18)'; ctx.beginPath(); ctx.arc(c.x, c.y, pr, 0, 7); ctx.fill();
+      ctx.strokeStyle = 'rgba(179,38,30,.8)'; ctx.lineWidth = 1.5 * px; ctx.setLineDash([3 * px, 2 * px]); ctx.stroke(); ctx.setLineDash([]);
     }
     if (opts.hover === c.id) {
-      const rg = ctx.createRadialGradient(c.x, c.y, 1, c.x, c.y, 9);
+      const hr = 26 * px * dpr, rg = ctx.createRadialGradient(c.x, c.y, 1 * px, c.x, c.y, hr);
       rg.addColorStop(0, 'rgba(255,226,140,.55)'); rg.addColorStop(1, 'rgba(255,226,140,0)');
-      ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(c.x, c.y, 9, 0, 7); ctx.fill();
+      ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(c.x, c.y, hr, 0, 7); ctx.fill();
     }
+    if (bl < 0.5 && c.kind !== 'city' && opts.selected !== c.id && !(opts.pick && opts.pick.has(c.id))) continue;
+    const k = (0.62 + 0.5 * bl) * px * dpr;
+    ctx.save(); ctx.translate(c.x, c.y); ctx.scale(k, k);
     drawNode(ctx, c, opts.selected === c.id, opts.targets && opts.targets.includes(c.id), now);
+    ctx.restore();
   }
   if (opts.night) nightLights(ctx, s, opts, now);
   // 行軍路線：發光、流動
   for (const a of opts.armies || []) if (a.path && a.path.length >= 2) drawRoute(ctx, a, now, opts.night);
-  // 戰火
-  for (const f of opts.fx || []) drawFx(ctx, f, now);
-  // 部隊
-  for (const a of opts.armies || []) drawArmy(ctx, a, now, opts.night);
+  // 戰火與部隊
+  const ak = (2.8 + 1.4 * bl) * px * dpr;
+  for (const f of opts.fx || []) { ctx.save(); ctx.translate(f.x, f.y); ctx.scale(ak, ak); ctx.translate(-f.x, -f.y); drawFx(ctx, f, now); ctx.restore(); }
+  for (const a of opts.armies || []) { ctx.save(); ctx.translate(a.x, a.y); ctx.scale(ak, ak); ctx.translate(-a.x, -a.y); drawArmy(ctx, a, now, opts.night); ctx.restore(); }
   // 雲霧與天候（螢幕上方飄過）
+  WS = Math.min(1, 2.7 * dpr / z);
   drawMist(ctx, view, cw / z, ch / z, now, opts.night);
   drawWeather(ctx, view, cw / z, ch / z, now, s.season, opts.night);
 }
@@ -364,26 +200,30 @@ function drawWeather(c, v, vw, vh, now, season, night) {
     if (season === 1) {
       const x = v.x + fx * vw + Math.sin(now / 1300 + i) * 3, y = v.y + fy * vh + Math.cos(now / 1700 + i * 2) * 2;
       const a = Math.max(0, Math.sin(now / 500 + i * 1.3));
-      c.fillStyle = `rgba(220,255,140,${a * 0.9})`; c.beginPath(); c.arc(x, y, 0.45, 0, 7); c.fill();
+      c.fillStyle = `rgba(220,255,140,${a * 0.9})`; c.beginPath(); c.arc(x, y, 0.45 * WS, 0, 7); c.fill();
       continue;
     }
     const fall = (fy * vh + now * 0.006 * sp * (season === 3 ? 1 : 0.7)) % vh;
     const x = v.x + ((fx * vw + Math.sin(now / 900 * sp + i) * 4 + now * 0.002 * sp) % vw + vw) % vw, y = v.y + fall;
-    if (season === 3) { c.fillStyle = `rgba(255,255,255,${0.55 + sp * 0.3})`; c.beginPath(); c.arc(x, y, 0.35 + sp * 0.25, 0, 7); c.fill(); }
+    if (season === 3) { c.fillStyle = `rgba(255,255,255,${0.55 + sp * 0.3})`; c.beginPath(); c.arc(x, y, (0.35 + sp * 0.25) * WS, 0, 7); c.fill(); }
     else {
-      c.save(); c.translate(x, y); c.rotate(now / 600 * sp + i);
+      c.save(); c.translate(x, y); c.scale(WS, WS); c.rotate(now / 600 * sp + i);
       c.fillStyle = season === 0 ? 'rgba(240,170,190,.85)' : 'rgba(190,96,40,.8)';
       c.beginPath(); c.ellipse(0, 0, 0.9, 0.45, 0, 0, 7); c.fill(); c.restore();
     }
   }
 }
 
-let NOW = 0;
+let NOW = 0, WS = 1;
+// 據點圖示：以螢幕像素為單位、原點在據點中心（呼叫端已 translate/scale）
 function drawNode(c, n, selected, targeted, now = 0) {
   NOW = now;
   if (selected || targeted) {
-    c.strokeStyle = selected ? 'rgba(201,162,74,.95)' : 'rgba(179,38,30,.9)'; c.lineWidth = selected ? 0.9 : 0.7;
-    c.beginPath(); c.ellipse(n.x, n.y + 0.5, 7, 6, -0.1, 0.2, Math.PI * 2 - 0.1); c.stroke();
+    const ph = (now / 900) % 1;
+    c.strokeStyle = selected ? 'rgba(255,222,140,.95)' : 'rgba(226,60,40,.95)'; c.lineWidth = 2.4;
+    c.beginPath(); c.ellipse(0, 2, 24, 16, 0, 0, 7); c.stroke();
+    c.strokeStyle = selected ? `rgba(255,222,140,${0.7 * (1 - ph)})` : `rgba(226,60,40,${0.7 * (1 - ph)})`; c.lineWidth = 1.5;
+    c.beginPath(); c.ellipse(0, 2, 24 + ph * 10, 16 + ph * 7, 0, 0, 7); c.stroke();
   }
   if (n.kind === 'pass') return drawPass(c, n);
   if (n.kind === 'port') return drawPort(c, n);
@@ -391,58 +231,54 @@ function drawNode(c, n, selected, targeted, now = 0) {
 }
 
 function flag(c, x, y, owner, s = 1) {
-  c.strokeStyle = ink(0.9); c.lineWidth = 0.3; c.beginPath(); c.moveTo(x, y + 5.5 * s); c.lineTo(x, y); c.stroke();
-  c.fillStyle = owner ? facColor(owner) : '#9a9080';
-  const w = Math.sin(NOW / 260 + x * 0.7) * 0.35 * s, w2 = Math.sin(NOW / 260 + x * 0.7 - 1.2) * 0.35 * s;
-  c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + 1.7 * s, y + w2, x + 3.4 * s, y + 0.4 * s + w); c.lineTo(x + 2.6 * s, y + 1.3 * s + w); c.lineTo(x + 3.4 * s, y + 2.2 * s + w); c.quadraticCurveTo(x + 1.7 * s, y + 2.2 * s + w2, x, y + 2.2 * s); c.fill();
-  c.strokeStyle = owner ? facDark(owner) : '#5a5246'; c.lineWidth = 0.2; c.stroke();
+  c.save(); c.translate(x, y); c.scale(s, s);
+  c.fillStyle = '#2a1d12'; c.fillRect(-1, -26, 2, 26);
+  const w = Math.sin(NOW / 260 + x) * 1.2;
+  c.beginPath(); c.moveTo(1, -26); c.quadraticCurveTo(8, -26 + w, 15, -24 + w); c.lineTo(12, -19 + w); c.lineTo(15, -14 + w); c.quadraticCurveTo(8, -14 - w, 1, -14); c.closePath();
+  c.fillStyle = owner ? facColor(owner) : '#9a9080'; c.fill();
+  c.strokeStyle = owner ? facDark(owner) : '#5a5246'; c.lineWidth = 1; c.stroke();
+  c.restore();
 }
 
 function drawTown(c, city) {
-  const { x, y, size, owner } = city;
-  const big = size === '大', small = size === '小';
-  const w = big ? 8 : small ? 5.5 : 6.5, h = big ? 4.6 : small ? 3.4 : 3.8;
-  c.fillStyle = 'rgba(40,24,10,.25)'; c.beginPath(); c.ellipse(x + 0.6, y + h * 0.6, w * 0.65, h * 0.35, 0, 0, 7); c.fill();
-  c.fillStyle = '#efe6cf'; c.strokeStyle = ink(0.9); c.lineWidth = 0.35;
-  c.fillRect(x - w / 2, y - h / 2, w, h); c.strokeRect(x - w / 2, y - h / 2, w, h);
-  c.fillStyle = '#b8ac90'; c.fillRect(x - w / 2, y + h / 2 - 1, w, 1);
-  for (let i = 0; i < w - 0.5; i += 1.1) { c.fillStyle = ink(0.85); c.fillRect(x - w / 2 + i, y - h / 2 - 0.6, 0.6, 0.6); }
-  c.fillStyle = ink(0.85); c.beginPath(); c.moveTo(x - 0.8, y + h / 2); c.lineTo(x - 0.8, y + 0.2); c.quadraticCurveTo(x, y - 0.5, x + 0.8, y + 0.2); c.lineTo(x + 0.8, y + h / 2); c.fill();
-  const rw = big ? 5 : 3.6;
-  c.fillStyle = ink(0.9);
-  c.beginPath(); c.moveTo(x - rw / 2 - 0.8, y - h / 2 - 0.4); c.quadraticCurveTo(x, y - h / 2 - 2.6, x + rw / 2 + 0.8, y - h / 2 - 0.4); c.quadraticCurveTo(x, y - h / 2 - 1.4, x - rw / 2 - 0.8, y - h / 2 - 0.4); c.fill();
-  if (big) { c.beginPath(); c.moveTo(x - rw / 2, y - h / 2 - 2); c.quadraticCurveTo(x, y - h / 2 - 4, x + rw / 2, y - h / 2 - 2); c.quadraticCurveTo(x, y - h / 2 - 2.8, x - rw / 2, y - h / 2 - 2); c.fill(); }
-  flag(c, x + w / 2 + 0.6, y - h / 2 - 3.5, owner);
+  const { size, owner, id } = city;
+  const w = size === '大' ? 30 : size === '中' ? 24 : 19, h = w * 0.62;
+  c.save();
+  c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 6; c.shadowOffsetY = 3;
+  c.fillStyle = '#8c7b62'; c.fillRect(-w / 2, -h / 2, w, h);
+  c.restore();
+  c.fillStyle = '#b9a684'; c.fillRect(-w / 2, -h / 2, w, 3);
+  c.fillStyle = '#6a5a44'; c.fillRect(-w / 2, h / 2 - 3, w, 3);
+  c.fillStyle = '#d2c19e'; for (let i = -w / 2; i < w / 2; i += 4) c.fillRect(i, -h / 2 - 2, 2, 2);
+  for (const [ax, ay] of [[-w / 2, -h / 2], [w / 2, -h / 2], [-w / 2, h / 2], [w / 2, h / 2]]) { c.fillStyle = '#5a4a36'; c.fillRect(ax - 2.5, ay - 3.5, 5, 5); c.fillStyle = '#7a2a1c'; c.fillRect(ax - 3, ay - 5, 6, 2); }
+  c.fillStyle = '#3c3a3e';
+  for (let k = 0; k < (size === '大' ? 7 : 4); k++) { const hx = (hash(k, id, 3) - 0.5) * (w - 9), hy = (hash(k, id, 4) - 0.5) * (h - 7); c.fillRect(hx - 3, hy - 1.5, 6, 3); }
+  c.fillStyle = '#2e2a2a'; c.beginPath(); c.moveTo(-6, -1); c.lineTo(0, -6); c.lineTo(6, -1); c.closePath(); c.fill();
+  c.fillStyle = '#8a3a22'; c.fillRect(-4, -1, 8, 4);
+  flag(c, w / 2 - 2, -h / 2 - 2, owner, 0.8);
 }
 
 function drawPass(c, n) {
-  const { x, y, owner } = n;
-  c.fillStyle = 'rgba(40,24,10,.25)'; c.beginPath(); c.ellipse(x + 0.5, y + 2.2, 4, 1.2, 0, 0, 7); c.fill();
-  // 兩側山壁
-  c.fillStyle = ink(0.75);
-  c.beginPath(); c.moveTo(x - 6, y + 2.5); c.lineTo(x - 4.5, y - 3); c.lineTo(x - 2.6, y + 2.5); c.fill();
-  c.beginPath(); c.moveTo(x + 2.6, y + 2.5); c.lineTo(x + 4.5, y - 3.4); c.lineTo(x + 6, y + 2.5); c.fill();
-  // 關牆與門樓
-  c.fillStyle = '#d8ccb0'; c.fillRect(x - 3, y - 1, 6, 3.4);
-  c.strokeStyle = ink(0.9); c.lineWidth = 0.3; c.strokeRect(x - 3, y - 1, 6, 3.4);
-  c.fillStyle = ink(0.9); c.fillRect(x - 0.7, y + 0.6, 1.4, 1.8);
-  c.beginPath(); c.moveTo(x - 3.6, y - 1); c.quadraticCurveTo(x, y - 3.4, x + 3.6, y - 1); c.quadraticCurveTo(x, y - 2, x - 3.6, y - 1); c.fill();
-  flag(c, x + 3.8, y - 5.5, owner, 0.85);
+  c.save(); c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 6; c.shadowOffsetY = 3;
+  c.fillStyle = '#5d4c3c'; c.beginPath(); c.moveTo(-22, 5); c.lineTo(-15, -12); c.lineTo(-9, 5); c.fill();
+  c.beginPath(); c.moveTo(9, 5); c.lineTo(16, -14); c.lineTo(22, 5); c.fill();
+  c.fillStyle = '#7d6c56'; c.fillRect(-14, -6, 28, 10); c.restore();
+  c.fillStyle = '#94806a'; c.beginPath(); c.moveTo(-22, 5); c.lineTo(-15, -12); c.lineTo(-16, 5); c.fill();
+  c.fillStyle = '#c0ad88'; c.fillRect(-14, -6, 28, 2);
+  c.fillStyle = '#2a2018'; c.fillRect(-3, -1, 6, 5);
+  c.fillStyle = '#5a4634'; c.fillRect(-8, -14, 16, 8);
+  c.fillStyle = '#2e2a2a'; c.beginPath(); c.moveTo(-11, -13); c.lineTo(0, -19); c.lineTo(11, -13); c.closePath(); c.fill();
+  flag(c, 12, -6, n.owner, 0.7);
 }
 
 function drawPort(c, n) {
-  const { x, y, owner } = n;
-  // 棧橋
-  c.strokeStyle = ink(0.8); c.lineWidth = 0.35;
-  c.beginPath(); c.moveTo(x - 4, y + 1.8); c.lineTo(x + 4, y + 1.8); c.stroke();
-  for (let i = -3; i <= 3; i += 2) { c.beginPath(); c.moveTo(x + i, y + 1.8); c.lineTo(x + i, y + 3); c.stroke(); }
-  // 船
-  c.fillStyle = ink(0.85);
-  c.beginPath(); c.moveTo(x - 3.4, y); c.quadraticCurveTo(x, y + 1.6, x + 3.4, y); c.lineTo(x + 2.6, y + 1.2); c.lineTo(x - 2.6, y + 1.2); c.closePath(); c.fill();
-  c.strokeStyle = ink(0.9); c.lineWidth = 0.3; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y - 4); c.stroke();
-  c.fillStyle = '#efe6cf'; c.beginPath(); c.moveTo(x + 0.2, y - 3.8); c.quadraticCurveTo(x + 2.6, y - 2.2, x + 0.3, y - 0.4); c.closePath(); c.fill();
-  c.strokeStyle = ink(0.7); c.lineWidth = 0.2; c.stroke();
-  flag(c, x - 3.6, y - 5, owner, 0.75);
+  c.save(); c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 5; c.shadowOffsetY = 2;
+  c.fillStyle = '#6a5038'; c.fillRect(-12, -2, 24, 5); c.restore();
+  c.fillStyle = '#3a2a1c'; for (let i = -10; i <= 10; i += 5) c.fillRect(i, 3, 1.5, 4);
+  c.fillStyle = '#4a3624'; c.beginPath(); c.moveTo(-10, -4); c.quadraticCurveTo(0, 2, 10, -4); c.lineTo(8, -1); c.lineTo(-8, -1); c.closePath(); c.fill();
+  c.fillStyle = '#e8dcc0'; c.beginPath(); c.moveTo(0, -16); c.lineTo(0, -4); c.lineTo(7, -6); c.closePath(); c.fill();
+  c.strokeStyle = '#2a1d12'; c.lineWidth = 1; c.beginPath(); c.moveTo(0, -17); c.lineTo(0, -3); c.stroke();
+  flag(c, 12, -1, n.owner, 0.6);
 }
 
 function drawArmy(c, a, now = 0, night = false) {
@@ -475,17 +311,20 @@ export function drawInkTitle(ctx, t = 0) {
     const cv = document.createElement('canvas'); cv.width = W2; cv.height = H2;
     const c = cv.getContext('2d');
     const pg = c.createLinearGradient(0, 0, 0, H2);
-    pg.addColorStop(0, '#efe4c8'); pg.addColorStop(1, '#ddcca4');
+    pg.addColorStop(0, '#0a0f16'); pg.addColorStop(0.6, '#142233'); pg.addColorStop(1, '#1d3045');
     c.fillStyle = pg; c.fillRect(0, 0, W2, H2);
     for (let i = 0; i < 1500; i++) {
       const x = hash(i, 1, 7) * W2, y = hash(i, 2, 7) * H2, l = 3 + hash(i, 3, 7) * 9, a = hash(i, 4, 7) * Math.PI;
-      c.strokeStyle = 'rgba(120,96,60,.07)'; c.lineWidth = 0.7;
+      c.strokeStyle = 'rgba(140,180,230,.035)'; c.lineWidth = 0.7;
       c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); c.stroke();
     }
-    // 朱日
-    c.fillStyle = 'rgba(190,52,36,.85)'; c.beginPath(); c.arc(W2 * 0.74, H2 * 0.3, H2 * 0.11, 0, 7); c.fill();
+    // 冷月
+    const mg0 = c.createRadialGradient(W2 * 0.74, H2 * 0.3, 0, W2 * 0.74, H2 * 0.3, H2 * 0.4);
+    mg0.addColorStop(0, 'rgba(150,190,240,.28)'); mg0.addColorStop(1, 'rgba(150,190,240,0)');
+    c.fillStyle = mg0; c.fillRect(0, 0, W2, H2);
+    c.fillStyle = 'rgba(214,228,245,.92)'; c.beginPath(); c.arc(W2 * 0.74, H2 * 0.3, H2 * 0.1, 0, 7); c.fill();
     // 三層山
-    const layers = [[0.55, 0.18, 'rgba(90,100,100,.28)', 11], [0.68, 0.24, 'rgba(60,66,62,.5)', 23], [0.84, 0.3, 'rgba(26,24,20,.85)', 37]];
+    const layers = [[0.55, 0.18, 'rgba(70,96,128,.55)', 11], [0.68, 0.24, 'rgba(34,50,70,.85)', 23], [0.84, 0.3, 'rgba(8,12,18,.96)', 37]];
     for (const [base, amp, col, seed] of layers) {
       c.fillStyle = col;
       c.beginPath(); c.moveTo(0, H2);
@@ -496,17 +335,17 @@ export function drawInkTitle(ctx, t = 0) {
       c.lineTo(W2, H2); c.closePath(); c.fill();
       // 山腳霧
       const mg = c.createLinearGradient(0, H2 * (base + 0.02), 0, H2 * (base + 0.14));
-      mg.addColorStop(0, 'rgba(239,228,200,0)'); mg.addColorStop(1, 'rgba(239,228,200,.9)');
+      mg.addColorStop(0, 'rgba(40,62,88,0)'); mg.addColorStop(1, 'rgba(40,62,88,.55)');
       c.fillStyle = mg; c.fillRect(0, H2 * (base + 0.02), W2, H2 * 0.12);
     }
     // 近景松
     for (const [x0, s] of [[0.1, 1], [0.16, 0.7], [0.9, 0.85]]) {
       const x = W2 * x0, y = H2 * 0.95, h = H2 * 0.35 * s;
-      c.strokeStyle = 'rgba(20,16,12,.95)'; c.lineWidth = 3 * s;
+      c.strokeStyle = 'rgba(4,6,10,.98)'; c.lineWidth = 3 * s;
       c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + 10 * s, y - h * 0.5, x - 4 * s, y - h); c.stroke();
       for (let i = 0; i < 4; i++) {
         const yy = y - h * (0.45 + i * 0.16), ww = (40 - i * 7) * s;
-        c.fillStyle = 'rgba(20,24,18,.85)';
+        c.fillStyle = 'rgba(4,8,12,.92)';
         c.beginPath(); c.ellipse(x + (i % 2 ? 8 : -6) * s, yy, ww, 6 * s, (i % 2 ? 0.08 : -0.08), 0, 7); c.fill();
       }
     }
@@ -517,15 +356,91 @@ export function drawInkTitle(ctx, t = 0) {
   for (let i = 0; i < 3; i++) {
     const x = ((t / (60 + i * 25) + i * 330) % (W2 + 400)) - 200, y = H2 * (0.45 + i * 0.12);
     const g = ctx.createRadialGradient(x, y, 0, x, y, 160);
-    g.addColorStop(0, 'rgba(246,238,220,.75)'); g.addColorStop(1, 'rgba(246,238,220,0)');
+    g.addColorStop(0, 'rgba(120,150,190,.22)'); g.addColorStop(1, 'rgba(120,150,190,0)');
     ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.22); ctx.translate(-x, -y);
     ctx.fillStyle = g; ctx.fillRect(x - 160, y - 160, 320, 320); ctx.restore();
   }
   // 雁行
-  ctx.strokeStyle = 'rgba(20,16,12,.8)'; ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(190,210,235,.6)'; ctx.lineWidth = 1.6;
   const bx = W2 * 0.3 + ((t / 40) % (W2 * 0.8)) * 0.3, by = H2 * 0.22;
   for (let i = 0; i < 5; i++) {
     const x = bx + i * 18, y = by + Math.abs(i - 2) * 8, f = Math.sin(t / 180 + i) * 3;
     ctx.beginPath(); ctx.moveTo(x - 6, y - 2 + f); ctx.quadraticCurveTo(x - 2, y - 3, x, y); ctx.quadraticCurveTo(x + 2, y - 3, x + 6, y - 2 + f); ctx.stroke();
   }
+}
+
+// ---------- 3D 模式的疊層：州名、路線、戰火、天候畫在透明畫布上，位置由 3D 鏡頭投影 ----------
+// M：map3d 模組（project、pitchSin）
+export function drawOverlay(ctx, s, view, opts, M) {
+  const cw = ctx.canvas.width, ch = ctx.canvas.height, dpr = opts.dpr || 1, z = view.z * dpr, bl = opts.blend || 0, now = opts.t || 0;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cw, ch);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineCap = ctx.lineJoin = 'round';
+  const ps = M.pitchSin(), W = cw / dpr, H = ch / dpr;
+  const P = (x, y, up = 0.15) => M.project(x, y, up);
+  // 沿地表取樣的折線
+  const trace = pts => {
+    ctx.beginPath(); let first = true;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
+      for (let k = first ? 0 : 1; k <= n; k++) { const [sx, sy] = P(ax + (bx - ax) * k / n, ay + (by - ay) * k / n); if (first) { ctx.moveTo(sx, sy); first = false; } else ctx.lineTo(sx, sy); }
+    }
+  };
+  if (bl < 1) {
+    ctx.save(); ctx.globalAlpha = 1 - bl; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const [name, [x, y]] of Object.entries(ZHOU_LABEL)) {
+      const [sx, sy] = P(x, y, 0); if (sx < -80 || sy < -40 || sx > W + 80 || sy > H + 40) continue;
+      const on = name === opts.zhou, fs = on ? 30 : 26;
+      ctx.font = `900 ${fs}px "Noto Serif TC", "Songti TC", serif`;
+      const t = name.split('').join(' ');
+      ctx.lineWidth = fs * 0.2; ctx.strokeStyle = 'rgba(20,14,8,.6)'; ctx.strokeText(t, sx, sy);
+      ctx.fillStyle = on ? '#ffe2a0' : 'rgba(250,238,210,.92)'; ctx.fillText(t, sx, sy);
+    }
+    ctx.restore();
+  }
+  if (opts.night) for (const n of s.cities) {
+    const [sx, sy] = P(n.x, n.y, 0.6), r = (n.kind === 'city' ? 26 : 16) * (0.7 + bl * 0.6);
+    const fl = 0.85 + Math.sin(now / 180 + n.id * 1.7) * 0.1;
+    const rg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+    rg.addColorStop(0, `rgba(255,190,90,${0.5 * fl})`); rg.addColorStop(1, 'rgba(200,90,20,0)');
+    ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(sx, sy, r, 0, 7); ctx.fill();
+  }
+  if (opts.pick) for (const c of s.cities) if (opts.pick.has(c.id)) {
+    const [sx, sy] = P(c.x, c.y), r = 30 + Math.sin(now / 300 + c.id) * 2;
+    ctx.fillStyle = 'rgba(226,60,40,.2)'; ctx.beginPath(); ctx.ellipse(sx, sy, r, r * ps, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,120,90,.95)'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+  }
+  for (const a of opts.armies || []) if (a.path && a.path.length >= 2) {
+    const col = a.mine ? [255, 138, 60] : a.threat ? [226, 52, 36] : hexRgb(facColor(a.fid));
+    const al = a.sel || a.mine || a.threat ? 1 : 0.5;
+    if (a.terr) {
+      for (const sg of a.terr) {
+        if (sg.cross) continue;
+        trace([[sg.x1, sg.y1], [sg.x2, sg.y2]]);
+        ctx.strokeStyle = 'rgba(250,244,228,.9)'; ctx.lineWidth = 8; ctx.stroke();
+        ctx.strokeStyle = TERRAIN_COLOR[sg.t] || '#6f8f4e'; ctx.lineWidth = 5; ctx.stroke();
+      }
+      for (const sg of a.terr) if (sg.cross) {
+        const [sx, sy] = P(sg.x1, sg.y1);
+        ctx.fillStyle = sg.cross.ford ? 'rgba(60,110,160,.95)' : 'rgba(30,60,110,.95)'; ctx.strokeStyle = '#f6eed8'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.arc(sx, sy, sg.cross.ford ? 4 : 5.5, 0, 7); ctx.fill(); ctx.stroke();
+      }
+    }
+    trace(a.path); ctx.strokeStyle = `rgba(${col},${0.28 * al})`; ctx.lineWidth = a.sel ? 9 : 6; ctx.stroke();
+    trace(a.path); ctx.strokeStyle = `rgba(${col},${0.9 * al})`; ctx.lineWidth = a.sel ? 2.6 : 1.8; ctx.stroke();
+    trace(a.path); ctx.setLineDash([4, 8]); ctx.lineDashOffset = -now * 0.02;
+    ctx.strokeStyle = `rgba(255,238,195,${0.95 * al})`; ctx.lineWidth = a.sel ? 2 : 1.3; ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;
+    const [ex, ey] = P(...a.path[a.path.length - 1]), ph = (now / 1100 + a.id * 0.37) % 1;
+    ctx.strokeStyle = `rgba(${col},${(1 - ph) * al})`; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.ellipse(ex, ey, 8 + ph * 20, (8 + ph * 20) * ps, 0, 0, 7); ctx.stroke();
+  }
+  for (const a of opts.armies || []) if (a.threat) {
+    const [sx, sy] = P(a.x, a.y), ph = (now / 700) % 1;
+    ctx.strokeStyle = `rgba(226,52,36,${0.9 * (1 - ph)})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(sx, sy, 14 + ph * 16, (14 + ph * 16) * ps, 0, 0, 7); ctx.stroke();
+  }
+  const ak = 2.8 + 1.4 * bl;
+  for (const f of opts.fx || []) { const [sx, sy] = P(f.x, f.y, 0.4); ctx.save(); ctx.translate(sx, sy); ctx.scale(ak, ak); ctx.translate(-f.x, -f.y); drawFx(ctx, f, now); ctx.restore(); }
+  ctx.setTransform(z, 0, 0, z, -view.x * z, -view.y * z);
+  WS = Math.min(1, 2.7 * dpr / z);
+  drawMist(ctx, view, cw / z, ch / z, now, opts.night);
+  drawWeather(ctx, view, cw / z, ch / z, now, s.season, opts.night);
 }
