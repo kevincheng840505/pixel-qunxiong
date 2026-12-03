@@ -37,9 +37,9 @@
   <!-- 主遊戲 -->
   <section id="screen-game" class="screen">
     <header id="topbar">
-      <div class="tb-date" id="tb-date"></div>
+      <button class="tb-date" id="tb-date" title="點擊展開本年時間軸"></button>
       <div class="tb-fac" id="tb-fac"></div>
-      <div class="tb-res"><span title="金"><i class="res">金</i><b id="tb-gold"></b></span><span title="糧"><i class="res">糧</i><b id="tb-food"></b></span><span title="軍令"><i class="res">令</i><b id="tb-orders"></b></span></div>
+      <div class="tb-res"><span title="金"><i class="res">金</i><b id="tb-gold"></b></span><span title="糧"><i class="res">糧</i><b id="tb-food"></b></span><span title="軍令：每項指令耗 1 點，每月重置" class="tb-ord"><i class="res">令</i><b id="tb-orders"></b><em id="tb-pips" class="pips"></em></span></div>
       <button class="btn small" id="btn-menu" aria-label="選單"><span class="lbl">選單</span><span class="ico">☰</span></button>
     </header>
     <div id="main">
@@ -53,8 +53,8 @@
         <div class="hudleft mapui"><div id="coalition-banner" class="hidden"></div><button class="btn small" id="intel-btn" data-mz="intel">軍情</button><div id="intel" class="hidden"></div></div>
         <div id="maptabs" class="mapui"><button class="btn small" id="tab-world" data-mz="world">天下</button><button class="btn small" id="tab-region" data-mz="region">州郡</button></div>
         <canvas id="minimap" class="mapui hidden" width="320" height="320" title="小地圖：點擊跳轉"></canvas>
-        <div class="mapfx mapui"><button class="btn small" data-mz="follow" title="跟拍：鏡頭跟著下一支即將交戰的部隊">跟拍</button><button class="btn small" data-mz="night" title="晝夜切換">☾</button></div>
-        <div class="mapctl mapui"><button class="btn" data-mz="in" aria-label="放大">＋</button><button class="btn" data-mz="out" aria-label="縮小">－</button><button class="btn" data-mz="home" aria-label="回到選取處">⌖</button></div>
+        <div class="mapfx mapui"><button class="btn small more" data-mz="more" aria-label="更多地圖選項">⋯</button><button class="btn small" data-mz="follow" title="跟拍：鏡頭跟著下一支即將交戰的部隊">跟拍</button><button class="btn small" data-mz="night" title="晝夜切換">☾</button></div>
+        <div class="mapctl mapui"><button class="btn" data-mz="in" aria-label="放大">＋</button><button class="btn" data-mz="out" aria-label="縮小">－</button><button class="btn mini" data-mz="mini" aria-label="小地圖">◎</button><button class="btn" data-mz="home" aria-label="回到選取處">⌖</button></div>
         <div id="timeline" class="mapui"></div>
         <div id="maptip" class="hidden"></div>
       </div>
@@ -65,7 +65,7 @@
       <button class="btn" data-act="diplomacy">外交</button>
       <button class="btn" data-act="log">紀錄</button>
       <button class="btn" data-act="story">史冊</button>
-      <button class="btn red" data-act="endturn" id="btn-end">結束本月 ▶</button>
+      <button class="btn" data-act="endturn" id="btn-end">結束本月 ▶</button>
     </nav>
   </section>
 
