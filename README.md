@@ -35,6 +35,7 @@
 
 ```bash
 python3 -m http.server 8080   # 開啟 http://localhost:8080
+node tests/duel.mjs            # 單挑引擎：氣力值、重擊、出招傾向、看穿對手
 node tests/sim.mjs 5 60       # 無畫面模擬（局數、月數）：所有勢力交給 AI，檢查規則與平衡
 node tests/story2.mjs 6 all     # 從 209 年史實局勢跑第四～六章劇情，逐一試跑每個選項（加 war 讓電腦出兵）
 ```
