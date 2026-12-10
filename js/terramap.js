@@ -292,7 +292,7 @@ export function regionBlend(z, zMin) {
 }
 
 // 主繪製：畫底圖與兩層地圖的疊層；呼叫前 ctx 為螢幕座標
-export function drawTerrain(ctx, s, view, z, blend, noBorder = false) {
+export function drawTerrain(ctx, s, view, z, blend) {
   const cw = ctx.canvas.width, ch = ctx.canvas.height;
   const sw = cw / z, sh = ch / z;
   ctx.fillStyle = '#1d3644'; ctx.fillRect(0, 0, cw, ch);
@@ -303,10 +303,8 @@ export function drawTerrain(ctx, s, view, z, blend, noBorder = false) {
   if (blend < 1) {
     ctx.globalAlpha = 1 - blend;
     ctx.drawImage(worldTint(s), ...src(null, RK));
-    if (!noBorder) {
-      if (!zhouLayer) buildZhou();
-      ctx.drawImage(zhouLayer, ...src(null, RK));
-    }
+    if (!zhouLayer) buildZhou();
+    ctx.drawImage(zhouLayer, ...src(null, RK));
     ctx.globalAlpha = 1;
   }
   if (blend > 0) {

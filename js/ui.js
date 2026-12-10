@@ -3,8 +3,7 @@ import * as R from './rules.js';
 import * as B from './battle.js';
 import * as T from './tactics.js';
 import { runTactical } from './battleui.js';
-import { drawInkMap, drawInkTitle, clampView, drawOverlay, nodeScale } from './inkmap.js';
-import * as M3 from './map3d.js';
+import { drawInkMap, drawInkTitle, clampView, nodeScale } from './inkmap.js';
 import { regionBlend, drawMinimap, minimapToMap, hexHere } from './terramap.js';
 import { zhouAt, zhouOfCity, BIOME } from './region.js';
 import { aiMilitary, aiProposals } from './ai.js';
@@ -244,30 +243,12 @@ let selArmy = null;
 let pickMode = null;     // { set:Set, title, onPick(id), onCancel() }
 const zMin = () => Math.max(CW / MAP_W, CH / MAP_H);
 
-// 3D 模式：以 WebGL 畫地圖；不支援時退回 2D
-let use3d = null, last3d = null;
-const is3d = () => {
-  // 地圖一律用寫實 2D（Kevin 2026-12-10）；3D 程式保留但不啟用
-  if (use3d === null) use3d = false;
-  if (use3d !== last3d) { last3d = use3d; $('mapwrap').classList.toggle('m2d', !use3d); $('map3d').style.display = 'none'; }
-  return use3d;
-};
-const cam3 = () => M3.setView(V, CW, CH, regionBlend(V.z, zMin()));
-// 裝置跑不動 3D（連續幾次重畫都很慢）就自動改用 2D 地圖
-let slow3d = 0;
-function guard3d(ms) {
-  slow3d = ms > 180 ? slow3d + 1 : 0;
-  if (slow3d < 4 || !use3d) return;
-  use3d = false; $('map3d').style.display = 'none'; labelsDirty = true;
-  toast('這台裝置的 3D 地圖太慢，已改用 2D 地圖');
-}
 // 螢幕 ↔ 邏輯座標
-function s2l(sx, sy) { if (!is3d()) return [V.x + sx / V.z, V.y + sy / V.z]; cam3(); return M3.unproject(sx, sy); }
-function s2flat(sx, sy) { if (!is3d()) return [V.x + sx / V.z, V.y + sy / V.z]; cam3(); return M3.unprojectFlat(sx, sy); }
-function l2s(x, y, up = 0) { if (!is3d()) return [(x - V.x) * V.z, (y - V.y) * V.z]; return M3.project(x, y, up); }
+const s2l = (sx, sy) => [V.x + sx / V.z, V.y + sy / V.z];
+const l2s = (x, y) => [(x - V.x) * V.z, (y - V.y) * V.z];
 // 讓邏輯點 (lx, ly) 落在螢幕 (sx, sy)
 function pinTo(lx, ly, sx, sy) {
-  for (let i = 0; i < 2; i++) { const [cx, cy] = s2flat(sx, sy); V.x += lx - cx; V.y += ly - cy; clampView(V, CW, CH); }
+  const [cx, cy] = s2l(sx, sy); V.x += lx - cx; V.y += ly - cy; clampView(V, CW, CH);
 }
 function sizeMap() {
   const w = $('mapwrap'), cv = $('map');
@@ -277,7 +258,6 @@ function sizeMap() {
     const cx = V.x + CW / 2 / V.z, cy = V.y + CH / 2 / V.z;
     CW = cw; CH = ch;
     cv.width = Math.round(CW * DPR); cv.height = Math.round(CH * DPR);
-    if (is3d()) M3.resize(CW, CH, DPR);
     centerOn(cx, cy);
     labelsDirty = true;
   }
@@ -289,7 +269,7 @@ function centerOn(x, y, z) {
   clampView(V, CW, CH);
 }
 function zoomAt(sx, sy, f) {
-  const [lx, ly] = s2flat(sx, sy);
+  const [lx, ly] = s2l(sx, sy);
   V.z *= f; clampView(V, CW, CH);
   pinTo(lx, ly, sx, sy);
   drawMap();
@@ -376,8 +356,7 @@ function drawCanvas(t = performance.now()) {
     dpr: DPR, selected: sel, pick: pickMode ? pickMode.set : null, armies: armyViews(), t, night, fx,
     hover: hoverCity, blend: bl, zhou: focusZhou(),
   };
-  if (is3d()) { cam3(); const t0 = performance.now(), drew = M3.render(S, o); if (drew) guard3d(performance.now() - t0); drawOverlay($('map').getContext('2d'), S, V, o, M3); }
-  else drawInkMap($('map').getContext('2d'), S, V, o);
+  drawInkMap($('map').getContext('2d'), S, V, o);
   drawMapChrome(bl);
 }
 
@@ -390,7 +369,7 @@ function drawMap() {
 // 部隊圖示在地圖上的縮放（與 inkmap.js 繪製時一致：圖示單位 → 邏輯座標）
 const armyScale = () => (2.8 + 1.4 * regionBlend(V.z, zMin())) / V.z;
 // 部隊圖示中心在螢幕上的位置（點選、停留判定用）
-const armyAt = a => { if (is3d()) return l2s(a.x, a.y, 0.8 * M3.armyScale()); const ak = armyScale(); return l2s(a.x + 0.6 * ak, a.y - 2 * ak); };
+const armyAt = a => { const ak = armyScale(); return l2s(a.x + 0.6 * ak, a.y - 2 * ak); };
 // 目前聚焦的州：州郡圖取畫面中心，天下圖取選取的據點
 function focusZhou() {
   if (regionBlend(V.z, zMin()) >= 0.5) return zhouAt(V.x + CW / 2 / V.z, V.y + CH / 2 / V.z);
@@ -441,21 +420,20 @@ function goRegion() {
 
 function drawLabels() {
   const armies = armyViews();
-  const d3 = is3d(); if (d3) cam3();
   const bl = regionBlend(V.z, zMin()), minor = bl >= 0.5;
   let html = '';
   for (const c of S.cities) {
     const picked = pickMode && pickMode.set.has(c.id);
     if (c.kind !== 'city' && !minor && c.id !== sel && !picked) continue;
     let [px, py] = l2s(c.x, c.y);
-    py += d3 ? (c.kind === 'city' ? 3.0 : 2.4) * V.z * M3.nodeScale() * M3.pitchSin() * 0.62 + 4 : (c.kind !== 'city' ? 16 : c.size === '大' ? 21 : c.size === '中' ? 18 : 14.5) * nodeScale(bl, V.z) + 1;
+    py += (c.kind !== 'city' ? 16 : c.size === '大' ? 21 : c.size === '中' ? 18 : 14.5) * nodeScale(bl, V.z) + 1;
     if (px < -50 || py < -20 || px > CW + 50 || py > CH + 10) continue;
     // 州郡圖上的城池資訊牌：多一行兵力與城防
     const info = bl >= 0.9 && c.kind !== 'port' ? `<span class="cinfo"><b>兵</b>${fmtK(c.troops)}<s style="--w:${Math.round(Math.min(1, c.wall / Math.max(1, R.capOf(c))) * 100)}%"></s></span>` : '';
     html += `<div class="clabel k-${c.kind} ${c.owner === S.player ? 'mine' : ''} ${sel === c.id ? 'sel' : ''} ${picked ? 'pick' : ''} ${info ? 'info' : ''}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${c.kind === 'city' ? `<i style="background:${A.facColor(c.owner)};color:${c.owner === 'gong' ? '#2b2118' : '#fff'}">${c.owner ? A.FAC_GLYPH[c.owner] : '－'}</i>` : ''}${c.name}${info}</div>`;
   }
   $('maplabels').innerHTML = html;
-  drawPlaques(armies, d3, bl);
+  drawPlaques(armies, bl);
   const pb = $('pickbar');
   if (pickMode) { pb.classList.remove('hidden'); $('pick-title').textContent = pickMode.title; } else pb.classList.add('hidden');
   document.body.classList.toggle('picking', !!pickMode);
@@ -471,14 +449,14 @@ function drawLabels() {
 // 部隊頭像牌：武將頭像＋姓名兵力，元素重複使用（行軍時每幀更新位置不閃爍）
 const plaqueEls = new Map();
 let plaqueHits = [];
-function drawPlaques(armies, d3, bl) {
+function drawPlaques(armies, bl) {
   const box = $('plaques'), seen = new Set();
   plaqueHits = [];
   for (const a of armies) {
     const compact = bl < 0.3;
     if (compact && !(a.fid === S.player || a.sel || a.hover)) continue;
-    let [px, py] = d3 ? l2s(a.x, a.y, 1.6 * M3.armyScale()) : l2s(a.x, a.y);
-    py -= d3 ? 4 : 16.5 * (0.65 + 0.35 * bl) * (2.8 + 1.4 * bl);
+    let [px, py] = l2s(a.x, a.y);
+    py -= 16.5 * (0.65 + 0.35 * bl) * (2.8 + 1.4 * bl);
     if (px < -60 || py < -10 || px > CW + 60 || py > CH + 80) continue;
     seen.add(a.id);
     let el = plaqueEls.get(a.id);
@@ -549,10 +527,10 @@ $('mapwrap').addEventListener('pointerdown', e => {
   if (e.target.closest('.mapui') || !S) return;
   $('mapwrap').setPointerCapture(e.pointerId);
   ptrs.set(e.pointerId, wrapXY(e));
-  if (ptrs.size === 1) drag = { p: wrapXY(e), l: s2flat(...wrapXY(e)), moved: false };
+  if (ptrs.size === 1) drag = { p: wrapXY(e), l: s2l(...wrapXY(e)), moved: false };
   else if (ptrs.size === 2) {
     const [a, b] = [...ptrs.values()];
-    const [plx, ply] = s2flat((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    const [plx, ply] = s2l((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
     pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, z: V.z, lx: plx, ly: ply };
     if (drag) drag.moved = true;
   }
@@ -577,7 +555,7 @@ const ptrEnd = e => {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.delete(e.pointerId);
   if (ptrs.size < 2) pinch = null;
-  if (ptrs.size === 1) { const p = [...ptrs.values()][0]; drag = { p, l: s2flat(...p), moved: true }; return; }
+  if (ptrs.size === 1) { const p = [...ptrs.values()][0]; drag = { p, l: s2l(...p), moved: true }; return; }
   if (ptrs.size === 0) {
     if (drag && !drag.moved && e.type === 'pointerup') mapTap(...wrapXY(e));
     drag = null;
@@ -588,14 +566,13 @@ $('mapwrap').addEventListener('pointerleave', () => { hoverCity = hoverArmy = nu
 
 // 滑鼠停留：據點發光、顯示小卡
 function nearAt(sx, sy) {
-  if (is3d()) cam3();
   const sd = ([px, py]) => Math.hypot(px - sx, py - sy);
-  let best = null, bd = is3d() ? 22 : 18;
+  let best = null, bd = 18;
   for (const p of plaqueHits) if (Math.hypot(p.x - sx, p.y - sy) < p.r + 2) return { army: p.id };
   for (const a of armyViews()) { const d = sd(armyAt(a)); if (d < bd) { bd = d; best = { army: a.id }; } }
   if (best) return best;
-  bd = is3d() ? 28 : 22;
-  for (const c of S.cities) { const d = sd(l2s(c.x, c.y, 0.4)); if (d < bd) { bd = d; best = { city: c.id }; } }
+  bd = 22;
+  for (const c of S.cities) { const d = sd(l2s(c.x, c.y)); if (d < bd) { bd = d; best = { city: c.id }; } }
   return best;
 }
 function hoverAt(e) {
@@ -670,21 +647,21 @@ $('mapwrap').addEventListener('click', e => {
 
 function mapTap(sx, sy) {
   if (busy) return;
-  const [lx, ly] = s2l(sx, sy), d3 = is3d();
+  const [lx, ly] = s2l(sx, sy);
   const near = (list, at, r) => {
     let best = null, bd = r;
     for (const o of list) { const [px, py] = at(o), d = Math.hypot(px - sx, py - sy); if (d < bd) { bd = d; best = o; } }
     return best;
   };
-  const cityAt = c => l2s(c.x, c.y, 0.4);
+  const cityAt = c => l2s(c.x, c.y);
   if (pickMode) {
-    const c = near(S.cities.filter(c => pickMode.set.has(c.id)), cityAt, d3 ? 32 : 26);
+    const c = near(S.cities.filter(c => pickMode.set.has(c.id)), cityAt, 26);
     if (c) { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(c.id); }
     return;
   }
-  const av = near(armyViews(), armyAt, d3 ? 22 : 18);
+  const av = near(armyViews(), armyAt, 18);
   if (av) { selArmy = selArmy === av.id ? null : av.id; if (selArmy) sel = null; if (follow != null && selArmy) follow = selArmy; sheetFor(); renderMap(); renderPanel(); renderIntel(); return; }
-  const c = near(S.cities, cityAt, d3 ? 28 : 22);
+  const c = near(S.cities, cityAt, 22);
   // 天下圖點空地：拉近進入該處的州郡圖
   if (!c && regionBlend(V.z, zMin()) < 0.5 && zhouAt(lx, ly)) { flyTo(lx, ly, zMin() * REGION_Z); return; }
   // 手機：州郡圖點空地顯示該格地形
@@ -1626,7 +1603,7 @@ function openHelp() {
 }
 
 // 測試用：網址加上 ?debug 時開放內部狀態
-if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, M3, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; } };
+if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; } };
 
 // 手機：點日期展開／收合本年時間軸
 $('tb-date').addEventListener('click', () => { document.body.classList.toggle('tl-on'); });

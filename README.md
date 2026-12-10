@@ -57,3 +57,5 @@ node tests/story2.mjs 6 all     # 從 209 年史實局勢跑第四～六章劇�
 | `js/ai.js` | 勢力 AI（內政、出陣、部隊調度、外交） |
 | `js/art.js` | 勢力配色、武將畫像快取 |
 | `js/ui.js` | 介面與遊戲流程 |
+
+3D 地圖已移除，恢復方式見 `docs/3d-map.md`。
