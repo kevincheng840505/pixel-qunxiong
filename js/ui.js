@@ -1300,7 +1300,7 @@ async function endTurn() {
   if (ev) {
     sel = ev.city.id; selArmy = null; renderAll();
     const k = await choose(`事件：${ev.ev.title}`, `<div class="note">${esc(ev.ev.text(ev.city))}</div>`, ev.ev.choices.map(c => ({ label: c.label })));
-    ev.ev.choices[k].run(S, ev.city);
+    R.applyEvent(S, S.player, ev, k);
     R.log(S, `${ev.city.name}${ev.ev.title}：${ev.ev.choices[k].label}`);
   }
   for (const pr of aiProposals(S)) {

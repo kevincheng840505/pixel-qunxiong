@@ -1,5 +1,6 @@
 // 規則層：不碰任何畫面，可在 Node 中無畫面模擬。
 import { FACTIONS, EXTRA_FACTIONS, CITIES, EDGES, GENERALS, SIZE_INFO, RULERS, INIT_RELATIONS, SEASONS } from './data.js';
+import { ORDERS, FAMINE, famineAt, DOMINANCE, EVENT } from './balance.js';
 
 // ---------- 隨機數（可重現） ----------
 export function rand(state) {
@@ -89,11 +90,13 @@ export function log(s, text, kind = '') {
   if (s.log.length > 120) s.log.length = 120;
 }
 
+const cityCount = (s, fid) => citiesOf(s, fid).filter(c => c.kind === 'city').length;
 export function calcOrders(s, fid) {
   const f = fac(s, fid);
   const ruler = gen(s, f.ruler);
   const rk = fac(s, fid).rank || 0;
-  return Math.min(10, 3 + Math.floor((ruler ? ruler.cha : 50) / 40) + Math.floor(citiesOf(s, fid).filter(c => c.kind === 'city').length / 3) + (s.emperor === fid ? 1 : 0) + (rk >= 2 ? 1 : 0) + (rk >= 3 ? 1 : 0));
+  const n = cityCount(s, fid);
+  return Math.min(ORDERS.max, ORDERS.base + Math.floor((ruler ? ruler.cha : 50) / ORDERS.chaPer) + ORDERS.citySteps.filter(x => n >= x).length + (s.emperor === fid ? 1 : 0) + (rk >= 2 ? 1 : 0) + (rk >= 3 ? 1 : 0));
 }
 
 export function atPeace(s, a, b) {
@@ -101,6 +104,21 @@ export function atPeace(s, a, b) {
   const fa = fac(s, a);
   return !!fa.alliance[b] || (fa.truce[b] || 0) > s.turn;
 }
+
+// 一家獨大：據點數或兵力領先第二名達門檻、且另一項也不落後的勢力；沒有就回傳 null
+export function dominant(s) {
+  const rows = Object.values(s.factions).filter(f => f.alive).map(f => ({ id: f.id, n: citiesOf(s, f.id).length, t: totalTroops(s, f.id) }));
+  if (rows.length < 3) return null;
+  for (const x of rows) {
+    if (x.n < DOMINANCE.minCities) continue;
+    const others = rows.filter(y => y !== x);
+    const rn = x.n / Math.max(1, ...others.map(y => y.n)), rt = x.t / Math.max(1, ...others.map(y => y.t));
+    if (Math.max(rn, rt) >= (x.id === s.player ? DOMINANCE.playerRatio : DOMINANCE.ratio) && Math.min(rn, rt) >= 1) return x.id;
+  }
+  return null;
+}
+// 兩勢力是否接壤
+export const bordering = (s, a, b) => citiesOf(s, a).some(c => ADJ[c.id].some(n => city(s, n).owner === b));
 
 export function hasTrait(s, cid, fid, trait) {
   return gensIn(s, cid, fid).some(g => g.trait === trait);
@@ -280,11 +298,11 @@ export function diplomacy(s, fid, target, kind) {
 
 export function truceChance(s, a, b) {
   const rel = fac(s, a).relations[b] || 0;
-  return clamp(Math.round(35 + rel / 2 + (power(s, a) > power(s, b) ? 20 : -5)), 5, 95);
+  return clamp(Math.round(35 + rel / 2 + (power(s, a) > power(s, b) ? 20 : -5)) - (dominant(s) === a ? DOMINANCE.peacePenalty : 0), 5, 95);
 }
 export function allyChance(s, a, b) {
   const rel = fac(s, a).relations[b] || 0;
-  return clamp(Math.round(20 + (rel - 50) + (fac(s, b).aiType === '守成' ? 10 : 0)), 5, 95);
+  return clamp(Math.round(20 + (rel - 50) + (fac(s, b).aiType === '守成' ? 10 : 0)) - (dominant(s) === a ? DOMINANCE.peacePenalty : 0), 5, 95);
 }
 
 // 弱小玩家主動發起合縱聯軍
@@ -593,9 +611,14 @@ export function endMonthEconomy(s) {
     f.food = Math.round(f.food + food - upkeep);
     if (f.food < 0) {
       f.food = 0;
-      for (const c of citiesOf(s, f.id)) c.troops = Math.round(c.troops * 0.96);
-      if (f.id === s.player) log(s, '糧草不足，各城士兵逃散！', 'warn');
-    }
+      // 連續缺糧越久，逃兵越多、民心越差
+      f.hunger = (f.hunger || 0) + 1;
+      for (const c of citiesOf(s, f.id)) {
+        c.troops = Math.round(c.troops * (1 - famineAt(FAMINE.troopLoss, f.hunger)));
+        c.order = clamp(c.order - famineAt(FAMINE.orderLoss, f.hunger), 0, 100);
+      }
+      if (f.id === s.player) log(s, f.hunger > 1 ? `已連續缺糧 ${f.hunger} 個月，各城士兵逃散、民心動搖！` : '糧草不足，各城士兵逃散！', 'warn');
+    } else f.hunger = 0;
     if (harvest && f.id === s.player) log(s, `秋收：獲得糧 ${Math.round(food)}`);
   }
   for (const c of s.cities) if (!c.owner) c.troops = Math.min(troopCapOf(c) / 3, c.troops + 50);
@@ -621,6 +644,7 @@ export function advanceMonth(s) {
       if (f.id === s.player) log(s, `${g.name}對你心生不滿，離開了。`, 'warn');
     }
   }
+  aiEvents(s);
   updateCoalition(s);
   s.orders = calcOrders(s, s.player);
   checkVictory(s);
@@ -655,44 +679,112 @@ export function checkVictory(s) {
   if (!others.length) { s.over = 'win'; log(s, '天下一統！', 'big'); }
 }
 
-// ---------- 隨機事件（只對玩家） ----------
+// ---------- 隨機事件（玩家與電腦勢力都適用） ----------
+// run(s, c, f)：c 城池、f 勢力。weight(s, f)：出現權重（預設 1）。ai(s, c, f)：電腦選第幾項（預設富則 0、貧則 1）。
+const pay = (f, n) => { f.gold = Math.max(0, f.gold - n); };
+const addOrder = (c, n) => { c.order = clamp(c.order + n, 0, 100); };
+const addTroops = (c, n) => { c.troops = clamp(c.troops + n, 0, Math.max(c.troops, troopCapOf(c))); };
+const addDev = (c, k, n) => { c[k] = Math.max(0, n > 0 ? Math.max(c[k], Math.min(capOf(c), c[k] + n)) : c[k] + n); };
 export const EVENTS = [
   { id: 'drought', title: '旱災', seasons: [1], text: c => `${c.name}久旱不雨，百姓苦不堪言。`,
     choices: [
-      { label: '開倉賑災（金 -150，民心 +8）', run: (s, c) => { const f = fac(s, s.player); f.gold = Math.max(0, f.gold - 150); c.order = clamp(c.order + 8, 0, 100); } },
-      { label: '不予理會（糧 -300，民心 -10）', run: (s, c) => { const f = fac(s, s.player); f.food = Math.max(0, f.food - 300); c.order = clamp(c.order - 10, 0, 100); } },
+      { label: '開倉賑災（金 -150，民心 +8）', run: (s, c, f) => { pay(f, 150); addOrder(c, 8); } },
+      { label: '不予理會（糧 -300，民心 -10）', run: (s, c, f) => { f.food = Math.max(0, f.food - 300); addOrder(c, -10); } },
     ] },
   { id: 'locust', title: '蝗災', seasons: [1, 2], text: c => `${c.name}爆發蝗災，田地受損。`,
     choices: [
-      { label: '動員捕蝗（金 -100）', run: (s, c) => { const f = fac(s, s.player); f.gold = Math.max(0, f.gold - 100); } },
-      { label: '聽天由命（農田 -120）', run: (s, c) => { c.farm = Math.max(0, c.farm - 120); } },
+      { label: '動員捕蝗（金 -100）', run: (s, c, f) => pay(f, 100) },
+      { label: '聽天由命（農田 -120）', run: (s, c) => addDev(c, 'farm', -120) },
     ] },
   { id: 'plague', title: '疫病', seasons: [0, 1, 2, 3], text: c => `${c.name}軍中疫病流行。`,
     choices: [
-      { label: '延請名醫（金 -120）', run: (s, c) => { const f = fac(s, s.player); f.gold = Math.max(0, f.gold - 120); } },
+      { label: '延請名醫（金 -120）', run: (s, c, f) => pay(f, 120) },
       { label: '隔離病患（兵力 -12%）', run: (s, c) => { c.troops = Math.round(c.troops * 0.88); } },
     ] },
   { id: 'harvest', title: '豐年', seasons: [2], text: c => `${c.name}風調雨順，五穀豐登。`,
+    ai: (s, c, f) => (c.order < 60 && f.food > 2000 ? 0 : 1),
     choices: [
-      { label: '開倉惠民（民心 +12）', run: (s, c) => { c.order = clamp(c.order + 12, 0, 100); } },
-      { label: '收入糧倉（糧 +500）', run: (s, c) => { fac(s, s.player).food += 500; } },
+      { label: '開倉惠民（民心 +12）', run: (s, c) => addOrder(c, 12) },
+      { label: '收入糧倉（糧 +500）', run: (s, c, f) => { f.food += 500; } },
     ] },
   { id: 'bandit', title: '賊亂', seasons: [0, 1, 2, 3], text: c => `${c.name}附近山賊作亂，劫掠商旅。`,
+    ai: (s, c, f) => (c.troops < 1500 && f.gold >= EVENT.aiRichGold ? 1 : 0),
     choices: [
-      { label: '出兵討伐（兵 -300，金 +120，民心 +5）', run: (s, c) => { c.troops = Math.max(0, c.troops - 300); fac(s, s.player).gold += 120; c.order = clamp(c.order + 5, 0, 100); } },
-      { label: '招安收編（金 -150，兵 +600）', run: (s, c) => { const f = fac(s, s.player); f.gold = Math.max(0, f.gold - 150); c.troops = Math.min(troopCapOf(c), c.troops + 600); } },
+      { label: '出兵討伐（兵 -300，金 +120，民心 +5）', run: (s, c, f) => { c.troops = Math.max(0, c.troops - 300); f.gold += 120; addOrder(c, 5); } },
+      { label: '招安收編（金 -150，兵 +600）', run: (s, c, f) => { pay(f, 150); addTroops(c, 600); } },
     ] },
   { id: 'merchant', title: '富商求見', seasons: [0, 1, 2, 3], text: c => `一位富商來到${c.name}，願意資助軍資。`,
+    ai: (s, c, f) => (f.gold < EVENT.aiRichGold ? 0 : 1),
     choices: [
-      { label: '接受資助（金 +250，民心 -3）', run: (s, c) => { fac(s, s.player).gold += 250; c.order = clamp(c.order - 3, 0, 100); } },
-      { label: '減免商稅回報（市集 +80）', run: (s, c) => { c.market = Math.min(capOf(c), c.market + 80); } },
+      { label: '接受資助（金 +250，民心 -3）', run: (s, c, f) => { f.gold += 250; addOrder(c, -3); } },
+      { label: '減免商稅回報（市集 +80）', run: (s, c) => addDev(c, 'market', 80) },
+    ] },
+  { id: 'flood', title: '水患', seasons: [1, 2], text: c => `連日大雨，${c.name}河水暴漲，堤防告急。`,
+    choices: [
+      { label: '徵發民夫築堤（金 -130，民心 -3）', run: (s, c, f) => { pay(f, 130); addOrder(c, -3); } },
+      { label: '疏散百姓（農田 -80，城防 -40）', run: (s, c) => { addDev(c, 'farm', -80); addDev(c, 'wall', -40); } },
+    ] },
+  { id: 'refugee', title: '流民來投', seasons: [0, 1, 2, 3], text: c => `戰亂四起，大批流民扶老攜幼來到${c.name}城下。`,
+    weight: (s, f) => (cityCount(s, f.id) <= EVENT.smallRealm ? 2 : 1),
+    ai: (s, c, f) => (f.food > 1500 ? 0 : 1),
+    choices: [
+      { label: '開城收容（糧 -250，農田 +60，民心 +4）', run: (s, c, f) => { f.food = Math.max(0, f.food - 250); addDev(c, 'farm', 60); addOrder(c, 4); } },
+      { label: '揀選壯丁入伍（兵 +400，民心 -4）', run: (s, c) => { addTroops(c, 400); addOrder(c, -4); } },
+    ] },
+  { id: 'corrupt', title: '官吏貪墨', seasons: [0, 1, 2, 3], text: c => `${c.name}官吏上下其手，賦稅帳目不清。`,
+    weight: (s, f) => (cityCount(s, f.id) >= EVENT.bigRealm ? 2 : 1),
+    choices: [
+      { label: '遣使徹查（金 -100，民心 +6）', run: (s, c, f) => { pay(f, 100); addOrder(c, 6); } },
+      { label: '息事寧人（金 -60，民心 -8）', run: (s, c, f) => { pay(f, 60); addOrder(c, -8); } },
+    ] },
+  { id: 'militia', title: '鄉勇請纓', seasons: [0, 1, 2, 3], text: c => `${c.name}豪族聚鄉勇數百，願為前驅。`,
+    weight: (s, f) => (cityCount(s, f.id) <= EVENT.smallRealm ? 2 : 1),
+    choices: [
+      { label: '厚賞編入軍中（金 -120，兵 +500）', run: (s, c, f) => { pay(f, 120); addTroops(c, 500); } },
+      { label: '令其協修城垣（城防 +60）', run: (s, c) => addDev(c, 'wall', 60) },
+    ] },
+  { id: 'fire', title: '城中失火', seasons: [0, 3], text: c => `${c.name}市坊夜半失火，延燒數條街巷。`,
+    choices: [
+      { label: '撥款重建（金 -120，民心 +3）', run: (s, c, f) => { pay(f, 120); addOrder(c, 3); } },
+      { label: '任其自理（市集 -80，民心 -4）', run: (s, c) => { addDev(c, 'market', -80); addOrder(c, -4); } },
+    ] },
+  { id: 'scholar', title: '名士講學', seasons: [0, 2], text: c => `一位名士雲遊至${c.name}，願開館講學。`,
+    choices: [
+      { label: '築館禮聘（金 -100，民心 +7）', run: (s, c, f) => { pay(f, 100); addOrder(c, 7); } },
+      { label: '請教農桑（農田 +50）', run: (s, c) => addDev(c, 'farm', 50) },
+    ] },
+  { id: 'cold', title: '嚴寒', seasons: [3], text: c => `大雪封城，${c.name}守軍衣被單薄，多有凍傷。`,
+    choices: [
+      { label: '添置冬衣（金 -100）', run: (s, c, f) => pay(f, 100) },
+      { label: '咬牙苦撐（兵力 -6%，民心 -3）', run: (s, c) => { c.troops = Math.round(c.troops * 0.94); addOrder(c, -3); } },
+    ] },
+  { id: 'omen', title: '天象示警', seasons: [0, 1, 2, 3], text: c => `夜有流星墜於${c.name}之野，民間議論紛紛。`,
+    choices: [
+      { label: '設壇祭天（金 -80，民心 +5）', run: (s, c, f) => { pay(f, 80); addOrder(c, 5); } },
+      { label: '禁止流言（民心 -5）', run: (s, c) => addOrder(c, -5) },
     ] },
 ];
 
-export function rollEvent(s) {
-  if (!chance(s, 10)) return null;
-  const cs = citiesOf(s, s.player).filter(c => c.kind === 'city');
+// 擲一次事件；沒發生回傳 null
+export function rollEvent(s, fid = s.player, pct = EVENT.playerPct) {
+  if (!chance(s, pct)) return null;
+  const f = fac(s, fid), cs = citiesOf(s, fid).filter(c => c.kind === 'city');
   if (!cs.length) return null;
-  const pool = EVENTS.filter(e => e.seasons.includes(s.season));
-  return { ev: pick(s, pool), city: pick(s, cs) };
+  const pool = EVENTS.filter(e => e.seasons.includes(s.season)).map(ev => ({ ev, w: ev.weight ? ev.weight(s, f) : 1 }));
+  let x = rand(s) * pool.reduce((a, p) => a + p.w, 0);
+  const hit = pool.find(p => (x -= p.w) < 0) || pool[pool.length - 1];
+  return { ev: hit.ev, city: pick(s, cs) };
+}
+export function applyEvent(s, fid, r, k) { r.ev.choices[k].run(s, r.city, fac(s, fid)); }
+
+// 電腦勢力的隨機事件：自動抉擇，只留一筆軍報
+function aiEvents(s) {
+  for (const f of Object.values(s.factions)) {
+    if (!f.alive || f.id === s.player) continue;
+    const r = rollEvent(s, f.id, EVENT.aiPct);
+    if (!r) continue;
+    const k = r.ev.ai ? r.ev.ai(s, r.city, f) : f.gold >= EVENT.aiRichGold ? 0 : 1;
+    applyEvent(s, f.id, r, k);
+    log(s, `${f.name}治下的${r.city.name}：${r.ev.title}。`);
+  }
 }

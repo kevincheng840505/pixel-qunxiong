@@ -36,6 +36,8 @@
 ```bash
 python3 -m http.server 8080   # 開啟 http://localhost:8080
 node tests/sim.mjs 5 60       # 無畫面模擬（局數、月數）：所有勢力交給 AI，檢查規則與平衡
+node tests/unit.mjs          # 單元檢查：事件、缺糧、軍令
+node tests/balance.mjs 20 60 # 平衡性統計：城數分佈、領先倍率（可加劇本年份與玩家勢力），配合 js/balance.js 調參
 node tests/story2.mjs 6 all     # 從 209 年史實局勢跑第四～六章劇情，逐一試跑每個選項（加 war 讓電腦出兵）
 ```
 
@@ -45,6 +47,7 @@ node tests/story2.mjs 6 all     # 從 209 年史實局勢跑第四～六章劇�
 | `js/geo.js` | 地理：海岸、河流、湖泊、山脈 |
 | `js/terrain.js` | 行軍地理：路段地形取樣、官道／棧道、渡河點、逐日天候 |
 | `js/army.js` | 部隊與行軍：出陣、尋路、每月移動、遭遇與戰後處理（不碰畫面） |
+| `js/balance.js` | 平衡性常數：軍令遞減、缺糧懲罰、一家獨大時的合縱、隨機事件機率 |
 | `js/rules.js` | 規則層：內政、經濟、外交、戰後處理、事件、生卒（不碰畫面） |
 | `js/scenario.js` | 起始劇本：各年代的勢力、領地、武將、外交與已發生事件 |
 | `js/story.js` | 歷史劇情：事件條件、選項與效果、AI 依史實抉擇（不碰畫面） |
