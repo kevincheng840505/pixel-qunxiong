@@ -2,7 +2,9 @@
 import {
   fac, city, citiesOf, gensIn, gensOf, ADJ, atPeace, doCityAction, calcOrders, chance, rand, clamp,
   capOf, troopCapOf, moveUnits, diplomacy, power, gen, randInt, recruitChance, changeRel, pick,
+  dominant, bordering,
 } from './rules.js';
+import { DOMINANCE as DOM } from './balance.js';
 import { prefType } from './battle.js';
 import { muster, reroute, findPath, FOOD_RATE, armiesOf } from './army.js';
 import { armyTroops } from './rules.js';
@@ -27,6 +29,14 @@ function threat(s, fid, c) {
   }, 0);
 }
 
+// 一家獨大時的出征評分：打領先者加分（目標可被多家夾擊再加），鄰國互打扣分
+function antiBonus(s, fid, dom, t) {
+  if (t.owner !== dom) return t.owner && bordering(s, t.owner, dom) ? -DOM.peerPenalty : 0;
+  const foes = new Set();
+  for (const n of ADJ[t.id]) { const o = city(s, n).owner; if (o && o !== fid && o !== dom && !atPeace(s, o, dom)) foes.add(o); }
+  return DOM.attackBonus + Math.min(DOM.pincerMax, foes.size * DOM.pincerBonus);
+}
+
 // 規劃一個勢力本季的行動；出征以 plan 形式回傳，由呼叫端執行戰鬥
 export function planTurn(s, fid) {
   const f = fac(s, fid);
@@ -36,6 +46,10 @@ export function planTurn(s, fid) {
   const myCities = citiesOf(s, fid);
   const targeted = new Set(armiesOf(s, fid).map(a => a.dest));
   if (armiesOf(s, fid).length >= 3) orders = Math.min(orders, 2);
+
+  // 一家獨大時，與它接壤的勢力互相靠攏、優先夾擊
+  // （已有聯軍討伐它時不重複加成）
+  const dom = dominant(s), anti = !!dom && dom !== fid && !(s.coalition && s.coalition.target === dom) && bordering(s, fid, dom);
 
   // 1) 出征
   const cand = [];
@@ -51,11 +65,12 @@ export function planTurn(s, fid) {
       if (s.season === 3 && rt.segs.some(x => x.t === 'mountain' || x.t === 'plank') && c.y < 170) continue;
       let need = defenseStrength(s, t) * th;
       if (s.coalition && s.coalition.target === t.owner) need *= 0.85;
+      if (anti && t.owner === dom) need *= DOM.needMul;
       if (!t.owner) need *= 1.1;
-      if (t.owner === s.player) { if (s.turn < 6) continue; need *= 1.15; }
+      if (t.owner === s.player) { if (s.turn < 6) continue; if (!(anti && dom === s.player)) need *= 1.15; }
       if (s.season === 3) need *= 1.2;
       const avail = c.troops * (frontline(s, fid, c) && threat(s, fid, c) > c.troops * 0.5 ? 0.6 : 0.8);
-      if (avail > need) cand.push({ c, t, avail, score: avail / need + (t.owner ? 0 : 0.1) + (t.size === '大' ? 0.2 : 0) - rt.days / 60 + rand(s) * 0.3 });
+      if (avail > need) cand.push({ c, t, avail, score: avail / need + (t.owner ? 0 : 0.1) + (t.size === '大' ? 0.2 : 0) - rt.days / 60 + rand(s) * 0.3 + (anti ? antiBonus(s, fid, dom, t) : 0) });
     }
   }
   cand.sort((a, b) => b.score - a.score);
@@ -114,7 +129,7 @@ export function planTurn(s, fid) {
 
   // 4) 外交
   if (chance(s, 20) && f.gold > 900) {
-    const others = Object.values(s.factions).filter(o => o.alive && o.id !== fid && o.id !== s.player);
+    const others = Object.values(s.factions).filter(o => o.alive && o.id !== fid && o.id !== s.player && !(anti && o.id === dom));
     if (others.length) {
       const strong = others.sort((a, b) => power(s, b.id) - power(s, a.id))[0];
       if (f.aiType !== '擴張' || chance(s, 30)) diplomacy(s, fid, strong.id, 'gift');
@@ -122,7 +137,25 @@ export function planTurn(s, fid) {
   }
   if (chance(s, 10)) {
     const others = Object.values(s.factions).filter(o => o.alive && o.id !== fid && o.id !== s.player);
-    for (const o of others) if ((f.relations[o.id] || 0) >= 0 && !atPeace(s, fid, o.id) && chance(s, 30)) diplomacy(s, fid, o.id, 'truce');
+    for (const o of others) if (!(anti && o.id === dom) && (f.relations[o.id] || 0) >= 0 && !atPeace(s, fid, o.id) && chance(s, 30)) diplomacy(s, fid, o.id, 'truce');
+  }
+  // 威脅解除後，為合縱而結的盟約轉為短期停戰，以免天下永遠和平
+  if (!anti && f.pact) {
+    for (const id of Object.keys(f.pact)) {
+      const o = fac(s, id);
+      if (!f.alliance[id]) continue;
+      delete f.alliance[id]; delete o.alliance[fid];
+      f.truce[id] = Math.max(f.truce[id] || 0, s.turn + DOM.pactEnd); o.truce[fid] = Math.max(o.truce[fid] || 0, s.turn + DOM.pactEnd);
+    }
+    f.pact = {};
+  }
+  // 合縱：與同樣接壤領先者的勢力改善關係，進而停戰、結盟
+  if (anti) for (const o of Object.values(s.factions)) {
+    if (!o.alive || o.id === fid || o.id === dom || o.id === s.player || f.alliance[o.id] || !bordering(s, o.id, dom) || !chance(s, DOM.pactPct)) continue;
+    changeRel(s, fid, o.id, DOM.pactRel);
+    const rel = f.relations[o.id];
+    if (rel >= 50) { diplomacy(s, fid, o.id, 'ally'); if (f.alliance[o.id]) (f.pact = f.pact || {})[o.id] = true; }
+    else if (rel >= 0 && !atPeace(s, fid, o.id)) diplomacy(s, fid, o.id, 'truce');
   }
   // AI 偶爾向玩家贈禮
   const p = s.player;
@@ -159,12 +192,15 @@ export function aiMilitary(s, fid) {
 // 對玩家提出的外交回應：AI 在玩家贈禮後偶爾主動提議停戰
 export function aiProposals(s) {
   const out = [];
-  const p = s.player;
+  const p = s.player, dom = dominant(s);
   for (const f of Object.values(s.factions)) {
     if (!f.alive || f.id === p) continue;
     const rel = f.relations[p] || 0;
-    if (!atPeace(s, f.id, p) && rel >= 30 && chance(s, 12)) out.push({ from: f.id, kind: 'truce' });
-    else if (!f.alliance[p] && rel >= 70 && chance(s, 10)) out.push({ from: f.id, kind: 'ally' });
+    // 玩家獨大時鄰國較少示好；別家獨大時，同受威脅的鄰國更願意與玩家停戰
+    const near = dom && dom !== f.id && bordering(s, f.id, dom);
+    const mul = near && dom === p ? DOM.proposalMul : 1, rally = near && dom !== p && bordering(s, p, dom);
+    if (!atPeace(s, f.id, p) && rel >= (rally ? DOM.rallyRel : 30) && chance(s, rally ? DOM.rallyPct : 12 * mul)) out.push({ from: f.id, kind: 'truce' });
+    else if (!f.alliance[p] && rel >= 70 && chance(s, 10 * mul)) out.push({ from: f.id, kind: 'ally' });
   }
   return out.slice(0, 1);
 }

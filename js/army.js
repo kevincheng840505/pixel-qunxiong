@@ -39,27 +39,53 @@ export const hostile = (s, a, b) => a !== b && !atPeace(s, a, b);
 // 可通行：己方或和平勢力的據點才能穿越；中立與敵方據點只能當終點
 function passable(s, fid, id) { const o = city(s, id).owner; return o === fid || (o && atPeace(s, fid, o)); }
 
-// 最短路（Dijkstra），水路以加速後的距離計
+// 二元最小堆：元素為 [距離, 加入順序, 據點]，同距離時先加入者優先
+const before = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+function heapPush(h, x) {
+  let i = h.push(x) - 1;
+  while (i > 0) {
+    const p = (i - 1) >> 1;
+    if (!before(x, h[p])) break;
+    h[i] = h[p]; i = p;
+  }
+  h[i] = x;
+}
+function heapPop(h) {
+  const top = h[0], x = h.pop(), n = h.length;
+  if (!n) return top;
+  let i = 0;
+  for (;;) {
+    let c = i * 2 + 1;
+    if (c >= n) break;
+    if (c + 1 < n && before(h[c + 1], h[c])) c++;
+    if (!before(h[c], x)) break;
+    h[i] = h[c]; i = c;
+  }
+  h[i] = x;
+  return top;
+}
+
+// 最短路（Dijkstra＋二元堆），水路以加速後的距離計
 export function findPath(s, fid, from, to) {
   if (from === to) return [];
-  const dist = { [from]: 0 }, prev = {}, done = new Set();
-  const open = [from];
+  const dist = { [from]: 0 }, prev = {}, done = new Set(), open = [];
+  let seq = 0;
+  heapPush(open, [0, seq++, from]);
   while (open.length) {
-    open.sort((a, b) => dist[a] - dist[b]);
-    const cur = open.shift();
+    const cur = heapPop(open)[2];
     if (cur === to) break;
     if (done.has(cur)) continue;
     done.add(cur);
     if (cur !== from && !passable(s, fid, cur)) continue;
     for (const n of ADJ[cur]) {
       const d = dist[cur] + routeOf(cur, n).days;
-      if (dist[n] == null || d < dist[n]) { dist[n] = d; prev[n] = cur; open.push(n); }
+      if (dist[n] == null || d < dist[n]) { dist[n] = d; prev[n] = cur; heapPush(open, [d, seq++, n]); }
     }
   }
   if (dist[to] == null) return null;
   const path = [];
-  for (let n = to; n !== from; n = prev[n]) path.unshift(n);
-  return path;
+  for (let n = to; n !== from; n = prev[n]) path.push(n);
+  return path.reverse();
 }
 
 // 剩餘行程（日）：以部隊編制與行軍方式估算，不含天候

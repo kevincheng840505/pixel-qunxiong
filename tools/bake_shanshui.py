@@ -63,7 +63,7 @@ H = H - RV * np.clip(H - 0.05, 0, None) * 0.9 - RV * 0.35
 sea = blur(SEA, 4) + (vn(14, 95) - .5) * 0.5 + (vn(4, 96) - .5) * 0.2; s = np.clip((sea - 0.3) / 0.4, 0, 1); s = s * s * (3 - 2 * s)
 H = H + (-1.2 - H) * s
 SEAS = s.astype(np.float32)
-# 據點周圍整平（與 js/map3d.js 的模型尺寸對應）
+# 據點周圍整平（與已移除的 js/map3d.js 模型尺寸對應，見 docs/3d-map.md）
 for c in M['cities']:
     ci, cj = int(round(c['x'] * N)), int(round(c['y'] * N)); R = int(7 * N)
     j0, j1, i0, i1 = max(0, cj - R), min(ny, cj + R + 1), max(0, ci - R), min(nx, ci + R + 1)

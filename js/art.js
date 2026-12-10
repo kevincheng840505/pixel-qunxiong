@@ -4,8 +4,9 @@ import { drawPortrait } from './portrait.js';
 import { PAINTED } from './portraitlist.js';
 export { MAP_W, MAP_H };
 
-export const facColor = id => (FACTIONS.find(f => f.id === id) || {}).color || NEUTRAL_COLOR;
-export const facDark = id => (FACTIONS.find(f => f.id === id) || {}).dark || '#5a5246';
+const FAC = new Map(FACTIONS.map(f => [f.id, f]));   // 繪圖迴圈會大量查詢，用 Map 避免線性搜尋
+export const facColor = id => FAC.get(id)?.color || NEUTRAL_COLOR;
+export const facDark = id => FAC.get(id)?.dark || '#5a5246';
 export const FAC_GLYPH = { cao: '曹', liu: '劉', sun: '孫', yuans: '袁', yuanh: '術', dong: '董', gong: '瓚', biao: '表', tao: '陶', yan: '益', ma: '馬', zl: '魯', lu: '呂', tan: '譚' };
 
 // ---------- 武將頭像：優先使用 AI 繪製的厚塗畫像，否則程式繪製 ----------

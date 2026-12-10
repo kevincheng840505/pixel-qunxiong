@@ -3,14 +3,14 @@ import * as R from './rules.js';
 import * as B from './battle.js';
 import * as T from './tactics.js';
 import { runTactical } from './battleui.js';
-import { drawInkMap, drawInkTitle, clampView, drawOverlay, nodeScale } from './inkmap.js';
-import * as M3 from './map3d.js';
-import { regionBlend, drawMinimap, minimapToMap, hexHere } from './terramap.js';
+import { drawInkMap, drawInkTitle, clampView, nodeScale, mapAssetVersion } from './inkmap.js';
+import { regionBlend, drawMinimap, minimapToMap, hexHere, ownerVersion } from './terramap.js';
 import { zhouAt, zhouOfCity, BIOME } from './region.js';
 import { aiMilitary, aiProposals } from './ai.js';
 import * as AR from './army.js';
 import { TERRAINS, WEATHER, routeOf } from './terrain.js';
 import * as A from './art.js';
+import * as SV from './save.js';
 import * as ST from './story.js';
 import * as SC from './scenario.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
@@ -110,7 +110,7 @@ function renderSelOpts() {
 }
 $('sel-opts').addEventListener('click', e => {
   const b = e.target.closest('[data-o]'); if (!b) return;
-  localStorage.setItem('pxqx.opt', JSON.stringify({ ...getOpt(), [b.dataset.o]: b.dataset.v }));
+  SV.store('pxqx.opt', JSON.stringify({ ...getOpt(), [b.dataset.o]: b.dataset.v }));
   renderSelOpts();
 });
 
@@ -123,7 +123,7 @@ function renderScenarios() {
 }
 $('scn-list').addEventListener('click', e => {
   const b = e.target.closest('[data-scn]'); if (!b) return;
-  localStorage.setItem('pxqx.scn', b.dataset.scn);
+  SV.store('pxqx.scn', b.dataset.scn);
   openSelect();
 });
 
@@ -178,7 +178,7 @@ let coach = null;
 function renderCoach() {
   const el = $('coach');
   if (!S || !coach || coach.off) { el.classList.add('hidden'); return; }
-  if (S.turn > coach.turn) { coach.off = true; localStorage.setItem('pxqx.coach', 'done'); el.classList.add('hidden'); return; }
+  if (S.turn > coach.turn) { coach.off = true; SV.store('pxqx.coach', 'done'); el.classList.add('hidden'); return; }
   const mine = sel && R.city(S, sel).owner === S.player;
   const used = S.orders < coach.orders0;
   const steps = [
@@ -192,7 +192,7 @@ function renderCoach() {
   el.classList.remove('hidden');
 }
 $('coach').addEventListener('click', e => {
-  if (e.target.closest('[data-coach=x]')) { coach.off = true; localStorage.setItem('pxqx.coach', 'done'); renderCoach(); }
+  if (e.target.closest('[data-coach=x]')) { coach.off = true; SV.store('pxqx.coach', 'done'); renderCoach(); }
 });
 
 // ---------- 主畫面 ----------
@@ -244,30 +244,12 @@ let selArmy = null;
 let pickMode = null;     // { set:Set, title, onPick(id), onCancel() }
 const zMin = () => Math.max(CW / MAP_W, CH / MAP_H);
 
-// 3D 模式：以 WebGL 畫地圖；不支援時退回 2D
-let use3d = null, last3d = null;
-const is3d = () => {
-  // 地圖一律用寫實 2D（Kevin 2026-12-10）；3D 程式保留但不啟用
-  if (use3d === null) use3d = false;
-  if (use3d !== last3d) { last3d = use3d; $('mapwrap').classList.toggle('m2d', !use3d); $('map3d').style.display = 'none'; }
-  return use3d;
-};
-const cam3 = () => M3.setView(V, CW, CH, regionBlend(V.z, zMin()));
-// 裝置跑不動 3D（連續幾次重畫都很慢）就自動改用 2D 地圖
-let slow3d = 0;
-function guard3d(ms) {
-  slow3d = ms > 180 ? slow3d + 1 : 0;
-  if (slow3d < 4 || !use3d) return;
-  use3d = false; $('map3d').style.display = 'none'; labelsDirty = true;
-  toast('這台裝置的 3D 地圖太慢，已改用 2D 地圖');
-}
 // 螢幕 ↔ 邏輯座標
-function s2l(sx, sy) { if (!is3d()) return [V.x + sx / V.z, V.y + sy / V.z]; cam3(); return M3.unproject(sx, sy); }
-function s2flat(sx, sy) { if (!is3d()) return [V.x + sx / V.z, V.y + sy / V.z]; cam3(); return M3.unprojectFlat(sx, sy); }
-function l2s(x, y, up = 0) { if (!is3d()) return [(x - V.x) * V.z, (y - V.y) * V.z]; return M3.project(x, y, up); }
+const s2l = (sx, sy) => [V.x + sx / V.z, V.y + sy / V.z];
+const l2s = (x, y) => [(x - V.x) * V.z, (y - V.y) * V.z];
 // 讓邏輯點 (lx, ly) 落在螢幕 (sx, sy)
 function pinTo(lx, ly, sx, sy) {
-  for (let i = 0; i < 2; i++) { const [cx, cy] = s2flat(sx, sy); V.x += lx - cx; V.y += ly - cy; clampView(V, CW, CH); }
+  const [cx, cy] = s2l(sx, sy); V.x += lx - cx; V.y += ly - cy; clampView(V, CW, CH);
 }
 function sizeMap() {
   const w = $('mapwrap'), cv = $('map');
@@ -277,7 +259,6 @@ function sizeMap() {
     const cx = V.x + CW / 2 / V.z, cy = V.y + CH / 2 / V.z;
     CW = cw; CH = ch;
     cv.width = Math.round(CW * DPR); cv.height = Math.round(CH * DPR);
-    if (is3d()) M3.resize(CW, CH, DPR);
     centerOn(cx, cy);
     labelsDirty = true;
   }
@@ -289,13 +270,15 @@ function centerOn(x, y, z) {
   clampView(V, CW, CH);
 }
 function zoomAt(sx, sy, f) {
-  const [lx, ly] = s2flat(sx, sy);
+  const [lx, ly] = s2l(sx, sy);
   V.z *= f; clampView(V, CW, CH);
   pinTo(lx, ly, sx, sy);
   drawMap();
 }
 
-// 地圖持續運作：每影格重畫（約 30fps），部隊位置平滑過渡，鏡頭可跟拍
+// 地圖迴圈：約 30fps 檢查一次。鏡頭或部隊移動、選取、停留等狀態有變化才立刻重畫；
+// 畫面靜止時只為環境動畫（雲霧、天候、旗幟、路線流光）以較低頻率重畫；被對話框遮住或使用者要求減少動態時完全跳過。
+const FRAME_MS = 30, AMBIENT_MS = 66;
 let labelsDirty = true;
 function renderMap() { labelsDirty = true; }
 
@@ -311,15 +294,24 @@ function loop(t) {
   requestAnimationFrame(loop);
   if (!S || !$('screen-game').classList.contains('active') || document.hidden) { lastT = t; return; }
   const dt = Math.min(100, t - lastT);
-  if (dt < 30) return;
+  if (dt < FRAME_MS) return;
   lastT = t;
+  const flying = !!cam;
   stepCam(t);
   const moving = stepDisp(dt);
   if (follow != null) followCam(dt);
-  drawCanvas(t);
+  sizeMap();
+  const active = flying || moving || labelsDirty || mapSig() !== drawnSig || fx.some(f => f.fade || t - f.t0 < 1700);
+  if (active || (t - drawnAt >= AMBIENT_MS && !mapCovered() && !REDUCED.matches)) drawCanvas(t);
   if (labelsDirty || moving || follow != null) { labelsDirty = false; drawLabels(); }
 }
 requestAnimationFrame(loop);
+
+let drawnSig = '', drawnAt = 0;
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
+// 影響地圖畫面的狀態摘要：與上次重畫時相同就不必重畫
+const mapSig = () => `${V.x}|${V.y}|${V.z}|${CW}|${CH}|${DPR}|${sel}|${selArmy}|${hoverCity}|${hoverArmy}|${follow}|${night}|${!!pickMode}|${S.season}|${mapAssetVersion()}`;
+const mapCovered = () => { const c = $('modal').classList; return !c.contains('hidden') && !c.contains('docked'); };
 
 function stepDisp(dt) {
   let moving = false;
@@ -329,12 +321,12 @@ function stepDisp(dt) {
     alive.add(a.id);
     const p = AR.armyXY(S, a);
     const d = disp.get(a.id);
-    if (!d) { disp.set(a.id, { x: p.x, y: p.y }); continue; }
+    if (!d) { disp.set(a.id, { x: p.x, y: p.y }); moving = true; continue; }
     const dist = Math.hypot(p.x - d.x, p.y - d.y);
-    if (dist > 70 || dist < 0.02) { d.x = p.x; d.y = p.y; continue; }
+    if (dist > 70 || dist < 0.02) { if (dist > 70) moving = true; d.x = p.x; d.y = p.y; continue; }
     d.x += (p.x - d.x) * k; d.y += (p.y - d.y) * k; moving = true;
   }
-  for (const id of disp.keys()) if (!alive.has(id)) disp.delete(id);
+  for (const id of disp.keys()) if (!alive.has(id)) { disp.delete(id); moving = true; }
   return moving;
 }
 
@@ -376,9 +368,9 @@ function drawCanvas(t = performance.now()) {
     dpr: DPR, selected: sel, pick: pickMode ? pickMode.set : null, armies: armyViews(), t, night, fx,
     hover: hoverCity, blend: bl, zhou: focusZhou(),
   };
-  if (is3d()) { cam3(); const t0 = performance.now(), drew = M3.render(S, o); if (drew) guard3d(performance.now() - t0); drawOverlay($('map').getContext('2d'), S, V, o, M3); }
-  else drawInkMap($('map').getContext('2d'), S, V, o);
+  drawInkMap($('map').getContext('2d'), S, V, o);
   drawMapChrome(bl);
+  drawnSig = mapSig(); drawnAt = t;
 }
 
 function drawMap() {
@@ -390,7 +382,7 @@ function drawMap() {
 // 部隊圖示在地圖上的縮放（與 inkmap.js 繪製時一致：圖示單位 → 邏輯座標）
 const armyScale = () => (2.8 + 1.4 * regionBlend(V.z, zMin())) / V.z;
 // 部隊圖示中心在螢幕上的位置（點選、停留判定用）
-const armyAt = a => { if (is3d()) return l2s(a.x, a.y, 0.8 * M3.armyScale()); const ak = armyScale(); return l2s(a.x + 0.6 * ak, a.y - 2 * ak); };
+const armyAt = a => { const ak = armyScale(); return l2s(a.x + 0.6 * ak, a.y - 2 * ak); };
 // 目前聚焦的州：州郡圖取畫面中心，天下圖取選取的據點
 function focusZhou() {
   if (regionBlend(V.z, zMin()) >= 0.5) return zhouAt(V.x + CW / 2 / V.z, V.y + CH / 2 / V.z);
@@ -398,7 +390,7 @@ function focusZhou() {
   return c ? zhouOfCity(c) : null;
 }
 // 天下／州郡分頁與小地圖
-let chromeKey = '', miniT = 0;
+let chromeKey = '', miniT = 0, miniKey = '';
 function drawMapChrome(bl) {
   const region = bl >= 0.5, z = focusZhou();
   const key = `${region}|${z}`;
@@ -412,6 +404,9 @@ function drawMapChrome(bl) {
   const now = performance.now();
   if (region && now - miniT > 120) {
     miniT = now;
+    const mk = `${V.x}|${V.y}|${V.z}|${CW}|${CH}|${mapAssetVersion()}|${ownerVersion(S)}`;
+    if (mk === miniKey) return;
+    miniKey = mk;
     const mm = $('minimap');
     drawMinimap(mm.getContext('2d'), S, V, CW / V.z, CH / V.z);
   }
@@ -441,21 +436,20 @@ function goRegion() {
 
 function drawLabels() {
   const armies = armyViews();
-  const d3 = is3d(); if (d3) cam3();
   const bl = regionBlend(V.z, zMin()), minor = bl >= 0.5;
   let html = '';
   for (const c of S.cities) {
     const picked = pickMode && pickMode.set.has(c.id);
     if (c.kind !== 'city' && !minor && c.id !== sel && !picked) continue;
     let [px, py] = l2s(c.x, c.y);
-    py += d3 ? (c.kind === 'city' ? 3.0 : 2.4) * V.z * M3.nodeScale() * M3.pitchSin() * 0.62 + 4 : (c.kind !== 'city' ? 16 : c.size === '大' ? 21 : c.size === '中' ? 18 : 14.5) * nodeScale(bl, V.z) + 1;
+    py += (c.kind !== 'city' ? 16 : c.size === '大' ? 21 : c.size === '中' ? 18 : 14.5) * nodeScale(bl, V.z) + 1;
     if (px < -50 || py < -20 || px > CW + 50 || py > CH + 10) continue;
     // 州郡圖上的城池資訊牌：多一行兵力與城防
     const info = bl >= 0.9 && c.kind !== 'port' ? `<span class="cinfo"><b>兵</b>${fmtK(c.troops)}<s style="--w:${Math.round(Math.min(1, c.wall / Math.max(1, R.capOf(c))) * 100)}%"></s></span>` : '';
     html += `<div class="clabel k-${c.kind} ${c.owner === S.player ? 'mine' : ''} ${sel === c.id ? 'sel' : ''} ${picked ? 'pick' : ''} ${info ? 'info' : ''}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${c.kind === 'city' ? `<i style="background:${A.facColor(c.owner)};color:${c.owner === 'gong' ? '#2b2118' : '#fff'}">${c.owner ? A.FAC_GLYPH[c.owner] : '－'}</i>` : ''}${c.name}${info}</div>`;
   }
   $('maplabels').innerHTML = html;
-  drawPlaques(armies, d3, bl);
+  drawPlaques(armies, bl);
   const pb = $('pickbar');
   if (pickMode) { pb.classList.remove('hidden'); $('pick-title').textContent = pickMode.title; } else pb.classList.add('hidden');
   document.body.classList.toggle('picking', !!pickMode);
@@ -471,14 +465,14 @@ function drawLabels() {
 // 部隊頭像牌：武將頭像＋姓名兵力，元素重複使用（行軍時每幀更新位置不閃爍）
 const plaqueEls = new Map();
 let plaqueHits = [];
-function drawPlaques(armies, d3, bl) {
+function drawPlaques(armies, bl) {
   const box = $('plaques'), seen = new Set();
   plaqueHits = [];
   for (const a of armies) {
     const compact = bl < 0.3;
     if (compact && !(a.fid === S.player || a.sel || a.hover)) continue;
-    let [px, py] = d3 ? l2s(a.x, a.y, 1.6 * M3.armyScale()) : l2s(a.x, a.y);
-    py -= d3 ? 4 : 16.5 * (0.65 + 0.35 * bl) * (2.8 + 1.4 * bl);
+    let [px, py] = l2s(a.x, a.y);
+    py -= 16.5 * (0.65 + 0.35 * bl) * (2.8 + 1.4 * bl);
     if (px < -60 || py < -10 || px > CW + 60 || py > CH + 80) continue;
     seen.add(a.id);
     let el = plaqueEls.get(a.id);
@@ -537,7 +531,9 @@ function followCam(dt) {
   const d = disp.get(a.id) || AR.armyXY(S, a);
   if (V.z < zMin() * 2.2) V.z += (zMin() * 2.4 - V.z) * (1 - Math.exp(-dt / 400));
   const tx = d.x - CW / 2 / V.z, ty = d.y - CH / 2 / V.z, k = 1 - Math.exp(-dt / 220);
-  V.x += (tx - V.x) * k; V.y += (ty - V.y) * k;
+  // 夠近就直接對齊，鏡頭停住後靜態層才能快取
+  const near = Math.hypot(tx - V.x, ty - V.y) < 0.02;
+  V.x += (tx - V.x) * (near ? 1 : k); V.y += (ty - V.y) * (near ? 1 : k);
   clampView(V, CW, CH);
 }
 
@@ -549,10 +545,10 @@ $('mapwrap').addEventListener('pointerdown', e => {
   if (e.target.closest('.mapui') || !S) return;
   $('mapwrap').setPointerCapture(e.pointerId);
   ptrs.set(e.pointerId, wrapXY(e));
-  if (ptrs.size === 1) drag = { p: wrapXY(e), l: s2flat(...wrapXY(e)), moved: false };
+  if (ptrs.size === 1) drag = { p: wrapXY(e), l: s2l(...wrapXY(e)), moved: false };
   else if (ptrs.size === 2) {
     const [a, b] = [...ptrs.values()];
-    const [plx, ply] = s2flat((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    const [plx, ply] = s2l((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
     pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, z: V.z, lx: plx, ly: ply };
     if (drag) drag.moved = true;
   }
@@ -577,7 +573,7 @@ const ptrEnd = e => {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.delete(e.pointerId);
   if (ptrs.size < 2) pinch = null;
-  if (ptrs.size === 1) { const p = [...ptrs.values()][0]; drag = { p, l: s2flat(...p), moved: true }; return; }
+  if (ptrs.size === 1) { const p = [...ptrs.values()][0]; drag = { p, l: s2l(...p), moved: true }; return; }
   if (ptrs.size === 0) {
     if (drag && !drag.moved && e.type === 'pointerup') mapTap(...wrapXY(e));
     drag = null;
@@ -588,14 +584,13 @@ $('mapwrap').addEventListener('pointerleave', () => { hoverCity = hoverArmy = nu
 
 // 滑鼠停留：據點發光、顯示小卡
 function nearAt(sx, sy) {
-  if (is3d()) cam3();
   const sd = ([px, py]) => Math.hypot(px - sx, py - sy);
-  let best = null, bd = is3d() ? 22 : 18;
+  let best = null, bd = 18;
   for (const p of plaqueHits) if (Math.hypot(p.x - sx, p.y - sy) < p.r + 2) return { army: p.id };
   for (const a of armyViews()) { const d = sd(armyAt(a)); if (d < bd) { bd = d; best = { army: a.id }; } }
   if (best) return best;
-  bd = is3d() ? 28 : 22;
-  for (const c of S.cities) { const d = sd(l2s(c.x, c.y, 0.4)); if (d < bd) { bd = d; best = { city: c.id }; } }
+  bd = 22;
+  for (const c of S.cities) { const d = sd(l2s(c.x, c.y)); if (d < bd) { bd = d; best = { city: c.id }; } }
   return best;
 }
 function hoverAt(e) {
@@ -661,7 +656,7 @@ $('mapwrap').addEventListener('click', e => {
   else if (k === 'more') { b.parentElement.classList.toggle('open'); }
   else if (k === 'mini') { document.body.classList.toggle('mm-on'); b.classList.toggle('sel', document.body.classList.contains('mm-on')); }
   else if (k === 'night') {
-    night = !night; localStorage.setItem('pxqx.night', night ? '1' : '0'); labelsDirty = true;
+    night = !night; SV.store('pxqx.night', night ? '1' : '0'); labelsDirty = true;
     toast(night ? '入夜・城郭燈火通明' : '天明');
   } else if (k === 'intel') {
     intelOpen = !intelOpen; renderIntel();
@@ -670,21 +665,21 @@ $('mapwrap').addEventListener('click', e => {
 
 function mapTap(sx, sy) {
   if (busy) return;
-  const [lx, ly] = s2l(sx, sy), d3 = is3d();
+  const [lx, ly] = s2l(sx, sy);
   const near = (list, at, r) => {
     let best = null, bd = r;
     for (const o of list) { const [px, py] = at(o), d = Math.hypot(px - sx, py - sy); if (d < bd) { bd = d; best = o; } }
     return best;
   };
-  const cityAt = c => l2s(c.x, c.y, 0.4);
+  const cityAt = c => l2s(c.x, c.y);
   if (pickMode) {
-    const c = near(S.cities.filter(c => pickMode.set.has(c.id)), cityAt, d3 ? 32 : 26);
+    const c = near(S.cities.filter(c => pickMode.set.has(c.id)), cityAt, 26);
     if (c) { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(c.id); }
     return;
   }
-  const av = near(armyViews(), armyAt, d3 ? 22 : 18);
+  const av = near(armyViews(), armyAt, 18);
   if (av) { selArmy = selArmy === av.id ? null : av.id; if (selArmy) sel = null; if (follow != null && selArmy) follow = selArmy; sheetFor(); renderMap(); renderPanel(); renderIntel(); return; }
-  const c = near(S.cities, cityAt, d3 ? 28 : 22);
+  const c = near(S.cities, cityAt, 22);
   // 天下圖點空地：拉近進入該處的州郡圖
   if (!c && regionBlend(V.z, zMin()) < 0.5 && zhouAt(lx, ly)) { flyTo(lx, ly, zMin() * REGION_Z); return; }
   // 手機：州郡圖點空地顯示該格地形
@@ -1306,7 +1301,7 @@ async function endTurn() {
   if (ev) {
     sel = ev.city.id; selArmy = null; renderAll();
     const k = await choose(`事件：${ev.ev.title}`, `<div class="note">${esc(ev.ev.text(ev.city))}</div>`, ev.ev.choices.map(c => ({ label: c.label })));
-    ev.ev.choices[k].run(S, ev.city);
+    R.applyEvent(S, S.player, ev, k);
     R.log(S, `${ev.city.name}${ev.ev.title}：${ev.ev.choices[k].label}`);
   }
   for (const pr of aiProposals(S)) {
@@ -1549,38 +1544,96 @@ function openDiplomacy() {
 function truceEnd(turn) { const t = S.year * 12 + S.month + (turn - S.turn); return `${Math.floor(t / 12)} 年 ${t % 12 + 1} 月`; }
 
 // ---------- 存讀檔 ----------
-function saveSlot(slot, silent) {
-  try {
-    localStorage.setItem(`pxqx.${slot}`, JSON.stringify({ meta: { date: R.seasonName(S), fac: R.fac(S, S.player).name, at: Date.now() }, state: S }));
-    if (!silent) toast('已存檔');
-  } catch (e) { toast('存檔失敗：' + e.message); }
+let quotaWarned = false;   // 自動存檔失敗時，每次開啟遊戲只跳一次視窗
+function saveSlot(slot, auto) {
+  const r = SV.writeSlot(slot, S);
+  if (r.ok) { if (!auto) toast('已存檔'); return true; }
+  if (!r.quota) toast('存檔失敗：' + r.msg);
+  else if (auto && (quotaWarned || !$('modal').classList.contains('hidden'))) toast('儲存空間已滿，自動存檔失敗', 5000);
+  else { quotaWarned = true; openQuota(slot, auto); }
+  return false;
 }
-function slotMeta(slot) {
-  try { const d = JSON.parse(localStorage.getItem(`pxqx.${slot}`)); return d && d.meta; } catch { return null; }
+const slotName = s => (s === 'auto' ? '自動存檔' : '檔案 ' + s);
+const slotLabel = s => { const m = SV.slotMeta(s); return m ? `${esc(m.fac)}・${esc(m.date)}` : '（空）'; };
+
+// 儲存空間已滿：讓玩家匯出或刪除舊存檔後重試
+function openQuota(slot, auto) {
+  const used = SV.SLOTS.filter(s => SV.slotBytes(s));
+  openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>儲存空間已滿</h3>
+    <p>瀏覽器的儲存空間不足，「${slotName(slot)}」沒有存成功。請刪除不需要的存檔再重試，也可以先把進度匯出成備份檔。</p>
+    ${used.map(s => `<div class="row"><span>${slotName(s)}：${slotLabel(s)}（${Math.ceil(SV.slotBytes(s) / 1024)} KB）</span><button class="btn small" data-a="exps" data-s="${s}">匯出</button><button class="btn small danger" data-a="del" data-s="${s}">刪除</button></div>`).join('')}
+    <div class="foot"><button class="btn red" data-a="retry">重試存檔</button><button class="btn" data-a="expcur">匯出目前進度</button></div>`,
+  (a, el) => {
+    if (a === 'exps') exportSave(SV.readSlot(el.dataset.s));
+    if (a === 'expcur') exportSave(SV.pack(S));
+    if (a === 'del') {
+      const s = el.dataset.s;
+      choose(`刪除${slotName(s)}？`, `<p>${slotLabel(s)}，刪除後無法復原。</p>`, [{ label: '刪除', cls: 'danger' }], { closable: true })
+        .then(k => { if (k === 0) SV.removeSlot(s); openQuota(slot, auto); });
+    }
+    if (a === 'retry') { const r = SV.writeSlot(slot, S); if (r.ok) { closeModal(); toast('已存檔'); } else toast('儲存空間仍不足，請再刪除其他存檔'); }
+  });
+}
+
+function enterState(state, msg) {
+  S = state; sel = null; closeModal(); startGame(false); toast(msg);
 }
 function loadSlot(slot) {
-  try {
-    const d = JSON.parse(localStorage.getItem(`pxqx.${slot}`));
-    if (!d) { toast('沒有存檔'); return; }
-    if (!d.state.armies || (d.state.version || 0) < 6) { toast('舊版本的存檔無法在新版讀取'); return; }
-    S = d.state; sel = null; closeModal(); startGame(false); toast(`讀取：${d.meta.fac}・${d.meta.date}`);
-  } catch (e) { toast('讀檔失敗'); }
+  const d = SV.readSlot(slot);
+  if (!d) { toast('沒有存檔'); return; }
+  let state;
+  try { state = SV.migrate(d.state); } catch (e) { toast('讀檔失敗：' + e.message, 4000); return; }
+  const old = (d.state.version || 0) < SV.SAVE_VERSION;
+  enterState(state, `讀取：${d.meta ? `${d.meta.fac}・${d.meta.date}` : slotName(slot)}${old ? '（舊版存檔已升級）' : ''}`);
 }
-const slotLabel = s => { const m = slotMeta(s); return m ? `${m.fac}・${m.date}` : '（空）'; };
+
+// 匯出／匯入 JSON 備份
+function exportSave(data) {
+  if (!data || !data.state) { toast('沒有可匯出的存檔'); return; }
+  const url = URL.createObjectURL(new Blob([SV.exportText(data)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = SV.exportName(data.meta || { fac: '存檔', date: '' });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast('已匯出備份');
+}
+function importSave() {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.json,application/json';
+  inp.addEventListener('change', async () => {
+    const file = inp.files[0]; if (!file) return;
+    let state;
+    try { state = SV.importText(await file.text()); } catch (e) { toast('匯入失敗：' + e.message, 4000); return; }
+    if ($('screen-game').classList.contains('active')) {
+      const k = await choose('匯入備份？', '<p>目前尚未存檔的進度會遺失。</p>', [{ label: '匯入', cls: 'red' }], { closable: true });
+      if (k !== 0) return;
+    }
+    enterState(state, `已匯入：${R.fac(state, state.player).name}・${R.seasonName(state)}`);
+  });
+  inp.click();
+}
 
 function openLoadMenu() {
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>讀取存檔</h3>
-    ${['auto', 1, 2, 3].map(s => `<div class="row"><button class="btn" data-a="load" data-s="${s}" ${slotMeta(s) ? '' : 'disabled'}>${s === 'auto' ? '自動存檔' : '檔案 ' + s}</button><span>${slotLabel(s)}</span></div>`).join('')}`,
-  (a, el) => { if (a === 'load') loadSlot(el.dataset.s); });
+    ${SV.SLOTS.map(s => { const dis = SV.slotMeta(s) ? '' : 'disabled'; return `<div class="row"><button class="btn" data-a="load" data-s="${s}" ${dis}>${slotName(s)}</button><button class="btn small" data-a="exps" data-s="${s}" ${dis}>匯出</button><span>${slotLabel(s)}</span></div>`; }).join('')}
+    <div class="row"><button class="btn" data-a="import">匯入備份</button></div>`,
+  (a, el) => {
+    if (a === 'load') loadSlot(el.dataset.s);
+    if (a === 'exps') exportSave(SV.readSlot(el.dataset.s));
+    if (a === 'import') importSave();
+  });
 }
 
 function openMenu() {
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>選單</h3>
     <div class="sec">存檔</div>${[1, 2, 3].map(s => `<div class="row"><button class="btn" data-a="save" data-s="${s}">存到檔案 ${s}</button><span>${slotLabel(s)}</span></div>`).join('')}
+    <div class="sec">備份</div><div class="row"><button class="btn" data-a="export">匯出備份</button><button class="btn" data-a="import">匯入備份</button><span>JSON 檔，可換裝置或瀏覽器續玩</span></div>
     <div class="sec">其他</div><div class="row"><button class="btn" data-a="loadm">讀取存檔</button><button class="btn" data-a="help">玩法說明</button><button class="btn danger" data-a="title">回到標題</button></div>`,
   (a, el) => {
-    if (a === 'save') { saveSlot(el.dataset.s); openMenu(); }
+    if (a === 'save' && saveSlot(el.dataset.s)) openMenu();
     if (a === 'loadm') openLoadMenu();
+    if (a === 'export') exportSave(SV.pack(S));
+    if (a === 'import') importSave();
     if (a === 'help') openHelp();
     if (a === 'title') { closeModal(); choose('回到標題？', '<p>尚未存檔的進度會遺失（自動存檔保留到上個月）。</p>', [{ label: '回到標題', cls: 'danger' }], { closable: true }).then(k => { if (k === 0) initTitle(); }); }
   });
@@ -1626,7 +1679,7 @@ function openHelp() {
 }
 
 // 測試用：網址加上 ?debug 時開放內部狀態
-if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, M3, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; } };
+if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; } };
 
 // 手機：點日期展開／收合本年時間軸
 $('tb-date').addEventListener('click', () => { document.body.classList.toggle('tl-on'); });

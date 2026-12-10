@@ -2,7 +2,7 @@
 import { ALL_FACTIONS as FACTIONS, CITIES, EDGES } from './data.js';
 import { MAP_W, MAP_H, hash, smooth, isSea, riverPaths, LAKES, COAST, elevation } from './geo.js';
 import { facColor, facDark } from './art.js';
-import { drawTerrain, drawZhouNames, ZHOU_LABEL } from './terramap.js';
+import { drawTerrain, drawZhouNames, ownerVersion, terrainVersion } from './terramap.js';
 
 export const MK = 4;                      // 底圖倍率：1920×1200
 const W = MAP_W * MK, H = MAP_H * MK;
@@ -18,11 +18,38 @@ export function clampView(v, cw, ch) {
   return v;
 }
 
-// ---------- 主繪製 ----------
-// opts: { selected, targets:[ids], routes:[[a,b]], armies:[{id,x,y,fid,name,troops,sel,path:[[x,y]...]}], pick:Set(ids) }
-export function drawInkMap(ctx, s, view, opts = {}) {
-  const cw = ctx.canvas.width, ch = ctx.canvas.height, dpr = opts.dpr || 1;
-  const z = view.z * dpr, bl = opts.blend || 0;
+// ---------- 靜態層 ----------
+// 底圖、季節色、州界、勢力淡染、六角細節、道路、州名：烘焙成一張與畫布同大的離屏 canvas，
+// 只有視野、季節、勢力歸屬、聚焦的州或素材改變時才重烘。
+// 鏡頭移動中每幀視野都不同，直接畫到主畫布；停下來的下一幀才烘焙，不做白工。
+const stat = { cv: null, key: '', last: '' };
+let sprVer = 0, fontVer = 0;
+if (typeof document !== 'undefined' && document.fonts) document.fonts.addEventListener('loadingdone', () => { fontVer++; });
+// 圖片素材版本（給介面層判斷是否需要重畫）
+export const mapAssetVersion = () => terrainVersion() + sprVer + fontVer;
+
+function staticKey(ctx, s, view, bl, opts) {
+  return [ctx.canvas.width, ctx.canvas.height, view.x, view.y, view.z, bl, s.season, opts.zhou || '', terrainVersion(), fontVer,
+    opts.routes ? JSON.stringify(opts.routes) : '', ownerVersion(s)].join('|');
+}
+function drawStaticLayer(ctx, s, view, z, bl, opts) {
+  const key = staticKey(ctx, s, view, bl, opts);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  if (key !== stat.key && key === stat.last) {
+    const { width, height } = ctx.canvas;
+    if (!stat.cv) stat.cv = document.createElement('canvas');
+    if (stat.cv.width !== width || stat.cv.height !== height) { stat.cv.width = width; stat.cv.height = height; }
+    paintStatic(stat.cv.getContext('2d', { alpha: false }), s, view, z, bl, opts);
+    stat.key = key;
+  }
+  stat.last = key;
+  if (key === stat.key) ctx.drawImage(stat.cv, 0, 0);
+  else paintStatic(ctx, s, view, z, bl, opts);
+  ctx.setTransform(z, 0, 0, z, -view.x * z, -view.y * z);
+  ctx.lineCap = 'round';
+}
+function paintStatic(ctx, s, view, z, bl, opts) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = true;
   drawTerrain(ctx, s, view, z, bl);
@@ -46,6 +73,15 @@ export function drawInkMap(ctx, s, view, opts = {}) {
   }
   ctx.setLineDash([]);
   drawZhouNames(ctx, z, bl, opts.zhou);
+}
+
+// ---------- 主繪製 ----------
+// opts: { selected, targets:[ids], routes:[[a,b]], armies:[{id,x,y,fid,name,troops,sel,path:[[x,y]...]}], pick:Set(ids) }
+export function drawInkMap(ctx, s, view, opts = {}) {
+  const cw = ctx.canvas.width, ch = ctx.canvas.height, dpr = opts.dpr || 1;
+  const z = view.z * dpr, bl = opts.blend || 0;
+  drawStaticLayer(ctx, s, view, z, bl, opts);
+  const px = 1 / z;                       // 一個螢幕像素的邏輯長度
   const now = opts.t || 0;
   // 據點
   const sorted = [...s.cities].sort((a, b) => a.y - b.y);
@@ -222,16 +258,36 @@ const SPR = {}, SPR_LIST = ['city-L1', 'city-L2', 'city-M1', 'city-M2', 'city-S1
 for (const n of SPR_LIST) {
   if (typeof Image === 'undefined') break;
   const im = new Image();
-  im.onload = () => { SPR[n] = im; };
+  im.onload = () => { SPR[n] = im; sprVer++; };
   im.src = new URL(`../img/sprites/${n}.webp`, import.meta.url).href;
 }
 const pickSpr = (base, n, id) => SPR[`${base}${1 + (id % n)}`] || SPR[`${base}1`];
-// 以寬度 w（節點座標）畫圖示，底部中心在 (0, by)
-function sprite(c, im, w, by, flip = false) {
+// 帶陰影的圖示快取：shadowBlur 很貴，同一尺寸只算一次
+const SH_PAD = 14, shCache = new Map();
+function shadowed(im, w, h, flip) {
+  const key = `${im.src}|${w}|${h}|${flip ? 1 : 0}`;
+  let e = shCache.get(key);
+  if (e) return e;
+  if (shCache.size >= 64) shCache.clear();   // 縮放時尺寸一直變，滿了就重來
+  const cv = document.createElement('canvas'); cv.width = w + SH_PAD * 2; cv.height = h + SH_PAD * 2;
+  const x = cv.getContext('2d');
+  x.shadowColor = 'rgba(0,0,0,.5)'; x.shadowBlur = 8; x.shadowOffsetY = 3;
+  if (flip) { x.translate(cv.width, 0); x.scale(-1, 1); }
+  x.drawImage(im, SH_PAD, SH_PAD, w, h);
+  e = { cv, w, h };
+  shCache.set(key, e);
+  return e;
+}
+// 以寬度 w（節點座標）畫圖示，底部中心在 (0, by)。據點對齊整數像素以保持銳利；部隊會移動（smooth），用小數位置避免跳動
+function sprite(c, im, w, by, flip = false, smooth = false) {
   const h = w * im.height / im.width;
-  c.save(); c.shadowColor = 'rgba(0,0,0,.5)'; c.shadowBlur = 8; c.shadowOffsetY = 3;
-  if (flip) c.scale(-1, 1);
-  c.drawImage(im, -w / 2, by - h, w, h); c.restore();
+  const m = c.getTransform(), dw = w * m.a, dh = h * m.d;
+  const sc = shadowed(im, Math.max(1, Math.round(dw)), Math.max(1, Math.round(dh)), flip);
+  const ox = m.e, oy = m.f + (by - h) * m.d;
+  c.save();
+  if (smooth) c.setTransform(dw / sc.w, 0, 0, dh / sc.h, ox - dw / 2, oy);
+  else c.setTransform(1, 0, 0, 1, Math.round(ox - dw / 2), Math.round(oy));
+  c.drawImage(sc.cv, -SH_PAD, -SH_PAD); c.restore();
   return h;
 }
 // 據點圖示：以螢幕像素為單位、原點在據點中心（呼叫端已 translate/scale）
@@ -344,7 +400,7 @@ function drawArmySprite(c, a, sp, now, col, dk) {
   const flip = a.water ? !faceRight : faceRight;
   const bob = a.moving ? Math.abs(Math.sin(now / 180 + a.id)) * 0.25 : 0;
   c.save(); c.translate(x, y + 2.4 - bob);
-  sprite(c, sp, 20, 0, flip);
+  sprite(c, sp, 20, 0, flip, true);
   c.restore();
   // 大旗插在部隊中央後方
   const fx = x + (faceRight ? -2.2 : 2.2), top = y - 16;
@@ -426,80 +482,4 @@ export function drawInkTitle(ctx, t = 0) {
     const x = bx + i * 18, y = by + Math.abs(i - 2) * 8, f = Math.sin(t / 180 + i) * 3;
     ctx.beginPath(); ctx.moveTo(x - 6, y - 2 + f); ctx.quadraticCurveTo(x - 2, y - 3, x, y); ctx.quadraticCurveTo(x + 2, y - 3, x + 6, y - 2 + f); ctx.stroke();
   }
-}
-
-// ---------- 3D 模式的疊層：州名、路線、戰火、天候畫在透明畫布上，位置由 3D 鏡頭投影 ----------
-// M：map3d 模組（project、pitchSin）
-export function drawOverlay(ctx, s, view, opts, M) {
-  const cw = ctx.canvas.width, ch = ctx.canvas.height, dpr = opts.dpr || 1, z = view.z * dpr, bl = opts.blend || 0, now = opts.t || 0;
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cw, ch);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineCap = ctx.lineJoin = 'round';
-  const ps = M.pitchSin(), W = cw / dpr, H = ch / dpr;
-  const P = (x, y, up = 0.15) => M.project(x, y, up);
-  // 沿地表取樣的折線
-  const trace = pts => {
-    ctx.beginPath(); let first = true;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [ax, ay] = pts[i], [bx, by] = pts[i + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
-      for (let k = first ? 0 : 1; k <= n; k++) { const [sx, sy] = P(ax + (bx - ax) * k / n, ay + (by - ay) * k / n); if (first) { ctx.moveTo(sx, sy); first = false; } else ctx.lineTo(sx, sy); }
-    }
-  };
-  if (bl < 1) {
-    ctx.save(); ctx.globalAlpha = 1 - bl; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    for (const [name, [x, y]] of Object.entries(ZHOU_LABEL)) {
-      const [sx, sy] = P(x, y, 0); if (sx < -80 || sy < -40 || sx > W + 80 || sy > H + 40) continue;
-      const on = name === opts.zhou, fs = on ? 30 : 26;
-      ctx.font = `900 ${fs}px "Noto Serif TC", "Songti TC", serif`;
-      const t = name.split('').join(' ');
-      ctx.lineWidth = fs * 0.2; ctx.strokeStyle = 'rgba(20,14,8,.6)'; ctx.strokeText(t, sx, sy);
-      ctx.fillStyle = on ? '#ffe2a0' : 'rgba(250,238,210,.92)'; ctx.fillText(t, sx, sy);
-    }
-    ctx.restore();
-  }
-  if (opts.night) for (const n of s.cities) {
-    const [sx, sy] = P(n.x, n.y, 0.6), r = (n.kind === 'city' ? 26 : 16) * (0.7 + bl * 0.6);
-    const fl = 0.85 + Math.sin(now / 180 + n.id * 1.7) * 0.1;
-    const rg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-    rg.addColorStop(0, `rgba(255,190,90,${0.5 * fl})`); rg.addColorStop(1, 'rgba(200,90,20,0)');
-    ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(sx, sy, r, 0, 7); ctx.fill();
-  }
-  if (opts.pick) for (const c of s.cities) if (opts.pick.has(c.id)) {
-    const [sx, sy] = P(c.x, c.y), r = 30 + Math.sin(now / 300 + c.id) * 2;
-    ctx.fillStyle = 'rgba(226,60,40,.2)'; ctx.beginPath(); ctx.ellipse(sx, sy, r, r * ps, 0, 0, 7); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,120,90,.95)'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
-  }
-  for (const a of opts.armies || []) if (a.path && a.path.length >= 2) {
-    const col = a.mine ? [255, 138, 60] : a.threat ? [226, 52, 36] : hexRgb(facColor(a.fid));
-    const al = a.sel || a.mine || a.threat ? 1 : 0.5;
-    if (a.terr) {
-      for (const sg of a.terr) {
-        if (sg.cross) continue;
-        trace([[sg.x1, sg.y1], [sg.x2, sg.y2]]);
-        ctx.strokeStyle = 'rgba(250,244,228,.9)'; ctx.lineWidth = 8; ctx.stroke();
-        ctx.strokeStyle = TERRAIN_COLOR[sg.t] || '#6f8f4e'; ctx.lineWidth = 5; ctx.stroke();
-      }
-      for (const sg of a.terr) if (sg.cross) {
-        const [sx, sy] = P(sg.x1, sg.y1);
-        ctx.fillStyle = sg.cross.ford ? 'rgba(60,110,160,.95)' : 'rgba(30,60,110,.95)'; ctx.strokeStyle = '#f6eed8'; ctx.lineWidth = 1.2;
-        ctx.beginPath(); ctx.arc(sx, sy, sg.cross.ford ? 4 : 5.5, 0, 7); ctx.fill(); ctx.stroke();
-      }
-    }
-    trace(a.path); ctx.strokeStyle = `rgba(${col},${0.28 * al})`; ctx.lineWidth = a.sel ? 9 : 6; ctx.stroke();
-    trace(a.path); ctx.strokeStyle = `rgba(${col},${0.9 * al})`; ctx.lineWidth = a.sel ? 2.6 : 1.8; ctx.stroke();
-    trace(a.path); ctx.setLineDash([4, 8]); ctx.lineDashOffset = -now * 0.02;
-    ctx.strokeStyle = `rgba(255,238,195,${0.95 * al})`; ctx.lineWidth = a.sel ? 2 : 1.3; ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;
-    const [ex, ey] = P(...a.path[a.path.length - 1]), ph = (now / 1100 + a.id * 0.37) % 1;
-    ctx.strokeStyle = `rgba(${col},${(1 - ph) * al})`; ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.ellipse(ex, ey, 8 + ph * 20, (8 + ph * 20) * ps, 0, 0, 7); ctx.stroke();
-  }
-  for (const a of opts.armies || []) if (a.threat) {
-    const [sx, sy] = P(a.x, a.y), ph = (now / 700) % 1;
-    ctx.strokeStyle = `rgba(226,52,36,${0.9 * (1 - ph)})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(sx, sy, 14 + ph * 16, (14 + ph * 16) * ps, 0, 0, 7); ctx.stroke();
-  }
-  const ak = 2.8 + 1.4 * bl;
-  for (const f of opts.fx || []) { const [sx, sy] = P(f.x, f.y, 0.4); ctx.save(); ctx.translate(sx, sy); ctx.scale(ak, ak); ctx.translate(-f.x, -f.y); drawFx(ctx, f, now); ctx.restore(); }
-  ctx.setTransform(z, 0, 0, z, -view.x * z, -view.y * z);
-  WS = Math.min(1, 2.7 * dpr / z);
-  drawMist(ctx, view, cw / z, ch / z, now, opts.night);
-  drawWeather(ctx, view, cw / z, ch / z, now, s.season, opts.night);
 }

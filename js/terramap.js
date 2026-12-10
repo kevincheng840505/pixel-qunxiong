@@ -1,6 +1,6 @@
 // 地形地圖：寫實地貌浮雕底圖、天下圖（州界、勢力）與州郡圖（六角地形、勢力格）。
 // 底圖由 tools/gen_map.cjs 預先算好存成 img/map/relief.webp；讀不到時才在瀏覽器裡現算。
-import { ALL_FACTIONS as FACTIONS, CITIES, MAP_W, MAP_H } from './data.js';
+import { CITIES, MAP_W, MAP_H } from './data.js';
 import { elevation, fbm, smooth, hash, isSea, riverPaths, LAKES } from './geo.js';
 import { BIOME, biomeAt, zhouAt, ZHOU_NAMES, zhouOfCity, hexes, hexCenter, HEX_R, HEX_W, HEX_H, HEX_COLS, HEX_ROWS, hexAt } from './region.js';
 import { facColor } from './art.js';
@@ -82,14 +82,17 @@ export function renderRelief(w, h, step = 1) {
   return out;
 }
 
+// 底圖素材版本：圖片載入或細節層重建時加一，讓靜態層快取知道要重烘
+let assetVer = 0;
+export const terrainVersion = () => assetVer;
 let relief = null, reliefLoading = false;
 function reliefImage() {
   if (relief) return relief;
   if (!reliefLoading) {
     reliefLoading = true;
     const img = new Image();
-    img.onload = () => { relief = img; };
-    img.onerror = () => { relief = renderRelief(RW / 2, RH / 2, 1); };
+    img.onload = () => { relief = img; assetVer++; };
+    img.onerror = () => { relief = renderRelief(RW / 2, RH / 2, 1); assetVer++; };
     img.src = new URL('../img/map/relief.webp', import.meta.url).href;
   }
   return null;
@@ -101,7 +104,7 @@ function paintedImage() {
   if (painted || paintedLoading || typeof Image === 'undefined') return painted;
   paintedLoading = true;
   const img = new Image();
-  img.onload = () => { painted = img; };
+  img.onload = () => { painted = img; assetVer++; };
   img.src = new URL('../img/map/painted.webp', import.meta.url).href;
   return null;
 }
@@ -139,37 +142,77 @@ export const ZHOU_LABEL = (() => {
 })();
 
 // ---------- 天下圖：勢力淡染 ----------
-const ownerKey = s => s.cities.map(c => c.owner || '-').join(',');
-const nearestCity = (s, x, y, max) => {
-  let bd = max * max, bc = null;
-  for (const c of s.cities) { if (c.kind === 'port') continue; const d = (c.x - x) ** 2 + (c.y - y) ** 2; if (d < bd) { bd = d; bc = c; } }
-  return bc;
-};
-const wTint = { key: '', cv: null };
+// 勢力歸屬版本：任何據點易主（或換了一局）就加一，供各層快取比對
+const owners = { list: [], ver: 0 };
+export function ownerVersion(s) {
+  let diff = owners.list.length !== s.cities.length;
+  owners.list.length = s.cities.length;
+  for (let i = 0; i < s.cities.length; i++) { const o = s.cities[i].owner || null; if (owners.list[i] !== o) { owners.list[i] = o; diff = true; } }
+  if (diff) owners.ver++;
+  return owners.ver;
+}
+// 每格最近的據點是固定的（港口不算），只算一次；回傳據點索引，-1 表示太遠
+const TOWNS = CITIES.map((c, i) => ({ x: c.x, y: c.y, i })).filter(t => CITIES[t.i].kind !== 'port');
+function nearestTown(x, y, max) {
+  let bd = max * max, bi = -1;
+  for (const t of TOWNS) { const d = (t.x - x) ** 2 + (t.y - y) ** 2; if (d < bd) { bd = d; bi = t.i; } }
+  return bi;
+}
+// near：每格的據點索引；cells：每個據點的 Voronoi 區域（格子清單）
+function voronoi(n, at) {
+  const near = new Int16Array(n).fill(-1), cells = CITIES.map(() => []);
+  for (let i = 0; i < n; i++) { const c = at(i); if (c >= 0) { near[i] = c; cells[c].push(i); } }
+  return { near, cells };
+}
+// 與上次相比歸屬改變的據點索引，並更新記錄
+function changedTowns(prev, s) {
+  const out = [];
+  for (let i = 0; i < CITIES.length; i++) { const o = (s.cities[i] && s.cities[i].owner) || null; if (prev[i] !== o) { prev[i] = o; out.push(i); } }
+  return out;
+}
+
+const wTint = { ver: -1, cv: null, vor: null, own: null, fill: null, img: null, prev: new Array(CITIES.length).fill(null) };
 export function worldTint(s) {
-  const key = ownerKey(s);
-  if (wTint.key === key) return wTint.cv;
-  const gw = MAP_W, gh = MAP_H, ids = FACTIONS.map(f => f.id);
-  const own = new Int8Array(gw * gh).fill(-1);
-  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
-    if (isSea(x + 0.5, y + 0.5)) continue;
-    const c = nearestCity(s, x + 0.5, y + 0.5, 30);
-    if (c && c.owner) own[y * gw + x] = ids.indexOf(c.owner);
+  const ver = ownerVersion(s), T = wTint, gw = MAP_W, gh = MAP_H;
+  if (T.ver === ver) return T.cv;
+  T.ver = ver;
+  let x0 = gw, y0 = gh, x1 = -1, y1 = -1;
+  if (!T.cv) {
+    T.vor = voronoi(gw * gh, i => { const x = i % gw + 0.5, y = (i / gw | 0) + 0.5; return isSea(x, y) ? -1 : nearestTown(x, y, 30); });
+    T.own = new Array(gw * gh).fill(null);
+    T.fill = document.createElement('canvas'); T.fill.width = gw; T.fill.height = gh;
+    T.img = T.fill.getContext('2d').createImageData(gw, gh);
+    T.cv = document.createElement('canvas'); T.cv.width = RW; T.cv.height = RH;
   }
-  const fill = document.createElement('canvas'); fill.width = gw; fill.height = gh;
-  const fc = fill.getContext('2d'), img = fc.createImageData(gw, gh);
-  for (let i = 0; i < gw * gh; i++) {
-    const o = own[i]; if (o < 0) continue;
-    const col = facColor(ids[o]).match(/\w\w/g).map(h => parseInt(h, 16));
-    const edge = [1, -1, gw, -gw].some(d => own[i + d] !== o);
-    img.data[i * 4] = col[0]; img.data[i * 4 + 1] = col[1]; img.data[i * 4 + 2] = col[2]; img.data[i * 4 + 3] = edge ? 190 : 52;
+  // 只重算易主據點的 Voronoi 區域；邊界顏色受鄰格影響，所以外擴一格
+  const towns = changedTowns(T.prev, s), dirty = [];
+  for (const c of towns) for (const i of T.vor.cells[c]) {
+    T.own[i] = T.prev[c]; dirty.push(i);
+    const x = i % gw, y = i / gw | 0;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
   }
-  fc.putImageData(img, 0, 0);
-  const cv = wTint.cv || document.createElement('canvas'); cv.width = RW; cv.height = RH;
-  const c = cv.getContext('2d'); c.clearRect(0, 0, RW, RH);
-  c.imageSmoothingEnabled = true; c.filter = 'blur(2px)'; c.drawImage(fill, 0, 0, RW, RH); c.filter = 'none';
-  wTint.key = key; wTint.cv = cv;
-  return cv;
+  if (!dirty.length) return T.cv;
+  const rgb = {}, d = T.img.data, nb = [1, -1, gw, -gw];
+  const paint = i => {
+    if (i < 0 || i >= gw * gh) return;
+    const o = T.own[i], k = i * 4;
+    if (!o) { d[k + 3] = 0; return; }
+    const col = rgb[o] = rgb[o] || facColor(o).match(/\w\w/g).map(h => parseInt(h, 16));
+    d[k] = col[0]; d[k + 1] = col[1]; d[k + 2] = col[2]; d[k + 3] = nb.some(e => T.own[i + e] !== o) ? 190 : 52;
+  };
+  for (const i of dirty) { paint(i); for (const e of nb) paint(i + e); }
+  const fc = T.fill.getContext('2d');
+  fc.putImageData(T.img, 0, 0);
+  // 放大貼上：只清除並重畫受影響的矩形（模糊半徑需要的來源再多留幾格）
+  const box = p => { const a = Math.max(0, x0 - p), b = Math.max(0, y0 - p); return [a, b, Math.min(gw, x1 + 1 + p) - a, Math.min(gh, y1 + 1 + p) - b]; };
+  const c = T.cv.getContext('2d'), [cx, cy, cw, ch] = box(4).map(v => v * RK), src = box(10);
+  c.save();
+  c.beginPath(); c.rect(cx, cy, cw, ch); c.clip();
+  c.clearRect(cx, cy, cw, ch);
+  c.imageSmoothingEnabled = true; c.filter = 'blur(2px)';
+  c.drawImage(T.fill, ...src, ...src.map(v => v * RK));
+  c.restore();
+  return T.cv;
 }
 
 // ---------- 州郡圖：六角地形細節（樹、山、丘、蘆葦、格線） ----------
@@ -240,26 +283,46 @@ function detailLayer(season) {
   if (detail && detailSeason === season) return detail;
   if (!detailPending) {
     detailPending = true;
-    const run = () => { buildDetail(season); detailPending = false; };
+    const run = () => { buildDetail(season); detailPending = false; assetVer++; };
     (window.requestIdleCallback || (f => setTimeout(f, 30)))(run);
   }
   return detail;   // 季節更換時先用舊的
 }
 
 // ---------- 州郡圖：勢力格 ----------
-const hTint = { key: '', cv: null, own: null };
+const hTint = { ver: -1, cv: null, own: null, prev: new Array(CITIES.length).fill(null) };
+let hexVor = null;
+const hexTowns = () => hexVor || (hexVor = voronoi(hexes().length, i => { const h = hexes()[i]; return h.b === 'sea' || h.b === 'lake' ? -1 : nearestTown(h.x, h.y, 26); }));
 function hexOwners(s) {
-  const key = ownerKey(s);
-  if (hTint.key === key) return hTint;
-  const H = hexes(), own = new Array(H.length).fill(null);
-  for (let i = 0; i < H.length; i++) { const h = H[i]; if (h.b === 'sea' || h.b === 'lake') continue; const c = nearestCity(s, h.x, h.y, 26); own[i] = c ? c.owner : null; }
-  const cv = hTint.cv || document.createElement('canvas'); cv.width = RW; cv.height = RH;
-  const c = cv.getContext('2d'); c.clearRect(0, 0, RW, RH);
+  const ver = ownerVersion(s), T = hTint;
+  if (T.ver === ver) return T;
+  T.ver = ver;
+  const H = hexes(), { cells } = hexTowns();
+  if (!T.cv) {
+    T.own = new Array(H.length).fill(null);
+    T.cv = document.createElement('canvas'); T.cv.width = RW; T.cv.height = RH;
+  }
+  const own = T.own;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const t of changedTowns(T.prev, s)) for (const i of cells[t]) {
+    own[i] = T.prev[t];
+    const h = H[i];
+    if (h.x < x0) x0 = h.x; if (h.x > x1) x1 = h.x; if (h.y < y0) y0 = h.y; if (h.y > y1) y1 = h.y;
+  }
+  if (x1 < x0) return T;
+  // 只重畫受影響的矩形：外擴兩格（鄰格的邊線會跟著變），對齊整數像素後裁切
+  const pad = HEX_R * 4;
+  x0 = Math.max(0, Math.floor(x0 - pad)); y0 = Math.max(0, Math.floor(y0 - pad)); x1 = Math.ceil(x1 + pad); y1 = Math.ceil(y1 + pad);
+  const c = T.cv.getContext('2d');
   c.save(); c.scale(RK, RK);
+  c.beginPath(); c.rect(x0, y0, x1 - x0, y1 - y0); c.clip();
+  c.clearRect(x0, y0, x1 - x0, y1 - y0);
   const fills = {}, edges = {};
   for (let i = 0; i < H.length; i++) {
     const o = own[i]; if (!o) continue;
-    const h = H[i], f = fills[o] = fills[o] || new Path2D(), e = edges[o] = edges[o] || new Path2D();
+    const h = H[i];
+    if (h.x < x0 - pad || h.x > x1 + pad || h.y < y0 - pad || h.y > y1 + pad) continue;
+    const f = fills[o] = fills[o] || new Path2D(), e = edges[o] = edges[o] || new Path2D();
     f.moveTo(h.x + HEX_R * Math.cos(Math.PI / 6), h.y + HEX_R * Math.sin(Math.PI / 6));
     for (let k = 1; k < 6; k++) f.lineTo(h.x + HEX_R * Math.cos(Math.PI / 6 + k * Math.PI / 3), h.y + HEX_R * Math.sin(Math.PI / 6 + k * Math.PI / 3));
     f.closePath();
@@ -277,10 +340,10 @@ function hexOwners(s) {
     c.strokeStyle = facColor(o); c.globalAlpha = 0.9; c.lineWidth = 0.32; c.stroke(edges[o]); c.globalAlpha = 1;
   }
   c.restore();
-  Object.assign(hTint, { key, cv, own });
-  return hTint;
+  return T;
 }
-export const hexOwnerAt = (s, q, r) => { const t = hexOwners(s); return t.own[r * HEX_COLS + q] || null; };
+// 直接由最近據點查現任歸屬，不必重建圖層
+export const hexOwnerAt = (s, q, r) => { const i = hexTowns().near[r * HEX_COLS + q]; return (i >= 0 && s.cities[i] && s.cities[i].owner) || null; };
 
 // ---------- 季節色調 ----------
 export const SEASON_WASH = ['rgba(150,200,120,.06)', 'rgba(60,140,60,.05)', 'rgba(210,150,50,.12)', 'rgba(225,232,240,.22)'];
@@ -292,7 +355,7 @@ export function regionBlend(z, zMin) {
 }
 
 // 主繪製：畫底圖與兩層地圖的疊層；呼叫前 ctx 為螢幕座標
-export function drawTerrain(ctx, s, view, z, blend, noBorder = false) {
+export function drawTerrain(ctx, s, view, z, blend) {
   const cw = ctx.canvas.width, ch = ctx.canvas.height;
   const sw = cw / z, sh = ch / z;
   ctx.fillStyle = '#1d3644'; ctx.fillRect(0, 0, cw, ch);
@@ -303,10 +366,8 @@ export function drawTerrain(ctx, s, view, z, blend, noBorder = false) {
   if (blend < 1) {
     ctx.globalAlpha = 1 - blend;
     ctx.drawImage(worldTint(s), ...src(null, RK));
-    if (!noBorder) {
-      if (!zhouLayer) buildZhou();
-      ctx.drawImage(zhouLayer, ...src(null, RK));
-    }
+    if (!zhouLayer) buildZhou();
+    ctx.drawImage(zhouLayer, ...src(null, RK));
     ctx.globalAlpha = 1;
   }
   if (blend > 0) {
@@ -337,7 +398,7 @@ export function drawZhouNames(ctx, z, blend, focus) {
 // 小地圖：圓形鏡面內嵌整張地圖（以對角線內切），外圈深色鋼框刻四方與刻度。
 // 鏡面座標換算：minimapLayout(w, h) 給出地圖在畫布上的縮放與位移，點擊也用同一套。
 let mmPaint = null, mmFrame = null;
-if (typeof Image !== 'undefined') { const im = new Image(); im.onload = () => { mmPaint = im; }; im.src = 'img/map/shanshui.webp'; }
+if (typeof Image !== 'undefined') { const im = new Image(); im.onload = () => { mmPaint = im; assetVer++; }; im.src = 'img/map/shanshui.webp'; }
 export function minimapLayout(w, h) {
   const R = Math.min(w, h) / 2, face = R * 0.8, k = face * 2 * 0.97 / Math.hypot(MAP_W, MAP_H);
   return { cx: w / 2, cy: h / 2, R, face, k, ox: w / 2 - MAP_W * k / 2, oy: h / 2 - MAP_H * k / 2 };
@@ -422,5 +483,6 @@ export function hexHere(s, x, y) {
   const qr = hexAt(x, y); if (!qr) return null;
   const [q, r] = qr; if (q < 0 || r < 0 || q >= HEX_COLS || r >= HEX_ROWS) return null;
   const h = hexes()[r * HEX_COLS + q];
-  return { ...h, zhou: zhouAt(h.x, h.y), owner: hexOwnerAt(s, q, r), center: hexCenter(q, r) };
+  if (h.zhou === undefined) h.zhou = zhouAt(h.x, h.y);   // 州界固定，算一次就好
+  return { ...h, owner: hexOwnerAt(s, q, r), center: hexCenter(q, r) };
 }
