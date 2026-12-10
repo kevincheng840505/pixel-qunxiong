@@ -281,16 +281,37 @@ export const DUEL_HEAVY = 'heavy';
 export const QI_MAX = 100, QI_DEF = 40, QI_ATK_WIN = 35;
 const HEAVY_MULT = 2;
 
+// 出招傾向：猛將好攻、謀士好奇、勇謀都不突出者謹慎好守，天賦再加成。
+// 基礎值 攻 15／守 20／奇 28：守能集氣最划算，所以奇（剋守且不給氣）底子較高，免得一味死守就必勝。
+// 最愛的一招最多占 45%，讀得出但不保證。
+const DUEL_TRAIT = {
+  突擊: { atk: 15 }, 神射: { trick: 10 }, 鬼謀: { trick: 20 }, 水戰: { trick: 8 },
+  鐵壁: { def: 15 }, 善守: { def: 20 }, 仁德: { def: 10 }, 勸農: { def: 10 }, 理財: { def: 10 },
+};
+export function duelTendency(g) {
+  const w = {
+    atk: 15 + Math.max(0, g.str - 50) * 0.6,
+    def: 20 + Math.max(0, 100 - Math.max(g.str, g.int)) * 0.6,
+    trick: 28 + Math.max(0, g.int - 50) * 0.6,
+  };
+  for (const [k, v] of Object.entries(DUEL_TRAIT[g.trait] || {})) w[k] += v;
+  const top = byWeight(w)[0];
+  w[top] = Math.min(w[top], (w.atk + w.def + w.trick - w[top]) * 9 / 11); // 占比上限 45%
+  return w;
+}
+const byWeight = w => Object.keys(w).sort((x, y) => w[y] - w[x]);
+
 export function createDuel(s, a, d) {
-  // 對手的傾向：勇越高越愛進攻，謀越高越愛奇招
-  const w = { atk: 30 + d.str / 3, def: 30 + (100 - d.str) / 4, trick: 20 + d.int / 3 };
-  return { a, d, hpA: 100, hpD: 100, qiA: 0, qiD: 0, round: 0, w, last: null, over: false, winner: null };
+  return { a, d, hpA: 100, hpD: 100, qiA: 0, qiD: 0, round: 0, wA: duelTendency(a), wD: duelTendency(d), last: null, over: false, winner: null };
 }
 
+// 看穿對手（比謀）：謀高 5 以上，看出最可能的下一招（含氣滿重擊）；差距不到 5 只看得出最少用的一招；謀低 5 以上看不出來。
 export function duelHint(s, duel) {
-  if (duel.a.str < duel.d.str - 5) return null;
-  const k = Object.keys(duel.w).sort((x, y) => duel.w[y] - duel.w[x])[0];
-  return `你看穿了${duel.d.name}的架勢，他似乎想要「${DUEL_MOVES[k]}」。`;
+  const gap = duel.a.int - duel.d.int, order = byWeight(duel.wD);
+  if (gap <= -5) return null;
+  if (gap < 5) return `${duel.d.name}虛實難辨，只覺他不太會出「${DUEL_MOVES[order[2]]}」。`;
+  if (duel.qiD >= QI_MAX) return `你看穿了${duel.d.name}的架勢：他氣力已滿，將使出「重擊」！`;
+  return `你看穿了${duel.d.name}的架勢：他最可能出「${DUEL_MOVES[order[0]]}」。`;
 }
 
 function weighted(s, w) {
@@ -304,7 +325,7 @@ function weighted(s, w) {
 const duelAiMove = (s, qi, w) => qi >= QI_MAX ? DUEL_HEAVY : weighted(s, w);
 
 // theirs 預設由 AI 決定。氣力未滿不能重擊，該次出招無效（不算一合）。
-export function duelRound(s, duel, mine, theirs = duelAiMove(s, duel.qiD, duel.w)) {
+export function duelRound(s, duel, mine, theirs = duelAiMove(s, duel.qiD, duel.wD)) {
   if (mine === DUEL_HEAVY && duel.qiA < QI_MAX) return duel;
   duel.round++;
   let txt;
@@ -343,7 +364,7 @@ export function duelRound(s, duel, mine, theirs = duelAiMove(s, duel.qiD, duel.w
 // 自動單挑（AI 對 AI 或略過時）
 export function autoDuel(s, a, d) {
   const duel = createDuel(s, a, d);
-  while (!duel.over) duelRound(s, duel, duelAiMove(s, duel.qiA, { atk: 33, def: 33, trick: 33 }));
+  while (!duel.over) duelRound(s, duel, duelAiMove(s, duel.qiA, duel.wA));
   return duel;
 }
 
