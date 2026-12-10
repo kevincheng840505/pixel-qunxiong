@@ -3,7 +3,7 @@ import * as R from './rules.js';
 import * as B from './battle.js';
 import * as T from './tactics.js';
 import { runTactical } from './battleui.js';
-import { drawInkMap, drawInkTitle, clampView, drawOverlay } from './inkmap.js';
+import { drawInkMap, drawInkTitle, clampView, drawOverlay, nodeScale } from './inkmap.js';
 import * as M3 from './map3d.js';
 import { regionBlend, drawMinimap, minimapToMap, hexHere } from './terramap.js';
 import { zhouAt, zhouOfCity, BIOME } from './region.js';
@@ -245,8 +245,9 @@ const zMin = () => Math.max(CW / MAP_W, CH / MAP_H);
 // 3D 模式：以 WebGL 畫地圖；不支援時退回 2D
 let use3d = null, last3d = null;
 const is3d = () => {
-  if (use3d === null) { use3d = M3.init($('map3d')); if (use3d) M3.whenBuilt(() => { labelsDirty = true; }); }
-  if (use3d !== last3d) { last3d = use3d; $('mapwrap').classList.toggle('m2d', !use3d); }
+  // 地圖一律用寫實 2D（Kevin 2026-12-10）；3D 程式保留但不啟用
+  if (use3d === null) use3d = false;
+  if (use3d !== last3d) { last3d = use3d; $('mapwrap').classList.toggle('m2d', !use3d); $('map3d').style.display = 'none'; }
   return use3d;
 };
 const cam3 = () => M3.setView(V, CW, CH, regionBlend(V.z, zMin()));
@@ -445,7 +446,7 @@ function drawLabels() {
     const picked = pickMode && pickMode.set.has(c.id);
     if (c.kind !== 'city' && !minor && c.id !== sel && !picked) continue;
     let [px, py] = l2s(c.x, c.y);
-    py += d3 ? (c.kind === 'city' ? 3.0 : 2.4) * V.z * M3.nodeScale() * M3.pitchSin() * 0.62 + 4 : (c.kind === 'city' ? 9 : 7) * (0.62 + 0.5 * bl) + 2;
+    py += d3 ? (c.kind === 'city' ? 3.0 : 2.4) * V.z * M3.nodeScale() * M3.pitchSin() * 0.62 + 4 : (c.kind !== 'city' ? 16 : c.size === '大' ? 21 : c.size === '中' ? 18 : 14.5) * nodeScale(bl, V.z) + 1;
     if (px < -50 || py < -20 || px > CW + 50 || py > CH + 10) continue;
     // 州郡圖上的城池資訊牌：多一行兵力與城防
     const info = bl >= 0.9 && c.kind !== 'port' ? `<span class="cinfo"><b>兵</b>${fmtK(c.troops)}<s style="--w:${Math.round(Math.min(1, c.wall / Math.max(1, R.capOf(c))) * 100)}%"></s></span>` : '';
@@ -475,7 +476,7 @@ function drawPlaques(armies, d3, bl) {
     const compact = bl < 0.3;
     if (compact && !(a.fid === S.player || a.sel || a.hover)) continue;
     let [px, py] = d3 ? l2s(a.x, a.y, 1.6 * M3.armyScale()) : l2s(a.x, a.y);
-    py -= d3 ? 4 : 6.5 * (2.8 + 1.4 * bl);
+    py -= d3 ? 4 : 16.5 * (0.65 + 0.35 * bl) * (2.8 + 1.4 * bl);
     if (px < -60 || py < -10 || px > CW + 60 || py > CH + 80) continue;
     seen.add(a.id);
     let el = plaqueEls.get(a.id);

@@ -60,7 +60,7 @@ export function drawInkMap(ctx, s, view, opts = {}) {
       ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(c.x, c.y, hr, 0, 7); ctx.fill();
     }
     if (bl < 0.5 && c.kind !== 'city' && opts.selected !== c.id && !(opts.pick && opts.pick.has(c.id))) continue;
-    const k = (0.62 + 0.5 * bl) * px * dpr;
+    const k = nodeScale(bl, view.z) * px * dpr;
     ctx.save(); ctx.translate(c.x, c.y); ctx.scale(k, k);
     drawNode(ctx, c, opts.selected === c.id, opts.targets && opts.targets.includes(c.id), now);
     ctx.restore();
@@ -69,7 +69,7 @@ export function drawInkMap(ctx, s, view, opts = {}) {
   // 行軍路線：發光、流動
   for (const a of opts.armies || []) if (a.path && a.path.length >= 2) drawRoute(ctx, a, now, opts.night);
   // 戰火與部隊
-  const ak = (2.8 + 1.4 * bl) * px * dpr;
+  const ak = (2.8 + 1.4 * bl) * px * dpr; ABL = bl;
   for (const f of opts.fx || []) { ctx.save(); ctx.translate(f.x, f.y); ctx.scale(ak, ak); ctx.translate(-f.x, -f.y); drawFx(ctx, f, now); ctx.restore(); }
   for (const a of opts.armies || []) { ctx.save(); ctx.translate(a.x, a.y); ctx.scale(ak, ak); ctx.translate(-a.x, -a.y); drawArmy(ctx, a, now, opts.night); ctx.restore(); }
   // 雲霧與天候（螢幕上方飄過）
@@ -214,7 +214,26 @@ function drawWeather(c, v, vw, vh, now, season, night) {
   }
 }
 
-let NOW = 0, WS = 1;
+let NOW = 0, WS = 1, ABL = 0;
+// 據點圖示的螢幕倍率：州郡圖放大，但不超過據點間距（手機上城池才不會擠成一團）
+export const nodeScale = (bl, z) => Math.min(0.62 + 1.1 * bl, Math.max(0.62, 0.17 * z));
+// 寫實 2D 圖示（Gemini 繪製、去背）：載入前先用程式畫的舊圖示
+const SPR = {}, SPR_LIST = ['city-L1', 'city-L2', 'city-M1', 'city-M2', 'city-S1', 'city-S2', 'pass1', 'pass2', 'port1', 'port2', 'army1', 'fleet1'];
+for (const n of SPR_LIST) {
+  if (typeof Image === 'undefined') break;
+  const im = new Image();
+  im.onload = () => { SPR[n] = im; };
+  im.src = new URL(`../img/sprites/${n}.webp`, import.meta.url).href;
+}
+const pickSpr = (base, n, id) => SPR[`${base}${1 + (id % n)}`] || SPR[`${base}1`];
+// 以寬度 w（節點座標）畫圖示，底部中心在 (0, by)
+function sprite(c, im, w, by, flip = false) {
+  const h = w * im.height / im.width;
+  c.save(); c.shadowColor = 'rgba(0,0,0,.5)'; c.shadowBlur = 8; c.shadowOffsetY = 3;
+  if (flip) c.scale(-1, 1);
+  c.drawImage(im, -w / 2, by - h, w, h); c.restore();
+  return h;
+}
 // 據點圖示：以螢幕像素為單位、原點在據點中心（呼叫端已 translate/scale）
 function drawNode(c, n, selected, targeted, now = 0) {
   NOW = now;
@@ -242,6 +261,12 @@ function flag(c, x, y, owner, s = 1) {
 
 function drawTown(c, city) {
   const { size, owner, id } = city;
+  const sp = pickSpr(size === '大' ? 'city-L' : size === '中' ? 'city-M' : 'city-S', 2, id);
+  if (sp) {
+    const w = size === '大' ? 62 : size === '中' ? 52 : 42, h = sprite(c, sp, w, w * 0.34);
+    flag(c, w * 0.36, w * 0.34 - h * 0.78, owner, 0.95);
+    return;
+  }
   const w = size === '大' ? 30 : size === '中' ? 24 : 19, h = w * 0.62;
   c.save();
   c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 6; c.shadowOffsetY = 3;
@@ -259,6 +284,8 @@ function drawTown(c, city) {
 }
 
 function drawPass(c, n) {
+  const sp = pickSpr('pass', 2, n.id);
+  if (sp) { const h = sprite(c, sp, 40, 16); flag(c, 14, 16 - h * 0.8, n.owner, 0.8); return; }
   c.save(); c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 6; c.shadowOffsetY = 3;
   c.fillStyle = '#5d4c3c'; c.beginPath(); c.moveTo(-22, 5); c.lineTo(-15, -12); c.lineTo(-9, 5); c.fill();
   c.beginPath(); c.moveTo(9, 5); c.lineTo(16, -14); c.lineTo(22, 5); c.fill();
@@ -272,6 +299,8 @@ function drawPass(c, n) {
 }
 
 function drawPort(c, n) {
+  const sp = pickSpr('port', 2, n.id);
+  if (sp) { const h = sprite(c, sp, 40, 15); flag(c, 14, 15 - h * 0.8, n.owner, 0.75); return; }
   c.save(); c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 5; c.shadowOffsetY = 2;
   c.fillStyle = '#6a5038'; c.fillRect(-12, -2, 24, 5); c.restore();
   c.fillStyle = '#3a2a1c'; for (let i = -10; i <= 10; i += 5) c.fillRect(i, 3, 1.5, 4);
@@ -287,6 +316,8 @@ function drawArmy(c, a, now = 0, night = false) {
   if (a.hover && !a.sel) { c.strokeStyle = 'rgba(255,226,140,.9)'; c.lineWidth = 0.6; c.beginPath(); c.arc(x, y - 1, 5, 0, 7); c.stroke(); }
   const col = facColor(a.fid), dk = facDark(a.fid);
   if (a.sel) { c.strokeStyle = 'rgba(242,218,142,.95)'; c.lineWidth = 0.8; c.beginPath(); c.arc(x, y - 1, 5, 0, 7); c.stroke(); }
+  const sp = SPR[a.water ? 'fleet1' : 'army1'];
+  if (sp) return drawArmySprite(c, a, sp, now, col, dk);
   c.fillStyle = 'rgba(20,14,8,.35)'; c.beginPath(); c.ellipse(x + 0.4, y + 2.6, 3.2, 0.9, 0, 0, 7); c.fill();
   // 旗桿與大旗
   c.strokeStyle = ink(0.95); c.lineWidth = 0.35;
@@ -302,6 +333,34 @@ function drawArmy(c, a, now = 0, night = false) {
   c.fillStyle = 'rgba(20,14,8,.8)'; c.fillRect(x - 3, y + 1.2, 6.4, 1.1);
   c.fillStyle = '#c9a24a'; c.fillRect(x - 2.8, y + 1.4, 6 * p, 0.7);
   if (a.water) { c.strokeStyle = 'rgba(30,70,110,.9)'; c.lineWidth = 0.35; c.beginPath(); c.moveTo(x - 3.5, y + 3); c.quadraticCurveTo(x, y + 4.2, x + 3.5, y + 3); c.stroke(); }
+}
+// 寫實部隊：士卒（或艦隊）圖＋勢力大旗（主將姓氏）＋兵力條；朝行軍方向
+function drawArmySprite(c, a, sp, now, col, dk) {
+  const { x, y } = a;
+  const s = 0.65 + 0.35 * ABL;     // 天下圖上縮小，避免蓋住城池
+  c.save(); c.translate(x, y); c.scale(s, s); c.translate(-x, -y);
+  const nx = a.path && a.path.length >= 2 ? a.path[1][0] - a.path[0][0] : 0;
+  const faceRight = a.water ? nx >= 0 : nx > 0;   // 部隊圖朝左，艦隊圖朝右
+  const flip = a.water ? !faceRight : faceRight;
+  const bob = a.moving ? Math.abs(Math.sin(now / 180 + a.id)) * 0.25 : 0;
+  c.save(); c.translate(x, y + 2.4 - bob);
+  sprite(c, sp, 20, 0, flip);
+  c.restore();
+  // 大旗插在部隊中央後方
+  const fx = x + (faceRight ? -2.2 : 2.2), top = y - 16;
+  c.strokeStyle = '#2a1d12'; c.lineWidth = 0.35;
+  c.beginPath(); c.moveTo(fx, y - 2); c.lineTo(fx, top); c.stroke();
+  const d = faceRight ? -1 : 1;   // 旗面飄向行軍反方向
+  const wv = a.moving ? Math.sin(now / 160 + a.id) * 0.4 : Math.sin(now / 400 + a.id) * 0.15;
+  c.fillStyle = col;
+  c.beginPath(); c.moveTo(fx, top); c.lineTo(fx + d * 5.2, top + wv); c.lineTo(fx + d * 4.5, top + 2.4 + wv); c.lineTo(fx + d * 5.2, top + 4.8 + wv); c.lineTo(fx, top + 4.8); c.closePath(); c.fill();
+  c.strokeStyle = dk; c.lineWidth = 0.3; c.stroke();
+  c.fillStyle = a.fid === 'gong' ? '#2b2118' : '#fbf3df'; c.font = '900 3.4px "Noto Serif TC", serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText((a.name || '')[0] || '軍', fx + d * 2.5, top + 2.5 + wv * 0.5);
+  const p = Math.max(0.05, Math.min(1, a.troops / 20000));
+  c.fillStyle = 'rgba(20,14,8,.8)'; c.fillRect(x - 4, y + 3.3, 8, 1.2);
+  c.fillStyle = '#e0b84e'; c.fillRect(x - 3.8, y + 3.5, 7.6 * p, 0.8);
+  c.restore();
 }
 // ---------- 標題畫：遠山、雲霧、朱日、雁行 ----------
 let titleBase = null;
