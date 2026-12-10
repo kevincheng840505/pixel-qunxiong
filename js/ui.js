@@ -33,9 +33,10 @@ export function show(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
 }
 
-export function toast(msg, ms = 2600, cls = '') {
+export function toast(msg, ms = 2600, cls = '', onClick = null) {
   const t = document.createElement('div');
   t.className = 'toast ' + cls; t.textContent = msg;
+  if (onClick) { t.classList.add('tap'); t.title = '點一下查看史冊'; t.addEventListener('click', () => { if (onClick() !== false) t.remove(); }); }
   $('toast').appendChild(t);
   setTimeout(() => t.remove(), ms);
   while ($('toast').children.length > 3) $('toast').firstChild.remove();
@@ -156,6 +157,7 @@ $('faction-list').addEventListener('click', e => {
 function startGame(intro) {
   show('screen-game');
   selArmy = null; pickMode = null; follow = null; fx = []; disp.clear(); marchStep = -1;
+  chronSeen = S.story.rec.length; chronTab = 'rec'; logKind = 'all'; chronBadge();
   setSheet('peek');
   sizeMap();
   const home = R.city(S, sel || R.citiesOf(S, S.player)[0].id);
@@ -1249,7 +1251,7 @@ $('bottombar').addEventListener('click', e => {
   if (a === 'endturn') endTurn();
   if (a === 'generals') openGenerals();
   if (a === 'diplomacy') openDiplomacy();
-  if (a === 'log') openLog();
+  if (a === 'log') openChronicle('log');
   if (a === 'story') openChronicle();
 });
 $('btn-menu').addEventListener('click', () => { if (!busy) openMenu(); });
@@ -1293,7 +1295,7 @@ async function endTurn() {
   const imp = news.filter(l => l.kind === 'big' || l.kind === 'warn');
   if (imp.length) {
     await choose(`${R.seasonName(S)}・軍報`, `<div>${imp.slice(0, 14).map(l => `<div class="logline ${l.kind}">${esc(l.text)}</div>`).join('')}</div>
-      ${news.length > imp.length ? `<div class="muted">其他消息 ${news.length - imp.length} 則，可在「紀錄」查看。</div>` : ''}`, [{ label: '確定', cls: 'red' }]);
+      ${news.length > imp.length ? `<div class="muted">其他消息 ${news.length - imp.length} 則，可在「史冊・軍報」查看。</div>` : ''}`, [{ label: '確定', cls: 'red' }]);
   }
   // 歷史劇情
   await runStory(ST.storyMonth(S));
@@ -1341,6 +1343,11 @@ function focusOn(c) {
   if (cc) { sel = cc.id; selArmy = null; centerOn(cc.x, cc.y); renderAll(); }
 }
 
+// 點他國事件通知打開史冊；月結或抉擇視窗進行中（busy）時不切換，以免蓋掉等待回應的視窗
+function newsClick() {
+  if (busy) { toast('請先處理目前的視窗，再到「史冊」查看', 2200); return false; }
+  openChronicle('rec');
+}
 async function runStory(list) {
   const news = [];
   for (const it of list) {
@@ -1349,8 +1356,9 @@ async function runStory(list) {
     renderAll();
     if (S.over) return;
   }
-  // 他國的劇情只做通知，不打斷操作；完整內容可在「史冊」與「紀錄」回顧
-  news.forEach(({ ev, res }, i) => setTimeout(() => toast(`【${ev.title}】${res.txt}`, 7000, 'news'), i * 900));
+  // 他國的劇情只做通知，不打斷操作；點通知或打開「史冊」可回顧完整內容
+  news.forEach(({ ev, res }, i) => setTimeout(() => toast(`【${ev.title}】${res.txt}`, 7000, 'news', newsClick), i * 900));
+  chronBadge();
 }
 
 async function storyScene(it) {
@@ -1403,13 +1411,43 @@ function storyDuel(a, d) {
   });
 }
 
-// 史冊：已發生與未發生的劇情
-function openChronicle() {
+// 史冊：大事記（已發生的劇情）、章節（全部劇情）、軍報（所有紀錄）
+let chronTab = 'rec', logKind = 'all', chronSeen = 0;
+function chronBadge() {
+  const n = S && S.story ? S.story.rec.length - chronSeen : 0;
+  const b = document.querySelector('#bottombar [data-act=story]');
+  if (b) b.innerHTML = `史冊${n > 0 ? `<small class="badge">${n > 99 ? '99+' : n}</small>` : ''}`;
+}
+function openChronicle(tab) {
+  if (tab) chronTab = tab;
+  document.querySelectorAll('#toast .toast.news').forEach(t => t.remove());
+  chronSeen = S.story.rec.length; chronBadge();
+  const tabs = [['rec', '大事記'], ['ch', '章節'], ['log', '軍報']];
+  let html = `<button class="btn small close-x" data-a="close">✕</button><h3>史冊</h3>
+    <div class="ctabs seg">${tabs.map(([k, t]) => `<button class="btn ${chronTab === k ? 'on' : ''}" data-a="tab" data-v="${k}">${t}</button>`).join('')}</div>`;
+  if (chronTab === 'rec') html += chronRecent();
+  else if (chronTab === 'ch') html += chronChapters();
+  else html += chronLog();
+  openModal(html, (a, b) => {
+    if (a === 'tab') openChronicle(b.dataset.v);
+    else if (a === 'kind') { logKind = b.dataset.v; openChronicle('log'); }
+  });
+}
+// 已發生的劇情，新的在上，含當時的抉擇與結果
+function chronRecent() {
+  const evs = Object.fromEntries(ST.STORY.map(e => [e.id, e]));
+  if (!S.story.rec.length) return `<p class="muted">${S.opt.story === 'off' ? '本局關閉了歷史劇情。' : '還沒有發生歷史事件。事件發生後會記在這裡，可以隨時回頭查看。'}</p>`;
+  return `<div class="muted">共 ${S.story.rec.length} 件，新的在上。<span class="sseal">演義</span> 出自《三國演義》，<span class="sseal z">正史</span> 出自陳壽《三國志》。</div>
+    <div class="crec">${S.story.rec.map(r => { const ev = evs[r.id] || { title: r.id };
+      return `<div class="ci"><div class="ch1"><span class="t">${esc(r.t)}</span>${ev.ch ? seal(ev) : ''}<b>${esc(ev.title)}</b>${r.hist ? '' : '<span class="sseal b">改變歷史</span>'}</div>
+        ${r.c ? `<div class="cc">抉擇：${esc(r.c)}</div>` : ''}<div class="cx">${esc(r.txt)}</div></div>`; }).join('')}</div>`;
+}
+function chronChapters() {
   const rec = Object.fromEntries(S.story.rec.map(r => [r.id, r]));
   const t = S.year * 12 + S.month;
-  let html = `<button class="btn small close-x" data-a="close">✕</button><h3>史冊</h3>`;
+  let html = '';
   if (S.opt.story === 'off') html += '<p class="muted">本局關閉了歷史劇情。</p>';
-  html += `<div class="muted">已發生 ${S.story.rec.length} / ${ST.STORY.length}。<span class="sseal">演義</span> 出自《三國演義》，<span class="sseal z">正史</span> 出自陳壽《三國志》。</div><div class="chron">`;
+  html += `<div class="muted">已發生 ${S.story.rec.length} / ${ST.STORY.length}。</div><div class="chron">`;
   for (let ch = 1; ch < ST.CHAPTERS.length; ch++) {
     html += `<div class="ch">第${'一二三四五六'[ch - 1]}章　${ST.CHAPTERS[ch]}</div>`;
     for (const ev of ST.STORY.filter(e => e.ch === ch)) {
@@ -1422,7 +1460,15 @@ function openChronicle() {
       }
     }
   }
-  openModal(html + '</div>');
+  return html + '</div>';
+}
+// 所有紀錄（戰事、外交、劇情），可依類別篩選
+function chronLog() {
+  const kinds = [['all', '全部'], ['big', '要事'], ['story', '劇情'], ['warn', '警訊']];
+  const list = S.log.filter(l => logKind === 'all' || l.kind === logKind);
+  return `<div class="ctabs seg sm">${kinds.map(([k, t]) => `<button class="btn small ${logKind === k ? 'on' : ''}" data-a="kind" data-v="${k}">${t}</button>`).join('')}</div>
+    ${list.length ? list.map(l => `<div class="logline ${l.kind}"><span class="t">${l.t}</span>${esc(l.text)}</div>`).join('') : '<p class="muted">沒有這類紀錄。</p>'}
+    <div class="muted" style="margin-top:6px">保留最近 120 則。</div>`;
 }
 
 // ---------- 戰鬥畫面 ----------
@@ -1501,12 +1547,6 @@ function openDiplomacy() {
   });
 }
 function truceEnd(turn) { const t = S.year * 12 + S.month + (turn - S.turn); return `${Math.floor(t / 12)} 年 ${t % 12 + 1} 月`; }
-
-// ---------- 紀錄 ----------
-function openLog() {
-  openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>天下大事</h3>
-    ${S.log.slice(0, 80).map(l => `<div class="logline ${l.kind}"><span class="t">${l.t}</span>${esc(l.text)}</div>`).join('')}`);
-}
 
 // ---------- 存讀檔 ----------
 function saveSlot(slot, silent) {
