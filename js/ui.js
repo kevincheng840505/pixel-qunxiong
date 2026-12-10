@@ -1385,21 +1385,23 @@ async function storyScene(it) {
 function storyDuel(a, d) {
   return new Promise(res => {
     const duel = B.createDuel(S, a, d);
-    const hint = B.duelHint(S, duel);
+    const qi = v => `<div class="qi${v >= B.QI_MAX ? ' full' : ''}">氣 ${v} / ${B.QI_MAX}${bar(v, B.QI_MAX, 'gold')}</div>`;
     const face = g => g.pseudo ? `<div class="pseudo">${['劉備', '關羽', '張飛'].map(n => portraitImg(S.generals.find(x => x.name === n), 56)).join('')}</div>` : portraitImg(g, 96);
     const draw = () => {
+      const hint = B.duelHint(S, duel);
       openModal(`<div class="duel"><h3>單挑！</h3>
-        <div class="vs"><div>${face(a)}<div><b>${esc(a.name)}</b> 勇${a.str}</div><div class="hp">${bar(duel.hpA, 100, 'red')}</div></div>
+        <div class="vs"><div>${face(a)}<div><b>${esc(a.name)}</b> 勇${a.str}</div><div class="hp">${bar(duel.hpA, 100, 'red')}</div>${qi(duel.qiA)}</div>
         <b class="vsx">對</b>
-        <div>${face(d)}<div><b>${esc(d.name)}</b> 勇${d.str}</div><div class="hp">${bar(duel.hpD, 100, 'red')}</div></div></div>
-        <div class="note">${duel.last ? esc(duel.last.txt) : '攻剋奇、奇剋守、守剋攻。勇武較高者能看穿對手的架勢。'}${hint && !duel.over ? `<br><b>${esc(hint)}</b>` : ''}</div>
+        <div>${face(d)}<div><b>${esc(d.name)}</b> 勇${d.str}</div><div class="hp">${bar(duel.hpD, 100, 'red')}</div>${qi(duel.qiD)}</div></div>
+        <div class="note">${duel.last ? esc(duel.last.txt) : '攻剋奇、奇剋守、守剋攻。智謀較高者能看穿對手的架勢。'}${hint && !duel.over ? `<br><b>${esc(hint)}</b>` : ''}</div>
         ${duel.over ? `<p><b>${duel.winner === 'a' ? `${esc(a.name)}獲勝！` : duel.winner === 'd' ? `${esc(d.name)}獲勝……` : '不分勝負'}</b></p>
           <div class="foot" style="justify-content:center"><button class="btn red" data-a="end">繼續</button></div>`
-        : `<div class="moves row" style="justify-content:center">${Object.entries(B.DUEL_MOVES).map(([k, n]) => `<button class="btn" data-a="${k}">${n}</button>`).join('')}</div>
+        : `<div class="moves row" style="justify-content:center">${Object.entries(B.DUEL_MOVES).map(([k, n]) => `<button class="btn" data-a="${k}">${n}</button>`).join('')}<button class="btn red heavy${duel.qiA >= B.QI_MAX ? ' pulse' : ''}" data-a="${B.DUEL_HEAVY}" ${duel.qiA >= B.QI_MAX ? '' : 'disabled'}>重擊</button></div>
+           <div class="muted">守 +${B.QI_DEF} 氣、攻勝 +${B.QI_ATK_WIN} 氣，氣滿可重擊</div>
            <div class="muted">第 ${duel.round + 1} / 6 合</div>`}</div>`,
       x => {
         if (x === 'end') { closeModal(); res(duel.winner === 'a'); return; }
-        if (B.DUEL_MOVES[x] && !duel.over) { B.duelRound(S, duel, x); draw(); }
+        if ((B.DUEL_MOVES[x] || x === B.DUEL_HEAVY) && !duel.over) { B.duelRound(S, duel, x); draw(); }
       });
     };
     draw();
@@ -1669,7 +1671,8 @@ function openHelp() {
     <li>兵種：槍兵（穩健）、騎兵（移動遠，衝鋒有加成）、弓兵（射程 2，站在城牆或丘陵上射程 +1）、衝車（專破城門）。</li>
     <li>相剋：<b>槍剋騎、騎剋弓、弓剋槍</b>。林地與丘陵易守、河川難行；敵軍身旁會阻擋移動，多部隊包夾傷害更高。</li>
     <li>計策消耗氣力：火計（林地更易成功）、混亂（敵軍停擺一回合）、鼓舞、落石（須在丘陵或城牆上）。成功率看雙方智謀。</li></ul>
-    <h4>單挑</h4><p>與相鄰敵將單挑。攻剋奇、奇剋守、守剋攻，勇武較高的一方能看穿對手的架勢。敗者部隊大亂，甚至可能被生擒。</p>
+    <h4>單挑</h4><p>與相鄰敵將單挑。攻剋奇、奇剋守、守剋攻，智謀高出 5 以上，能看穿對手最可能的下一招；相近時只能略知一二。猛將好攻、謀士好奇、謹慎者好守，天賦也有影響。敗者部隊大亂，甚至可能被生擒。</p>
+    <p><b>氣力</b>：守 +40、以攻取勝 +35，該合落敗則不得氣（守被奇破也一樣）。氣力集滿 100 可使出<b>重擊</b>：必中、傷害約兩倍，並耗盡氣力。敵將氣滿時也會重擊。</p>
     <h4>歷史劇情與史冊</h4><p>開局可選劇情模式：<b>演義</b>（天下大事盡量照《三國演義》走）、<b>假想</b>（條件成立才發生）、<b>關閉</b>。劇情依年代、誰佔哪座城、哪些人物在場而觸發；你的勢力是主角時可以抉擇，標「史實」的選項是原著走向，其他選項會改寫歷史。有些劇情是單挑或擲骰，成功率看武將的勇、謀、德。按下方「史冊」可回顧已發生的劇情。</p>
     <h4>生卒與登場</h4><p>武將有生卒年：15 歲才登場（投奔親人所在勢力），到了史實卒年前後會病逝，君主死後由子嗣或重臣繼位。戰死、被殺的人物由劇情決定。開局可選壽命「史實／延長／不老」。持有天子的勢力每月多 1 點軍令。</p>
     <h4>爵位與國號</h4><p>勢力有爵位：州牧、公（7 座城池）、王（12 座城池，或由劇情進位，每月軍令 +1）、皇帝（由劇情稱帝，軍令 +2）。曹操進位魏王、劉備稱帝、孫權稱帝等劇情會給勢力國號，名稱顯示為「魏・曹丕」。</p>

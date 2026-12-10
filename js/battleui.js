@@ -1,7 +1,7 @@
 // 戰術戰場介面：點選部隊、移動、攻擊、計策、單挑，以及敵軍回合動畫。
 import * as T from './tactics.js';
 import * as I from './inkart.js';
-import { createDuel, duelHint, duelRound, autoDuel, DUEL_MOVES } from './battle.js';
+import { createDuel, duelHint, duelRound, autoDuel, DUEL_MOVES, DUEL_HEAVY, QI_MAX, QI_DEF, QI_ATK_WIN } from './battle.js';
 
 let E = null;   // 介面環境（由 ui.js 傳入）
 let V = null;   // 目前戰鬥的介面狀態
@@ -285,16 +285,18 @@ function playDuel(mine, foe) {
     const S = E.S, b = V.b;
     const gA = E.R.gen(S, mine.genId), gD = E.R.gen(S, foe.genId);
     const duel = createDuel(S, mine, foe);
-    const hint = duelHint(S, duel);
+    const qi = v => `<div class="qi${v >= QI_MAX ? ' full' : ''}">氣 ${v} / ${QI_MAX}${E.bar(v, QI_MAX, 'gold')}</div>`;
     const draw = () => {
+      const hint = duelHint(S, duel);
       E.openModal(`<div class="duel"><h3>單挑！</h3>
-        <div class="vs"><div>${E.portraitImg(gA, 96)}<div><b>${E.esc(gA.name)}</b> 勇${gA.str}</div><div class="hp">${E.bar(duel.hpA, 100, 'red')}</div></div>
+        <div class="vs"><div>${E.portraitImg(gA, 96)}<div><b>${E.esc(gA.name)}</b> 勇${gA.str}</div><div class="hp">${E.bar(duel.hpA, 100, 'red')}</div>${qi(duel.qiA)}</div>
         <b class="vsx">對</b>
-        <div>${E.portraitImg(gD, 96)}<div><b>${E.esc(gD.name)}</b> 勇${gD.str}</div><div class="hp">${E.bar(duel.hpD, 100, 'red')}</div></div></div>
-        <div class="note">${duel.last ? E.esc(duel.last.txt) : '攻剋奇、奇剋守、守剋攻。勇武較高者能看穿對手的架勢。'}${hint && !duel.over ? `<br><b>${E.esc(hint)}</b>` : ''}</div>
+        <div>${E.portraitImg(gD, 96)}<div><b>${E.esc(gD.name)}</b> 勇${gD.str}</div><div class="hp">${E.bar(duel.hpD, 100, 'red')}</div>${qi(duel.qiD)}</div></div>
+        <div class="note">${duel.last ? E.esc(duel.last.txt) : '攻剋奇、奇剋守、守剋攻。智謀較高者能看穿對手的架勢。'}${hint && !duel.over ? `<br><b>${E.esc(hint)}</b>` : ''}</div>
         ${duel.over ? `<p><b>${duel.winner === 'a' ? `${E.esc(gA.name)}獲勝！` : duel.winner === 'd' ? `${E.esc(gD.name)}獲勝……` : '不分勝負'}</b></p>
           <div class="foot" style="justify-content:center"><button class="btn red" data-a="end">繼續作戰</button></div>`
-        : `<div class="moves row" style="justify-content:center">${Object.entries(DUEL_MOVES).map(([k, n]) => `<button class="btn" data-a="${k}">${n}</button>`).join('')}</div>
+        : `<div class="moves row" style="justify-content:center">${Object.entries(DUEL_MOVES).map(([k, n]) => `<button class="btn" data-a="${k}">${n}</button>`).join('')}<button class="btn red heavy${duel.qiA >= QI_MAX ? ' pulse' : ''}" data-a="${DUEL_HEAVY}" ${duel.qiA >= QI_MAX ? '' : 'disabled'}>重擊</button></div>
+           <div class="muted">守 +${QI_DEF} 氣、攻勝 +${QI_ATK_WIN} 氣，氣滿可重擊</div>
            <div class="muted">第 ${duel.round + 1} / 6 合</div>`}</div>`,
       a => {
         if (a === 'end') {
@@ -304,7 +306,7 @@ function playDuel(mine, foe) {
           play(ev).then(() => { render(); res(); if (b.over) finish(); });
           return;
         }
-        if (DUEL_MOVES[a] && !duel.over) { duelRound(S, duel, a); draw(); }
+        if ((DUEL_MOVES[a] || a === DUEL_HEAVY) && !duel.over) { duelRound(S, duel, a); draw(); }
       });
     };
     draw();
