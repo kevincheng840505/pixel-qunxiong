@@ -1,24 +1,24 @@
-/* 群雄誌・視覺系統：深色鋼藍（黑・灰・藍） */
+/* 群雄誌・視覺系統：鐵甲金屬（槍灰・斜切角・深海軍藍） */
 :root {
   /* 底色層級：越上層越亮 */
-  --bg0: #07090c;          /* 最底 */
-  --bg1: #0c1117;          /* 頂列、底列 */
-  --bg2: #111821;          /* 面板 */
-  --bg3: #18212c;          /* 卡片、列 */
-  --bg4: #212c39;          /* 按鈕 */
-  --bg5: #2a3747;          /* 按鈕 hover */
+  --bg0: #08090b;          /* 最底 */
+  --bg1: #121418;          /* 頂列、底列 */
+  --bg2: #16191e;          /* 面板 */
+  --bg3: #1c2027;          /* 卡片、列 */
+  --bg4: #252a32;          /* 按鈕 */
+  --bg5: #2e353f;          /* 按鈕 hover */
   --glass: rgba(10,15,21,.86);
-  --line: #243040;         /* 細框線 */
-  --line2: #33445a;        /* 亮一階框線 */
+  --line: #2a2f37;         /* 細框線 */
+  --line2: #3a414c;        /* 亮一階框線 */
   /* 文字 */
-  --tx: #d9e1ea;
-  --tx2: #a3b1c0;
-  --tx3: #8695a6;
+  --tx: #e3e6ea;
+  --tx2: #a7adb6;
+  --tx3: #8a919c;
   /* 主色：鋼藍 */
-  --acc: #3d8bfd;
-  --acc-hi: #8cc4ff;
-  --acc-lo: #1d4f8f;
-  --acc-bg: rgba(61,139,253,.14);
+  --acc: #3f7fd6;
+  --acc-hi: #9cc3ff;
+  --acc-lo: #1a3a66;
+  --acc-bg: rgba(63,127,214,.18);
   /* 警示 */
   --danger: #e5534b;
   --warn: #e0a43a;
@@ -46,7 +46,18 @@
   --paper-tex: linear-gradient(transparent, transparent);
   --wood: linear-gradient(180deg, var(--bg1), #090d12);
   --shadow: 0 8px 24px rgba(0,0,0,.5);
-  --radius: 6px;
+  --radius: 2px;
+  /* 鐵甲材質 */
+  --metal: linear-gradient(180deg, #343b45 0%, #252a31 48%, #1c2026 52%, #23282f 100%);
+  --metal-hov: linear-gradient(180deg, #3e4652 0%, #2b3139 50%, #242931 100%);
+  --metal-acc: linear-gradient(180deg, #5b97ea 0%, #2e64b4 50%, #24519a 52%, #2c5fae 100%);
+  --metal-on: linear-gradient(180deg, #4b84d6, #2a5aa3);
+  --plate: linear-gradient(180deg, #1d2128, #14171c);
+  --bar-steel: linear-gradient(180deg, #1f232a, #131519);
+  --bevel: inset 0 1px 0 rgba(255,255,255,.12), inset 0 -1px 0 rgba(0,0,0,.4), 0 2px 0 #000;
+  --rim: inset 0 0 0 1px #343a44, inset 0 1px 0 rgba(255,255,255,.08);
+  --cut-s: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  --cut-l: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bg0); color: var(--tx); font-family: var(--font); overscroll-behavior: none; }
@@ -624,3 +635,77 @@ body.picking #maptabs, body.picking #coach { display: none; }
   .scn-list .scn small { display: none; }
   .scn-desc { grid-column: 1 / -1; }
 }
+
+/* ==========================================================
+   鐵甲材質層：槍灰金屬面板、斜切角、厚重按鈕
+   放在最後，覆蓋上面各元件的平面外觀；色票見 :root 的 --metal 等
+   ========================================================== */
+.btn {
+  border-radius: var(--radius); background: var(--metal); border: 1px solid #0a0b0d; box-shadow: var(--bevel);
+  color: #dfe3e8; text-shadow: 0 1px 0 #000; font-weight: 700; clip-path: var(--cut-s);
+}
+.btn:hover:not(:disabled) { background: var(--metal-hov); border-color: #0a0b0d; }
+.btn:active:not(:disabled) { box-shadow: inset 0 2px 4px rgba(0,0,0,.6); }
+.btn:focus-visible { outline-offset: -3px; }
+.btn.red, .menu .btn.big {
+  background: var(--metal-acc); border-color: #0b1a33; color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 0 16px rgba(63,127,214,.35), 0 2px 0 #000;
+}
+.btn.red:hover:not(:disabled), .menu .btn.big:hover:not(:disabled) { background: linear-gradient(180deg, #6aa3f0 0%, #3670c2 50%, #2a5aa6 52%, #3368b8 100%); border-color: #0b1a33; }
+.btn.gold, .btn.sel, .btn.on, .sel-opts .seg .btn.on, #maptabs .btn.on { background: var(--metal-on); color: #fff; border-color: #0b1a33; }
+.btn.danger { background: linear-gradient(180deg, #3a2224, #24171a); color: #ff9b94; border-color: #0a0b0d; box-shadow: var(--bevel); }
+.btn.danger:hover:not(:disabled) { background: linear-gradient(180deg, #4a282a, #2e1b1e); }
+.sel-opts .seg .btn, #maptabs .btn { clip-path: none; text-shadow: none; }
+.tm.now { background: var(--metal-on); }
+
+/* 面板：金屬板＋內框高光 */
+.modal-box, #intel, #maptip, #timeline, #maptabs, .toast, #coach, .frame, .fcard {
+  border-radius: var(--radius); background: var(--plate); border: 1px solid #000;
+  box-shadow: var(--rim), 0 16px 40px rgba(0,0,0,.6);
+}
+.toast { border-left: 3px solid var(--acc); }
+.modal-box { clip-path: var(--cut-l); }
+.modal-box h3, .ph h2 {
+  background: linear-gradient(90deg, rgba(63,127,214,.25), transparent); border-bottom: 1px solid #000;
+  box-shadow: 0 1px 0 #343a44; text-shadow: 0 1px 0 #000;
+}
+.modal-box h3 { margin-left: -16px; margin-right: -16px; padding: 8px 16px; }
+.ph h2 { margin: 0; padding: 4px 10px; }
+
+/* 頂列、底列、標頭：鋼條 */
+#topbar, #bottombar, .sel-head, .battle-head, #bt-cmds {
+  background: var(--bar-steel); border-color: #000;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 3px 10px rgba(0,0,0,.6);
+}
+#bottombar .btn:not(.red) { background: var(--metal); border-color: #0a0b0d; color: #dfe3e8; }
+@media (orientation: landscape) and (min-width: 700px) {
+  #panel {
+    background: repeating-linear-gradient(90deg, rgba(255,255,255,.012) 0 1px, transparent 1px 3px), linear-gradient(180deg, #181b21, #121418);
+    border-left: 1px solid #000; box-shadow: inset 1px 0 0 #2f353e;
+  }
+}
+.grow { background: linear-gradient(180deg, #1d2128, #181b20); border: 1px solid #0a0b0d; box-shadow: inset 0 1px 0 rgba(255,255,255,.04); border-radius: var(--radius); }
+.grow img, .fcard img { border: 1px solid #000; box-shadow: 0 0 0 1px #3a414c; border-radius: 1px; }
+.sec { color: var(--acc-hi); }
+.sec::before { background: var(--acc); }
+
+/* 數值槽：凹陷的鐵槽 */
+.tb-res span { background: linear-gradient(180deg, #0c0e11, #15181d); border: 1px solid #000; box-shadow: inset 0 1px 2px rgba(0,0,0,.6), 0 1px 0 rgba(255,255,255,.05); border-radius: var(--radius); }
+.res { background: linear-gradient(180deg, #4b84d6, #234c8c); color: #fff; }
+.bar { height: 8px; border-radius: 1px; background: #0a0c0f; box-shadow: inset 0 1px 2px #000, 0 1px 0 rgba(255,255,255,.05); }
+.bar > i { border-radius: 0; box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+
+/* 地圖城名牌 */
+.clabel { border-radius: 1px; background: linear-gradient(180deg, #23272e, #16191d); border: 1px solid #000; box-shadow: inset 0 0 0 1px #3c434e, 0 2px 4px rgba(0,0,0,.6); }
+.clabel.mine { box-shadow: inset 0 0 0 1px var(--acc), 0 0 10px rgba(63,127,214,.5); }
+
+/* 標題與選主公畫面 */
+#screen-title { background: radial-gradient(ellipse at 50% 35%, #1b2433, #08090b 70%); }
+#title-art { border: 1px solid #000; box-shadow: 0 0 0 1px #3a414c, 0 0 0 5px #15181c, 0 0 0 6px #3a414c, 0 24px 60px rgba(0,0,0,.7); border-radius: 0; }
+.game-title {
+  font-family: var(--display); background: linear-gradient(180deg, #ffffff 0%, #d5dbe3 45%, #8a96a6 55%, #c9d1db 100%);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 3px 0 #000) drop-shadow(0 0 20px rgba(63,127,214,.35)); letter-spacing: 12px;
+}
+.title-seal { background: linear-gradient(180deg, #4b84d6, #234c8c); color: #fff; border: 1px solid #000; border-radius: var(--radius); }
+#screen-select { background: radial-gradient(ellipse at 50% 0%, #1b2433, #08090b 70%); }
