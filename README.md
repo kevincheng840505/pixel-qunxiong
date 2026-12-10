@@ -36,7 +36,7 @@
 ```bash
 python3 -m http.server 8080   # 開啟 http://localhost:8080
 node tests/sim.mjs 5 60       # 無畫面模擬（局數、月數）：所有勢力交給 AI，檢查規則與平衡
-node tests/unit.mjs          # 單元檢查：事件、缺糧、軍令
+node tests/unit.mjs          # 單元檢查：事件、缺糧、軍令、尋路
 node tests/balance.mjs 20 60 # 平衡性統計：城數分佈、領先倍率（可加劇本年份與玩家勢力），配合 js/balance.js 調參
 node tests/story2.mjs 6 all     # 從 209 年史實局勢跑第四～六章劇情，逐一試跑每個選項（加 war 讓電腦出兵）
 ```

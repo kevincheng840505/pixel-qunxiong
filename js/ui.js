@@ -4,7 +4,7 @@ import * as B from './battle.js';
 import * as T from './tactics.js';
 import { runTactical } from './battleui.js';
 import { drawInkMap, drawInkTitle, clampView, nodeScale, mapAssetVersion } from './inkmap.js';
-import { regionBlend, drawMinimap, minimapToMap, hexHere, ownerKey } from './terramap.js';
+import { regionBlend, drawMinimap, minimapToMap, hexHere, ownerVersion } from './terramap.js';
 import { zhouAt, zhouOfCity, BIOME } from './region.js';
 import { aiMilitary, aiProposals } from './ai.js';
 import * as AR from './army.js';
@@ -403,7 +403,7 @@ function drawMapChrome(bl) {
   const now = performance.now();
   if (region && now - miniT > 120) {
     miniT = now;
-    const mk = `${V.x}|${V.y}|${V.z}|${CW}|${CH}|${mapAssetVersion()}|${ownerKey(S)}`;
+    const mk = `${V.x}|${V.y}|${V.z}|${CW}|${CH}|${mapAssetVersion()}|${ownerVersion(S)}`;
     if (mk === miniKey) return;
     miniKey = mk;
     const mm = $('minimap');

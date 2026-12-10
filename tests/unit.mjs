@@ -4,6 +4,8 @@ import * as R from '../js/rules.js';
 import { newScenarioGame } from '../js/scenario.js';
 import { FAMINE } from '../js/balance.js';
 import { planTurn } from '../js/ai.js';
+import { findPath } from '../js/army.js';
+import { routeOf } from '../js/terrain.js';
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -52,6 +54,35 @@ test('一家獨大：能判定領先者；威脅解除後合縱盟約轉為停�
   a.alliance.liu = b.alliance.sun = true; a.pact = { liu: true };
   planTurn(s, 'sun');
   assert.ok(!a.alliance.liu && !b.alliance.sun && R.atPeace(s, 'sun', 'liu'));
+});
+
+// 對照組：改用二元堆之前的寫法（陣列排序）
+function findPathSort(s, fid, from, to) {
+  if (from === to) return [];
+  const passable = id => { const o = R.city(s, id).owner; return o === fid || (o && R.atPeace(s, fid, o)); };
+  const dist = { [from]: 0 }, prev = {}, done = new Set(), open = [from];
+  while (open.length) {
+    open.sort((a, b) => dist[a] - dist[b]);
+    const cur = open.shift();
+    if (cur === to) break;
+    if (done.has(cur)) continue;
+    done.add(cur);
+    if (cur !== from && !passable(cur)) continue;
+    for (const n of R.ADJ[cur]) { const d = dist[cur] + routeOf(cur, n).days; if (dist[n] == null || d < dist[n]) { dist[n] = d; prev[n] = cur; open.push(n); } }
+  }
+  if (dist[to] == null) return null;
+  const path = [];
+  for (let n = to; n !== from; n = prev[n]) path.unshift(n);
+  return path;
+}
+test('尋路：二元堆與原本的排序寫法結果完全相同', () => {
+  for (const scn of ['190', '200', '263']) {
+    const s = newScenarioGame(scn, 'cao', 9);
+    for (let k = 0; k < 4; k++) {
+      if (k) for (const c of s.cities) if (R.chance(s, 50)) c.owner = R.pick(s, ['cao', 'sun', null, 'cao']);
+      for (const a of s.cities) for (const b of s.cities) assert.deepEqual(findPath(s, 'cao', a.id, b.id), findPathSort(s, 'cao', a.id, b.id));
+    }
+  }
 });
 
 let bad = 0;

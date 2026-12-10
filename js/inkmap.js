@@ -2,7 +2,7 @@
 import { ALL_FACTIONS as FACTIONS, CITIES, EDGES } from './data.js';
 import { MAP_W, MAP_H, hash, smooth, isSea, riverPaths, LAKES, COAST, elevation } from './geo.js';
 import { facColor, facDark } from './art.js';
-import { drawTerrain, drawZhouNames, ownerKey, terrainVersion } from './terramap.js';
+import { drawTerrain, drawZhouNames, ownerVersion, terrainVersion } from './terramap.js';
 
 export const MK = 4;                      // 底圖倍率：1920×1200
 const W = MAP_W * MK, H = MAP_H * MK;
@@ -30,7 +30,7 @@ export const mapAssetVersion = () => terrainVersion() + sprVer + fontVer;
 
 function staticKey(ctx, s, view, bl, opts) {
   return [ctx.canvas.width, ctx.canvas.height, view.x, view.y, view.z, bl, s.season, opts.zhou || '', terrainVersion(), fontVer,
-    opts.routes ? JSON.stringify(opts.routes) : '', ownerKey(s)].join('|');
+    opts.routes ? JSON.stringify(opts.routes) : '', ownerVersion(s)].join('|');
 }
 function drawStaticLayer(ctx, s, view, z, bl, opts) {
   const key = staticKey(ctx, s, view, bl, opts);
