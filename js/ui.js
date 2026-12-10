@@ -36,7 +36,7 @@ export function show(id) {
 export function toast(msg, ms = 2600, cls = '', onClick = null) {
   const t = document.createElement('div');
   t.className = 'toast ' + cls; t.textContent = msg;
-  if (onClick) { t.classList.add('tap'); t.title = '點一下查看史冊'; t.addEventListener('click', () => { t.remove(); onClick(); }); }
+  if (onClick) { t.classList.add('tap'); t.title = '點一下查看史冊'; t.addEventListener('click', () => { if (onClick() !== false) t.remove(); }); }
   $('toast').appendChild(t);
   setTimeout(() => t.remove(), ms);
   while ($('toast').children.length > 3) $('toast').firstChild.remove();
@@ -1342,6 +1342,11 @@ function focusOn(c) {
   if (cc) { sel = cc.id; selArmy = null; centerOn(cc.x, cc.y); renderAll(); }
 }
 
+// 點他國事件通知打開史冊；月結或抉擇視窗進行中（busy）時不切換，以免蓋掉等待回應的視窗
+function newsClick() {
+  if (busy) { toast('請先處理目前的視窗，再到「史冊」查看', 2200); return false; }
+  openChronicle('rec');
+}
 async function runStory(list) {
   const news = [];
   for (const it of list) {
@@ -1351,7 +1356,7 @@ async function runStory(list) {
     if (S.over) return;
   }
   // 他國的劇情只做通知，不打斷操作；點通知或打開「史冊」可回顧完整內容
-  news.forEach(({ ev, res }, i) => setTimeout(() => toast(`【${ev.title}】${res.txt}`, 7000, 'news', () => openChronicle('rec')), i * 900));
+  news.forEach(({ ev, res }, i) => setTimeout(() => toast(`【${ev.title}】${res.txt}`, 7000, 'news', newsClick), i * 900));
   chronBadge();
 }
 
