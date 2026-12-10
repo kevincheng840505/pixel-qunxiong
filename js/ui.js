@@ -10,6 +10,7 @@ import { aiMilitary, aiProposals } from './ai.js';
 import * as AR from './army.js';
 import { TERRAINS, WEATHER, routeOf } from './terrain.js';
 import * as A from './art.js';
+import * as SV from './save.js';
 import * as ST from './story.js';
 import * as SC from './scenario.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
@@ -109,7 +110,7 @@ function renderSelOpts() {
 }
 $('sel-opts').addEventListener('click', e => {
   const b = e.target.closest('[data-o]'); if (!b) return;
-  localStorage.setItem('pxqx.opt', JSON.stringify({ ...getOpt(), [b.dataset.o]: b.dataset.v }));
+  SV.store('pxqx.opt', JSON.stringify({ ...getOpt(), [b.dataset.o]: b.dataset.v }));
   renderSelOpts();
 });
 
@@ -122,7 +123,7 @@ function renderScenarios() {
 }
 $('scn-list').addEventListener('click', e => {
   const b = e.target.closest('[data-scn]'); if (!b) return;
-  localStorage.setItem('pxqx.scn', b.dataset.scn);
+  SV.store('pxqx.scn', b.dataset.scn);
   openSelect();
 });
 
@@ -177,7 +178,7 @@ let coach = null;
 function renderCoach() {
   const el = $('coach');
   if (!S || !coach || coach.off) { el.classList.add('hidden'); return; }
-  if (S.turn > coach.turn) { coach.off = true; localStorage.setItem('pxqx.coach', 'done'); el.classList.add('hidden'); return; }
+  if (S.turn > coach.turn) { coach.off = true; SV.store('pxqx.coach', 'done'); el.classList.add('hidden'); return; }
   const mine = sel && R.city(S, sel).owner === S.player;
   const used = S.orders < coach.orders0;
   const steps = [
@@ -191,7 +192,7 @@ function renderCoach() {
   el.classList.remove('hidden');
 }
 $('coach').addEventListener('click', e => {
-  if (e.target.closest('[data-coach=x]')) { coach.off = true; localStorage.setItem('pxqx.coach', 'done'); renderCoach(); }
+  if (e.target.closest('[data-coach=x]')) { coach.off = true; SV.store('pxqx.coach', 'done'); renderCoach(); }
 });
 
 // ---------- 主畫面 ----------
@@ -655,7 +656,7 @@ $('mapwrap').addEventListener('click', e => {
   else if (k === 'more') { b.parentElement.classList.toggle('open'); }
   else if (k === 'mini') { document.body.classList.toggle('mm-on'); b.classList.toggle('sel', document.body.classList.contains('mm-on')); }
   else if (k === 'night') {
-    night = !night; localStorage.setItem('pxqx.night', night ? '1' : '0'); labelsDirty = true;
+    night = !night; SV.store('pxqx.night', night ? '1' : '0'); labelsDirty = true;
     toast(night ? '入夜・城郭燈火通明' : '天明');
   } else if (k === 'intel') {
     intelOpen = !intelOpen; renderIntel();
@@ -1543,38 +1544,96 @@ function openDiplomacy() {
 function truceEnd(turn) { const t = S.year * 12 + S.month + (turn - S.turn); return `${Math.floor(t / 12)} 年 ${t % 12 + 1} 月`; }
 
 // ---------- 存讀檔 ----------
-function saveSlot(slot, silent) {
-  try {
-    localStorage.setItem(`pxqx.${slot}`, JSON.stringify({ meta: { date: R.seasonName(S), fac: R.fac(S, S.player).name, at: Date.now() }, state: S }));
-    if (!silent) toast('已存檔');
-  } catch (e) { toast('存檔失敗：' + e.message); }
+let quotaWarned = false;   // 自動存檔失敗時，每次開啟遊戲只跳一次視窗
+function saveSlot(slot, auto) {
+  const r = SV.writeSlot(slot, S);
+  if (r.ok) { if (!auto) toast('已存檔'); return true; }
+  if (!r.quota) toast('存檔失敗：' + r.msg);
+  else if (auto && (quotaWarned || !$('modal').classList.contains('hidden'))) toast('儲存空間已滿，自動存檔失敗', 5000);
+  else { quotaWarned = true; openQuota(slot, auto); }
+  return false;
 }
-function slotMeta(slot) {
-  try { const d = JSON.parse(localStorage.getItem(`pxqx.${slot}`)); return d && d.meta; } catch { return null; }
+const slotName = s => (s === 'auto' ? '自動存檔' : '檔案 ' + s);
+const slotLabel = s => { const m = SV.slotMeta(s); return m ? `${esc(m.fac)}・${esc(m.date)}` : '（空）'; };
+
+// 儲存空間已滿：讓玩家匯出或刪除舊存檔後重試
+function openQuota(slot, auto) {
+  const used = SV.SLOTS.filter(s => SV.slotBytes(s));
+  openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>儲存空間已滿</h3>
+    <p>瀏覽器的儲存空間不足，「${slotName(slot)}」沒有存成功。請刪除不需要的存檔再重試，也可以先把進度匯出成備份檔。</p>
+    ${used.map(s => `<div class="row"><span>${slotName(s)}：${slotLabel(s)}（${Math.ceil(SV.slotBytes(s) / 1024)} KB）</span><button class="btn small" data-a="exps" data-s="${s}">匯出</button><button class="btn small danger" data-a="del" data-s="${s}">刪除</button></div>`).join('')}
+    <div class="foot"><button class="btn red" data-a="retry">重試存檔</button><button class="btn" data-a="expcur">匯出目前進度</button></div>`,
+  (a, el) => {
+    if (a === 'exps') exportSave(SV.readSlot(el.dataset.s));
+    if (a === 'expcur') exportSave(SV.pack(S));
+    if (a === 'del') {
+      const s = el.dataset.s;
+      choose(`刪除${slotName(s)}？`, `<p>${slotLabel(s)}，刪除後無法復原。</p>`, [{ label: '刪除', cls: 'danger' }], { closable: true })
+        .then(k => { if (k === 0) SV.removeSlot(s); openQuota(slot, auto); });
+    }
+    if (a === 'retry') { const r = SV.writeSlot(slot, S); if (r.ok) { closeModal(); toast('已存檔'); } else toast('儲存空間仍不足，請再刪除其他存檔'); }
+  });
+}
+
+function enterState(state, msg) {
+  S = state; sel = null; closeModal(); startGame(false); toast(msg);
 }
 function loadSlot(slot) {
-  try {
-    const d = JSON.parse(localStorage.getItem(`pxqx.${slot}`));
-    if (!d) { toast('沒有存檔'); return; }
-    if (!d.state.armies || (d.state.version || 0) < 6) { toast('舊版本的存檔無法在新版讀取'); return; }
-    S = d.state; sel = null; closeModal(); startGame(false); toast(`讀取：${d.meta.fac}・${d.meta.date}`);
-  } catch (e) { toast('讀檔失敗'); }
+  const d = SV.readSlot(slot);
+  if (!d) { toast('沒有存檔'); return; }
+  let state;
+  try { state = SV.migrate(d.state); } catch (e) { toast('讀檔失敗：' + e.message, 4000); return; }
+  const old = (d.state.version || 0) < SV.SAVE_VERSION;
+  enterState(state, `讀取：${d.meta ? `${d.meta.fac}・${d.meta.date}` : slotName(slot)}${old ? '（舊版存檔已升級）' : ''}`);
 }
-const slotLabel = s => { const m = slotMeta(s); return m ? `${m.fac}・${m.date}` : '（空）'; };
+
+// 匯出／匯入 JSON 備份
+function exportSave(data) {
+  if (!data || !data.state) { toast('沒有可匯出的存檔'); return; }
+  const url = URL.createObjectURL(new Blob([SV.exportText(data)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = SV.exportName(data.meta || { fac: '存檔', date: '' });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast('已匯出備份');
+}
+function importSave() {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.json,application/json';
+  inp.addEventListener('change', async () => {
+    const file = inp.files[0]; if (!file) return;
+    let state;
+    try { state = SV.importText(await file.text()); } catch (e) { toast('匯入失敗：' + e.message, 4000); return; }
+    if ($('screen-game').classList.contains('active')) {
+      const k = await choose('匯入備份？', '<p>目前尚未存檔的進度會遺失。</p>', [{ label: '匯入', cls: 'red' }], { closable: true });
+      if (k !== 0) return;
+    }
+    enterState(state, `已匯入：${R.fac(state, state.player).name}・${R.seasonName(state)}`);
+  });
+  inp.click();
+}
 
 function openLoadMenu() {
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>讀取存檔</h3>
-    ${['auto', 1, 2, 3].map(s => `<div class="row"><button class="btn" data-a="load" data-s="${s}" ${slotMeta(s) ? '' : 'disabled'}>${s === 'auto' ? '自動存檔' : '檔案 ' + s}</button><span>${slotLabel(s)}</span></div>`).join('')}`,
-  (a, el) => { if (a === 'load') loadSlot(el.dataset.s); });
+    ${SV.SLOTS.map(s => { const dis = SV.slotMeta(s) ? '' : 'disabled'; return `<div class="row"><button class="btn" data-a="load" data-s="${s}" ${dis}>${slotName(s)}</button><button class="btn small" data-a="exps" data-s="${s}" ${dis}>匯出</button><span>${slotLabel(s)}</span></div>`; }).join('')}
+    <div class="row"><button class="btn" data-a="import">匯入備份</button></div>`,
+  (a, el) => {
+    if (a === 'load') loadSlot(el.dataset.s);
+    if (a === 'exps') exportSave(SV.readSlot(el.dataset.s));
+    if (a === 'import') importSave();
+  });
 }
 
 function openMenu() {
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>選單</h3>
     <div class="sec">存檔</div>${[1, 2, 3].map(s => `<div class="row"><button class="btn" data-a="save" data-s="${s}">存到檔案 ${s}</button><span>${slotLabel(s)}</span></div>`).join('')}
+    <div class="sec">備份</div><div class="row"><button class="btn" data-a="export">匯出備份</button><button class="btn" data-a="import">匯入備份</button><span>JSON 檔，可換裝置或瀏覽器續玩</span></div>
     <div class="sec">其他</div><div class="row"><button class="btn" data-a="loadm">讀取存檔</button><button class="btn" data-a="help">玩法說明</button><button class="btn danger" data-a="title">回到標題</button></div>`,
   (a, el) => {
-    if (a === 'save') { saveSlot(el.dataset.s); openMenu(); }
+    if (a === 'save' && saveSlot(el.dataset.s)) openMenu();
     if (a === 'loadm') openLoadMenu();
+    if (a === 'export') exportSave(SV.pack(S));
+    if (a === 'import') importSave();
     if (a === 'help') openHelp();
     if (a === 'title') { closeModal(); choose('回到標題？', '<p>尚未存檔的進度會遺失（自動存檔保留到上個月）。</p>', [{ label: '回到標題', cls: 'danger' }], { closable: true }).then(k => { if (k === 0) initTitle(); }); }
   });

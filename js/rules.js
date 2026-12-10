@@ -27,11 +27,13 @@ for (const [a, b, type] of EDGES) {
 export const edgeOf = (a, b) => EDGE[a + '-' + b];
 
 // ---------- 建立新局 ----------
+// 存檔格式版本：改動狀態結構時加一，並在 save.js 的 MIGRATIONS 補上對應的遷移
+export const SAVE_VERSION = 7;
 export const ADULT = 15;   // 武將登場年齡
 
 export function newGame(playerFaction, seed = Date.now() >>> 0, opt = {}) {
   const state = {
-    version: 6, rng: seed >>> 0, year: 190, month: 0, season: 0, turn: 0, armies: [], armySeq: 0,
+    version: SAVE_VERSION, rng: seed >>> 0, year: 190, month: 0, season: 0, turn: 0, armies: [], armySeq: 0,
     player: playerFaction, orders: 0, log: [], over: null,
     factions: {}, cities: [], generals: [],
     coalition: { target: 'dong', untilTurn: 24, name: '討董聯軍' },
