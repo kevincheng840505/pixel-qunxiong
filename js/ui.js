@@ -3,8 +3,8 @@ import * as R from './rules.js';
 import * as B from './battle.js';
 import * as T from './tactics.js';
 import { runTactical } from './battleui.js';
-import { drawInkMap, drawInkTitle, clampView, nodeScale } from './inkmap.js';
-import { regionBlend, drawMinimap, minimapToMap, hexHere } from './terramap.js';
+import { drawInkMap, drawInkTitle, clampView, nodeScale, mapAssetVersion } from './inkmap.js';
+import { regionBlend, drawMinimap, minimapToMap, hexHere, ownerKey } from './terramap.js';
 import { zhouAt, zhouOfCity, BIOME } from './region.js';
 import { aiMilitary, aiProposals } from './ai.js';
 import * as AR from './army.js';
@@ -275,7 +275,9 @@ function zoomAt(sx, sy, f) {
   drawMap();
 }
 
-// 地圖持續運作：每影格重畫（約 30fps），部隊位置平滑過渡，鏡頭可跟拍
+// 地圖迴圈：約 30fps 檢查一次。鏡頭或部隊移動、選取、停留等狀態有變化才立刻重畫；
+// 畫面靜止時只為環境動畫（雲霧、天候、旗幟、路線流光）以較低頻率重畫；被對話框遮住或使用者要求減少動態時完全跳過。
+const FRAME_MS = 30, AMBIENT_MS = 66;
 let labelsDirty = true;
 function renderMap() { labelsDirty = true; }
 
@@ -291,15 +293,24 @@ function loop(t) {
   requestAnimationFrame(loop);
   if (!S || !$('screen-game').classList.contains('active') || document.hidden) { lastT = t; return; }
   const dt = Math.min(100, t - lastT);
-  if (dt < 30) return;
+  if (dt < FRAME_MS) return;
   lastT = t;
+  const flying = !!cam;
   stepCam(t);
   const moving = stepDisp(dt);
   if (follow != null) followCam(dt);
-  drawCanvas(t);
+  sizeMap();
+  const active = flying || moving || labelsDirty || mapSig() !== drawnSig || fx.some(f => f.fade || t - f.t0 < 1700);
+  if (active || (t - drawnAt >= AMBIENT_MS && !mapCovered() && !REDUCED.matches)) drawCanvas(t);
   if (labelsDirty || moving || follow != null) { labelsDirty = false; drawLabels(); }
 }
 requestAnimationFrame(loop);
+
+let drawnSig = '', drawnAt = 0;
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
+// 影響地圖畫面的狀態摘要：與上次重畫時相同就不必重畫
+const mapSig = () => `${V.x}|${V.y}|${V.z}|${CW}|${CH}|${DPR}|${sel}|${selArmy}|${hoverCity}|${hoverArmy}|${follow}|${night}|${!!pickMode}|${S.season}|${mapAssetVersion()}`;
+const mapCovered = () => { const c = $('modal').classList; return !c.contains('hidden') && !c.contains('docked'); };
 
 function stepDisp(dt) {
   let moving = false;
@@ -309,12 +320,12 @@ function stepDisp(dt) {
     alive.add(a.id);
     const p = AR.armyXY(S, a);
     const d = disp.get(a.id);
-    if (!d) { disp.set(a.id, { x: p.x, y: p.y }); continue; }
+    if (!d) { disp.set(a.id, { x: p.x, y: p.y }); moving = true; continue; }
     const dist = Math.hypot(p.x - d.x, p.y - d.y);
-    if (dist > 70 || dist < 0.02) { d.x = p.x; d.y = p.y; continue; }
+    if (dist > 70 || dist < 0.02) { if (dist > 70) moving = true; d.x = p.x; d.y = p.y; continue; }
     d.x += (p.x - d.x) * k; d.y += (p.y - d.y) * k; moving = true;
   }
-  for (const id of disp.keys()) if (!alive.has(id)) disp.delete(id);
+  for (const id of disp.keys()) if (!alive.has(id)) { disp.delete(id); moving = true; }
   return moving;
 }
 
@@ -358,6 +369,7 @@ function drawCanvas(t = performance.now()) {
   };
   drawInkMap($('map').getContext('2d'), S, V, o);
   drawMapChrome(bl);
+  drawnSig = mapSig(); drawnAt = t;
 }
 
 function drawMap() {
@@ -377,7 +389,7 @@ function focusZhou() {
   return c ? zhouOfCity(c) : null;
 }
 // 天下／州郡分頁與小地圖
-let chromeKey = '', miniT = 0;
+let chromeKey = '', miniT = 0, miniKey = '';
 function drawMapChrome(bl) {
   const region = bl >= 0.5, z = focusZhou();
   const key = `${region}|${z}`;
@@ -391,6 +403,9 @@ function drawMapChrome(bl) {
   const now = performance.now();
   if (region && now - miniT > 120) {
     miniT = now;
+    const mk = `${V.x}|${V.y}|${V.z}|${CW}|${CH}|${mapAssetVersion()}|${ownerKey(S)}`;
+    if (mk === miniKey) return;
+    miniKey = mk;
     const mm = $('minimap');
     drawMinimap(mm.getContext('2d'), S, V, CW / V.z, CH / V.z);
   }
@@ -515,7 +530,9 @@ function followCam(dt) {
   const d = disp.get(a.id) || AR.armyXY(S, a);
   if (V.z < zMin() * 2.2) V.z += (zMin() * 2.4 - V.z) * (1 - Math.exp(-dt / 400));
   const tx = d.x - CW / 2 / V.z, ty = d.y - CH / 2 / V.z, k = 1 - Math.exp(-dt / 220);
-  V.x += (tx - V.x) * k; V.y += (ty - V.y) * k;
+  // 夠近就直接對齊，鏡頭停住後靜態層才能快取
+  const near = Math.hypot(tx - V.x, ty - V.y) < 0.02;
+  V.x += (tx - V.x) * (near ? 1 : k); V.y += (ty - V.y) * (near ? 1 : k);
   clampView(V, CW, CH);
 }
 

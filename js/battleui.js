@@ -32,8 +32,21 @@ function loop() {
   if (!V) return;
   const ctx = $('bf').getContext('2d');
   const b = V.b;
+  const { reach, attack, tactic } = highlights();
+  I.drawTactical(ctx, b, {
+    sel: V.sel, reach, attack, tactic, target: V.target, pos: V.pos, flash: V.flash, arrows: V.arrows,
+    t: performance.now(), side: V.mySide, imgFor: x => (x.genId ? I.imgOf(E.portraitSrc(E.R.gen(E.S, x.genId)), null) : null),
+  });
+  requestAnimationFrame(loop);
+}
+
+// 可達格、攻擊格、計策格：選取、行動或回合改變才重算。
+// render() 在每次行動後都會呼叫並清掉快取（hl = null）；鍵值再防一層，避免漏清。
+function highlights() {
+  const b = V.b, u = selUnit();
+  const key = u && `${u.id}|${u.q},${u.r}|${u.moved}|${u.acted}|${u.conf}|${u.energy}|${V.mode}|${b.side}|${b.turn}|${V.anim}|${b.over}`;
+  if (V.hl && V.hl.key === key) return V.hl;
   let reach = null, attack = null, tactic = null;
-  const u = selUnit();
   if (u && u.side === V.mySide && b.side === V.mySide && !V.anim && !b.over) {
     if (V.mode && V.mode !== 'move') tactic = new Set(T.tacticTargets(b, u, V.mode).map(t => T.key(t.q, t.r)));
     else {
@@ -41,11 +54,8 @@ function loop() {
       if (!u.acted) attack = new Set(T.attackTargets(b, u).map(t => T.key(t.q, t.r)));
     }
   }
-  I.drawTactical(ctx, b, {
-    sel: V.sel, reach, attack, tactic, target: V.target, pos: V.pos, flash: V.flash, arrows: V.arrows,
-    t: performance.now(), side: V.mySide, imgFor: x => (x.genId ? I.imgOf(E.portraitSrc(E.R.gen(E.S, x.genId)), null) : null),
-  });
-  requestAnimationFrame(loop);
+  V.hl = { key, reach, attack, tactic };
+  return V.hl;
 }
 
 const selUnit = () => V.sel && V.b.units.find(u => u.id === V.sel && !u.dead);
@@ -79,6 +89,7 @@ function scrollToUnits(u) {
 // ---------- 介面 ----------
 function render() {
   if (!V) return;
+  V.hl = null;
   const b = V.b, S = E.S;
   const phase = b.over ? '戰鬥結束' : b.side === V.mySide ? '我軍行動' : '敵軍行動';
   $('bt-round').textContent = `第 ${Math.min(b.turn, b.maxTurns)} / ${b.maxTurns} 回合・${phase}`;

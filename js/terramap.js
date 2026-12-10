@@ -82,14 +82,17 @@ export function renderRelief(w, h, step = 1) {
   return out;
 }
 
+// 底圖素材版本：圖片載入或細節層重建時加一，讓靜態層快取知道要重烘
+let assetVer = 0;
+export const terrainVersion = () => assetVer;
 let relief = null, reliefLoading = false;
 function reliefImage() {
   if (relief) return relief;
   if (!reliefLoading) {
     reliefLoading = true;
     const img = new Image();
-    img.onload = () => { relief = img; };
-    img.onerror = () => { relief = renderRelief(RW / 2, RH / 2, 1); };
+    img.onload = () => { relief = img; assetVer++; };
+    img.onerror = () => { relief = renderRelief(RW / 2, RH / 2, 1); assetVer++; };
     img.src = new URL('../img/map/relief.webp', import.meta.url).href;
   }
   return null;
@@ -101,7 +104,7 @@ function paintedImage() {
   if (painted || paintedLoading || typeof Image === 'undefined') return painted;
   paintedLoading = true;
   const img = new Image();
-  img.onload = () => { painted = img; };
+  img.onload = () => { painted = img; assetVer++; };
   img.src = new URL('../img/map/painted.webp', import.meta.url).href;
   return null;
 }
@@ -139,7 +142,7 @@ export const ZHOU_LABEL = (() => {
 })();
 
 // ---------- 天下圖：勢力淡染 ----------
-const ownerKey = s => s.cities.map(c => c.owner || '-').join(',');
+export const ownerKey = s => s.cities.map(c => c.owner || '-').join(',');
 const nearestCity = (s, x, y, max) => {
   let bd = max * max, bc = null;
   for (const c of s.cities) { if (c.kind === 'port') continue; const d = (c.x - x) ** 2 + (c.y - y) ** 2; if (d < bd) { bd = d; bc = c; } }
@@ -240,7 +243,7 @@ function detailLayer(season) {
   if (detail && detailSeason === season) return detail;
   if (!detailPending) {
     detailPending = true;
-    const run = () => { buildDetail(season); detailPending = false; };
+    const run = () => { buildDetail(season); detailPending = false; assetVer++; };
     (window.requestIdleCallback || (f => setTimeout(f, 30)))(run);
   }
   return detail;   // 季節更換時先用舊的
@@ -335,7 +338,7 @@ export function drawZhouNames(ctx, z, blend, focus) {
 // 小地圖：圓形鏡面內嵌整張地圖（以對角線內切），外圈深色鋼框刻四方與刻度。
 // 鏡面座標換算：minimapLayout(w, h) 給出地圖在畫布上的縮放與位移，點擊也用同一套。
 let mmPaint = null, mmFrame = null;
-if (typeof Image !== 'undefined') { const im = new Image(); im.onload = () => { mmPaint = im; }; im.src = 'img/map/shanshui.webp'; }
+if (typeof Image !== 'undefined') { const im = new Image(); im.onload = () => { mmPaint = im; assetVer++; }; im.src = 'img/map/shanshui.webp'; }
 export function minimapLayout(w, h) {
   const R = Math.min(w, h) / 2, face = R * 0.8, k = face * 2 * 0.97 / Math.hypot(MAP_W, MAP_H);
   return { cx: w / 2, cy: h / 2, R, face, k, ox: w / 2 - MAP_W * k / 2, oy: h / 2 - MAP_H * k / 2 };

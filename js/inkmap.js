@@ -2,7 +2,7 @@
 import { ALL_FACTIONS as FACTIONS, CITIES, EDGES } from './data.js';
 import { MAP_W, MAP_H, hash, smooth, isSea, riverPaths, LAKES, COAST, elevation } from './geo.js';
 import { facColor, facDark } from './art.js';
-import { drawTerrain, drawZhouNames } from './terramap.js';
+import { drawTerrain, drawZhouNames, ownerKey, terrainVersion } from './terramap.js';
 
 export const MK = 4;                      // 底圖倍率：1920×1200
 const W = MAP_W * MK, H = MAP_H * MK;
@@ -18,11 +18,38 @@ export function clampView(v, cw, ch) {
   return v;
 }
 
-// ---------- 主繪製 ----------
-// opts: { selected, targets:[ids], routes:[[a,b]], armies:[{id,x,y,fid,name,troops,sel,path:[[x,y]...]}], pick:Set(ids) }
-export function drawInkMap(ctx, s, view, opts = {}) {
-  const cw = ctx.canvas.width, ch = ctx.canvas.height, dpr = opts.dpr || 1;
-  const z = view.z * dpr, bl = opts.blend || 0;
+// ---------- 靜態層 ----------
+// 底圖、季節色、州界、勢力淡染、六角細節、道路、州名：烘焙成一張與畫布同大的離屏 canvas，
+// 只有視野、季節、勢力歸屬、聚焦的州或素材改變時才重烘。
+// 鏡頭移動中每幀視野都不同，直接畫到主畫布；停下來的下一幀才烘焙，不做白工。
+const stat = { cv: null, key: '', last: '' };
+let sprVer = 0, fontVer = 0;
+if (typeof document !== 'undefined' && document.fonts) document.fonts.addEventListener('loadingdone', () => { fontVer++; });
+// 圖片素材版本（給介面層判斷是否需要重畫）
+export const mapAssetVersion = () => terrainVersion() + sprVer + fontVer;
+
+function staticKey(ctx, s, view, bl, opts) {
+  return [ctx.canvas.width, ctx.canvas.height, view.x, view.y, view.z, bl, s.season, opts.zhou || '', terrainVersion(), fontVer,
+    opts.routes ? JSON.stringify(opts.routes) : '', ownerKey(s)].join('|');
+}
+function drawStaticLayer(ctx, s, view, z, bl, opts) {
+  const key = staticKey(ctx, s, view, bl, opts);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  if (key !== stat.key && key === stat.last) {
+    const { width, height } = ctx.canvas;
+    if (!stat.cv) stat.cv = document.createElement('canvas');
+    if (stat.cv.width !== width || stat.cv.height !== height) { stat.cv.width = width; stat.cv.height = height; }
+    paintStatic(stat.cv.getContext('2d', { alpha: false }), s, view, z, bl, opts);
+    stat.key = key;
+  }
+  stat.last = key;
+  if (key === stat.key) ctx.drawImage(stat.cv, 0, 0);
+  else paintStatic(ctx, s, view, z, bl, opts);
+  ctx.setTransform(z, 0, 0, z, -view.x * z, -view.y * z);
+  ctx.lineCap = 'round';
+}
+function paintStatic(ctx, s, view, z, bl, opts) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = true;
   drawTerrain(ctx, s, view, z, bl);
@@ -46,6 +73,15 @@ export function drawInkMap(ctx, s, view, opts = {}) {
   }
   ctx.setLineDash([]);
   drawZhouNames(ctx, z, bl, opts.zhou);
+}
+
+// ---------- 主繪製 ----------
+// opts: { selected, targets:[ids], routes:[[a,b]], armies:[{id,x,y,fid,name,troops,sel,path:[[x,y]...]}], pick:Set(ids) }
+export function drawInkMap(ctx, s, view, opts = {}) {
+  const cw = ctx.canvas.width, ch = ctx.canvas.height, dpr = opts.dpr || 1;
+  const z = view.z * dpr, bl = opts.blend || 0;
+  drawStaticLayer(ctx, s, view, z, bl, opts);
+  const px = 1 / z;                       // 一個螢幕像素的邏輯長度
   const now = opts.t || 0;
   // 據點
   const sorted = [...s.cities].sort((a, b) => a.y - b.y);
@@ -222,16 +258,36 @@ const SPR = {}, SPR_LIST = ['city-L1', 'city-L2', 'city-M1', 'city-M2', 'city-S1
 for (const n of SPR_LIST) {
   if (typeof Image === 'undefined') break;
   const im = new Image();
-  im.onload = () => { SPR[n] = im; };
+  im.onload = () => { SPR[n] = im; sprVer++; };
   im.src = new URL(`../img/sprites/${n}.webp`, import.meta.url).href;
 }
 const pickSpr = (base, n, id) => SPR[`${base}${1 + (id % n)}`] || SPR[`${base}1`];
-// 以寬度 w（節點座標）畫圖示，底部中心在 (0, by)
-function sprite(c, im, w, by, flip = false) {
+// 帶陰影的圖示快取：shadowBlur 很貴，同一尺寸只算一次
+const SH_PAD = 14, shCache = new Map();
+function shadowed(im, w, h, flip) {
+  const key = `${im.src}|${w}|${h}|${flip ? 1 : 0}`;
+  let e = shCache.get(key);
+  if (e) return e;
+  if (shCache.size >= 64) shCache.clear();   // 縮放時尺寸一直變，滿了就重來
+  const cv = document.createElement('canvas'); cv.width = w + SH_PAD * 2; cv.height = h + SH_PAD * 2;
+  const x = cv.getContext('2d');
+  x.shadowColor = 'rgba(0,0,0,.5)'; x.shadowBlur = 8; x.shadowOffsetY = 3;
+  if (flip) { x.translate(cv.width, 0); x.scale(-1, 1); }
+  x.drawImage(im, SH_PAD, SH_PAD, w, h);
+  e = { cv, w, h };
+  shCache.set(key, e);
+  return e;
+}
+// 以寬度 w（節點座標）畫圖示，底部中心在 (0, by)。據點對齊整數像素以保持銳利；部隊會移動（smooth），用小數位置避免跳動
+function sprite(c, im, w, by, flip = false, smooth = false) {
   const h = w * im.height / im.width;
-  c.save(); c.shadowColor = 'rgba(0,0,0,.5)'; c.shadowBlur = 8; c.shadowOffsetY = 3;
-  if (flip) c.scale(-1, 1);
-  c.drawImage(im, -w / 2, by - h, w, h); c.restore();
+  const m = c.getTransform(), dw = w * m.a, dh = h * m.d;
+  const sc = shadowed(im, Math.max(1, Math.round(dw)), Math.max(1, Math.round(dh)), flip);
+  const ox = m.e, oy = m.f + (by - h) * m.d;
+  c.save();
+  if (smooth) c.setTransform(dw / sc.w, 0, 0, dh / sc.h, ox - dw / 2, oy);
+  else c.setTransform(1, 0, 0, 1, Math.round(ox - dw / 2), Math.round(oy));
+  c.drawImage(sc.cv, -SH_PAD, -SH_PAD); c.restore();
   return h;
 }
 // 據點圖示：以螢幕像素為單位、原點在據點中心（呼叫端已 translate/scale）
@@ -344,7 +400,7 @@ function drawArmySprite(c, a, sp, now, col, dk) {
   const flip = a.water ? !faceRight : faceRight;
   const bob = a.moving ? Math.abs(Math.sin(now / 180 + a.id)) * 0.25 : 0;
   c.save(); c.translate(x, y + 2.4 - bob);
-  sprite(c, sp, 20, 0, flip);
+  sprite(c, sp, 20, 0, flip, true);
   c.restore();
   // 大旗插在部隊中央後方
   const fx = x + (faceRight ? -2.2 : 2.2), top = y - 16;
