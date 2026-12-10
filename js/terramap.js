@@ -95,6 +95,16 @@ function reliefImage() {
   return null;
 }
 export const reliefReady = () => !!reliefImage();
+// 寫實 2D 大地圖（Gemini 依 relief.webp 重繪的厚塗地形）
+let painted = null, paintedLoading = false;
+function paintedImage() {
+  if (painted || paintedLoading || typeof Image === 'undefined') return painted;
+  paintedLoading = true;
+  const img = new Image();
+  img.onload = () => { painted = img; };
+  img.src = new URL('../img/map/painted.webp', import.meta.url).href;
+  return null;
+}
 
 // ---------- 天下圖：州界（靜態） ----------
 let zhouLayer = null, zhouGrid = null;
@@ -286,7 +296,7 @@ export function drawTerrain(ctx, s, view, z, blend, noBorder = false) {
   const cw = ctx.canvas.width, ch = ctx.canvas.height;
   const sw = cw / z, sh = ch / z;
   ctx.fillStyle = '#1d3644'; ctx.fillRect(0, 0, cw, ch);
-  const base = reliefImage();
+  const base = paintedImage() || reliefImage();
   if (base) ctx.drawImage(base, view.x * base.width / MAP_W, view.y * base.height / MAP_H, sw * base.width / MAP_W, sh * base.height / MAP_H, 0, 0, cw, ch);
   ctx.fillStyle = SEASON_WASH[s.season] || 'transparent'; ctx.fillRect(0, 0, cw, ch);
   const src = (img, k) => [view.x * k, view.y * k, sw * k, sh * k, 0, 0, cw, ch];
@@ -301,7 +311,7 @@ export function drawTerrain(ctx, s, view, z, blend, noBorder = false) {
   }
   if (blend > 0) {
     ctx.globalAlpha = blend;
-    const d = detailLayer(s.season);
+    const d = !painted && detailLayer(s.season);
     if (d) ctx.drawImage(d, ...src(null, DK));
     ctx.drawImage(hexOwners(s).cv, ...src(null, RK));
     ctx.globalAlpha = 1;
