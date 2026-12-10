@@ -17,7 +17,7 @@ test('開場雙方氣力為 0', () => { const { d } = fresh(); assert.deepEqual(
 test('守勝攻：守方 +40，敗方不得氣', () => { assert.deepEqual(qiAfter('def', 'atk'), [40, 0]); assert.deepEqual(qiAfter('atk', 'def'), [0, 40]); });
 test('攻勝奇：攻方 +35，敗方不得氣', () => { assert.deepEqual(qiAfter('atk', 'trick'), [35, 0]); assert.deepEqual(qiAfter('trick', 'atk'), [0, 35]); });
 test('守被奇破：雙方都不得氣', () => { assert.deepEqual(qiAfter('def', 'trick'), [0, 0]); assert.deepEqual(qiAfter('trick', 'def'), [0, 0]); });
-test('同守：雙方各 +40', () => assert.deepEqual(qiAfter('def', 'def'), [40, 40]));
+test('同守平手：雙方都不得氣', () => assert.deepEqual(qiAfter('def', 'def'), [0, 0]));
 test('同攻、同奇：不得氣', () => { assert.deepEqual(qiAfter('atk', 'atk'), [0, 0]); assert.deepEqual(qiAfter('trick', 'trick'), [0, 0]); });
 test('任何三次成功都能集滿，兩次不行，且氣力封頂', () => {
   for (const seq of [['def', 'def', 'def'], ['def', 'def', 'atk'], ['def', 'atk', 'atk'], ['atk', 'atk', 'atk']]) {

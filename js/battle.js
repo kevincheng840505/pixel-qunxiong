@@ -274,7 +274,7 @@ export function retreat(b, side) {
 export const DUEL_MOVES = { atk: '攻', def: '守', trick: '奇' };
 const DUEL_BEATS = { atk: 'trick', trick: 'def', def: 'atk' };
 // 氣力值（0～100）：守 +40、攻勝 +35，任何三次成功都能集滿（35×3=105），因此最快第 4 合就能重擊。
-// 該合落敗一律不得氣（例如守被奇破）；同守雙方各 +40，同攻、同奇與奇勝不得氣。
+// 該合落敗一律不得氣（例如守被奇破）；同守平手雙方都不得氣，同攻、同奇與奇勝不得氣。
 // 重擊：氣滿才能出，代替一般招式。必中（不論對手出什麼，對手該合不得氣），
 // 傷害為普通勝招的 2 倍（勢均力敵時約 46 對 23），耗盡氣力。雙方同時重擊則互受重擊。
 export const DUEL_HEAVY = 'heavy';
@@ -347,8 +347,8 @@ export function duelRound(s, duel, mine, theirs = duelAiMove(s, duel.qiD, duel.w
     const d = Math.max(8, dmg(duel.d, duel.a)); duel.hpA -= d;
     txt = `${duel.d.name}以「${DUEL_MOVES[theirs]}」破了你的「${DUEL_MOVES[mine]}」，你負傷了！`;
   }
-  // 該合沒輸才得氣（重擊合與奇都不得氣）
-  const qiGain = (me, foe) => DUEL_BEATS[foe] === me || foe === DUEL_HEAVY ? 0
+  // 該合沒輸才得氣（重擊合與奇都不得氣）；同守平手雙方都不得氣，免得一味死守就集滿氣
+  const qiGain = (me, foe) => DUEL_BEATS[foe] === me || foe === DUEL_HEAVY || (me === 'def' && foe === 'def') ? 0
     : me === 'def' ? QI_DEF : me === 'atk' && me !== foe ? QI_ATK_WIN : 0;
   duel.qiA = Math.min(QI_MAX, duel.qiA + qiGain(mine, theirs));
   duel.qiD = Math.min(QI_MAX, duel.qiD + qiGain(theirs, mine));
