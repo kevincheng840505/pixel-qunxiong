@@ -273,11 +273,18 @@ export function retreat(b, side) {
 // 攻 剋 奇、奇 剋 守、守 剋 攻
 export const DUEL_MOVES = { atk: '攻', def: '守', trick: '奇' };
 const DUEL_BEATS = { atk: 'trick', trick: 'def', def: 'atk' };
+// 氣力值（0～100）：守 +40、攻勝 +35，任何三次成功都能集滿（35×3=105），因此最快第 4 合就能重擊。
+// 該合落敗一律不得氣（例如守被奇破）；同守雙方各 +40，同攻、同奇與奇勝不得氣。
+// 重擊：氣滿才能出，代替一般招式。必中（不論對手出什麼，對手該合不得氣），
+// 傷害為普通勝招的 2 倍（勢均力敵時約 46 對 23），耗盡氣力。雙方同時重擊則互受重擊。
+export const DUEL_HEAVY = 'heavy';
+export const QI_MAX = 100, QI_DEF = 40, QI_ATK_WIN = 35;
+const HEAVY_MULT = 2;
 
 export function createDuel(s, a, d) {
   // 對手的傾向：勇越高越愛進攻，謀越高越愛奇招
   const w = { atk: 30 + d.str / 3, def: 30 + (100 - d.str) / 4, trick: 20 + d.int / 3 };
-  return { a, d, hpA: 100, hpD: 100, round: 0, w, last: null, over: false, winner: null };
+  return { a, d, hpA: 100, hpD: 100, qiA: 0, qiD: 0, round: 0, w, last: null, over: false, winner: null };
 }
 
 export function duelHint(s, duel) {
@@ -293,12 +300,23 @@ function weighted(s, w) {
   return 'trick';
 }
 
-export function duelRound(s, duel, mine) {
-  const theirs = weighted(s, duel.w);
+// AI 出招：氣滿必出重擊，否則依權重
+const duelAiMove = (s, qi, w) => qi >= QI_MAX ? DUEL_HEAVY : weighted(s, w);
+
+// theirs 預設由 AI 決定。氣力未滿不能重擊，該次出招無效（不算一合）。
+export function duelRound(s, duel, mine, theirs = duelAiMove(s, duel.qiD, duel.w)) {
+  if (mine === DUEL_HEAVY && duel.qiA < QI_MAX) return duel;
   duel.round++;
   let txt;
   const dmg = (x, y) => Math.round(18 + (x.str - y.str) * 0.6 + rand(s) * 10);
-  if (mine === theirs) {
+  const heavy = (x, y) => HEAVY_MULT * Math.max(8, dmg(x, y));
+  if (mine === DUEL_HEAVY || theirs === DUEL_HEAVY) {
+    if (mine === DUEL_HEAVY) { duel.hpD -= heavy(duel.a, duel.d); duel.qiA = 0; }
+    if (theirs === DUEL_HEAVY) { duel.hpA -= heavy(duel.d, duel.a); duel.qiD = 0; }
+    txt = mine === theirs ? '雙方同時使出「重擊」，兩敗俱傷！'
+      : mine === DUEL_HEAVY ? `你氣貫長虹，一記「重擊」轟開${duel.d.name}的架勢！`
+      : `${duel.d.name}蓄滿氣力，一記「重擊」轟得你踉蹌後退！`;
+  } else if (mine === theirs) {
     const a = Math.max(4, Math.round(dmg(duel.a, duel.d) / 3)), d = Math.max(4, Math.round(dmg(duel.d, duel.a) / 3));
     duel.hpD -= a; duel.hpA -= d; txt = `雙方同時出「${DUEL_MOVES[mine]}」，刀來槍往，互有損傷。`;
   } else if (DUEL_BEATS[mine] === theirs) {
@@ -308,6 +326,11 @@ export function duelRound(s, duel, mine) {
     const d = Math.max(8, dmg(duel.d, duel.a)); duel.hpA -= d;
     txt = `${duel.d.name}以「${DUEL_MOVES[theirs]}」破了你的「${DUEL_MOVES[mine]}」，你負傷了！`;
   }
+  // 該合沒輸才得氣（重擊合與奇都不得氣）
+  const qiGain = (me, foe) => DUEL_BEATS[foe] === me || foe === DUEL_HEAVY ? 0
+    : me === 'def' ? QI_DEF : me === 'atk' && me !== foe ? QI_ATK_WIN : 0;
+  duel.qiA = Math.min(QI_MAX, duel.qiA + qiGain(mine, theirs));
+  duel.qiD = Math.min(QI_MAX, duel.qiD + qiGain(theirs, mine));
   duel.hpA = Math.max(0, duel.hpA); duel.hpD = Math.max(0, duel.hpD);
   duel.last = { mine, theirs, txt };
   if (duel.hpA <= 0 || duel.hpD <= 0 || duel.round >= 6) {
@@ -320,7 +343,7 @@ export function duelRound(s, duel, mine) {
 // 自動單挑（AI 對 AI 或略過時）
 export function autoDuel(s, a, d) {
   const duel = createDuel(s, a, d);
-  while (!duel.over) duelRound(s, duel, weighted(s, { atk: 33, def: 33, trick: 33 }));
+  while (!duel.over) duelRound(s, duel, duelAiMove(s, duel.qiA, { atk: 33, def: 33, trick: 33 }));
   return duel;
 }
 

@@ -354,6 +354,8 @@ body.marching #panel { opacity: .75; }
 .duel .vs { display: flex; justify-content: space-around; align-items: center; }
 .duel img { width: 96px; height: 96px; border: 2px solid var(--line2); border-radius: 50%; }
 .duel .hp { width: 120px; margin: 4px auto; }
+.duel .qi { width: 120px; margin: 4px auto; font-size: 12px; color: var(--tx2); }
+.duel .qi.full { color: var(--acc-hi); font-weight: 700; }
 .duel .moves .btn { font-size: 22px; width: 84px; }
 .vsx { font-size: 28px; color: var(--danger); font-weight: 900; }
 .help h4 { margin: 14px 0 4px; color: var(--acc-hi); }
