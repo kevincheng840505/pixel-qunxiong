@@ -281,8 +281,8 @@ body.marching #panel { opacity: .75; }
 #bf-overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 /* 戰場棋盤套冷色調，與地圖一致 */
 #bf { filter: saturate(.62) brightness(.66) contrast(1.12); }
-/* 寫實 2D 地圖：略收彩度，與深色介面相襯 */
-#mapwrap.m2d #map { filter: saturate(.9) brightness(.92); }
+/* 2D 地圖（3D 不支援時）同樣壓暗 */
+#mapwrap.m2d #map { filter: saturate(.6) brightness(.66) contrast(1.08); }
 #bfwrap::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1; background: #a8b9d2; mix-blend-mode: multiply; }
 .dmg { position: absolute; color: #fff; font-weight: 900; font-size: clamp(13px, 2.4vw, 20px); text-shadow: 0 2px 0 #7a1d18, 0 0 6px rgba(0,0,0,.8); animation: up 1s ease-out forwards; white-space: nowrap; }
 .dmg.fail { color: #dfe8ee; text-shadow: 0 2px 0 #23323e, 0 0 6px rgba(0,0,0,.8); }
