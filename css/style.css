@@ -278,9 +278,11 @@ body.marching #panel { opacity: .75; }
 .captive { display: flex; gap: 12px; align-items: center; }
 .captive img { width: 72px; height: 72px; border: 1px solid var(--line2); border-radius: 4px; }
 
-#toast { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 80; display: flex; flex-direction: column; gap: 4px; pointer-events: none; width: min(92%, 480px); }
+#toast { position: absolute; left: 50%; top: 100px; transform: translateX(-50%); z-index: 80; display: flex; flex-direction: column; gap: 4px; pointer-events: none; width: min(92%, 480px); }
 .toast { background: rgba(14,20,28,.96); color: var(--tx); padding: 10px 14px; font-size: 14px; border: 1px solid var(--line2); border-left: 3px solid var(--acc); border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,.5); animation: tin .2s ease-out; }
-@keyframes tin { from { transform: translateY(8px); opacity: 0; } }
+@keyframes tin { from { transform: translateY(-10px); opacity: 0; } }
+.toast.tap { pointer-events: auto; cursor: pointer; }
+.toast.tap::after { content: '　點此查看史冊 ›'; color: var(--acc-hi); font-size: 12px; white-space: nowrap; }
 
 /* ---------- 戰鬥 ---------- */
 #screen-battle { background: var(--bg0); color: var(--tx); }
@@ -500,7 +502,7 @@ body.marching #panel { opacity: .75; }
   #timeline .ty { font-size: 11px; padding: 0 3px; }
   #followbar, #pickbar { top: 44px; }
   #pickbar { font-size: 13px; }
-  #toast { bottom: 60px; }
+  #toast { top: 52px; }
 }
 
 /* ---------- 開局選項 ---------- */
@@ -541,6 +543,7 @@ body.marching #panel { opacity: .75; }
 .chron .it { display: flex; gap: 6px; align-items: baseline; font-size: 13px; padding: 3px 0; }
 .chron .it.locked { color: var(--tx3); }
 .chron .it .t { color: var(--tx3); font-size: 11px; flex: none; }
+.chron .it b, .chron .it .sseal { flex: none; white-space: nowrap; }
 .logline.story { color: #8fb8d8; }
 .duel .pseudo { display: flex; gap: 2px; justify-content: center; }
 .duel .pseudo img { width: 56px; height: 56px; }
@@ -709,3 +712,15 @@ body.picking #maptabs, body.picking #coach { display: none; }
 }
 .title-seal { background: linear-gradient(180deg, #4b84d6, #234c8c); color: #fff; border: 1px solid #000; border-radius: var(--radius); }
 #screen-select { background: radial-gradient(ellipse at 50% 0%, #1b2433, #08090b 70%); }
+
+/* 史冊分頁 */
+.ctabs { display: flex; margin: 0 0 10px; }
+.ctabs .btn { flex: 1; }
+.ctabs.sm { margin-top: -2px; }
+.badge { display: inline-block; min-width: 1.6em; margin-left: 5px; padding: 0 5px; border-radius: 8px; background: var(--danger); color: #fff; font-size: 11px; line-height: 1.5; text-shadow: none; vertical-align: 1px; }
+.crec .ci { padding: 8px 0 9px; border-bottom: 1px solid var(--line); }
+.crec .ch1 { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.crec .ch1 b { color: #fff; font-size: 15px; }
+.crec .t { color: var(--tx3); font-size: 11px; }
+.crec .cc { color: var(--acc-hi); font-size: 12px; margin-top: 3px; }
+.crec .cx { color: var(--tx2); font-size: 13px; line-height: 1.6; margin-top: 2px; }
