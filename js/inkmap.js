@@ -85,13 +85,14 @@ export function drawInkMap(ctx, s, view, opts = {}) {
   const now = opts.t || 0;
   // 據點
   const sorted = [...s.cities].sort((a, b) => a.y - b.y);
+  NK = nodeScale(bl, view.z); RING = Math.max(1, 0.75 / NK);
   for (const c of sorted) {
     if (opts.pick && opts.pick.has(c.id)) {
-      const pr = 18 * px * dpr; ctx.fillStyle = 'rgba(179,38,30,.18)'; ctx.beginPath(); ctx.arc(c.x, c.y, pr, 0, 7); ctx.fill();
+      const pr = Math.max(18, nodeBox(c).hw * NK) * px * dpr; ctx.fillStyle = 'rgba(179,38,30,.18)'; ctx.beginPath(); ctx.arc(c.x, c.y, pr, 0, 7); ctx.fill();
       ctx.strokeStyle = 'rgba(179,38,30,.8)'; ctx.lineWidth = 1.5 * px; ctx.setLineDash([3 * px, 2 * px]); ctx.stroke(); ctx.setLineDash([]);
     }
     if (opts.hover === c.id) {
-      const hr = 26 * px * dpr, rg = ctx.createRadialGradient(c.x, c.y, 1 * px, c.x, c.y, hr);
+      const hr = Math.max(26, nodeBox(c).hw * 1.3 * NK) * px * dpr, rg = ctx.createRadialGradient(c.x, c.y, 1 * px, c.x, c.y, hr);
       rg.addColorStop(0, 'rgba(255,226,140,.55)'); rg.addColorStop(1, 'rgba(255,226,140,0)');
       ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(c.x, c.y, hr, 0, 7); ctx.fill();
     }
@@ -251,8 +252,19 @@ function drawWeather(c, v, vw, vh, now, season, night) {
 }
 
 let NOW = 0, WS = 1, ABL = 0;
-// 據點圖示的螢幕倍率：州郡圖放大，但不超過據點間距（手機上城池才不會擠成一團）
-export const nodeScale = (bl, z) => Math.min(0.62 + 1.1 * bl, Math.max(0.62, 0.17 * z));
+// 據點圖示的螢幕倍率（每個圖示單位幾個螢幕像素）：城池是地上的實物，跟地圖一起縮放，
+// 在地圖上的實際大小固定（約與州郡圖預設視角下相同），拉近變大、拉遠變小。點選另由介面層放寬判定。
+export const NODE_K = 0.17;
+export const nodeScale = (bl, z) => NODE_K * z;
+// 據點圖示的外框（圖示單位，原點在據點中心）：hw 半寬、top 上緣（含旗）、bot 下緣。點選判定用
+export function nodeBox(n) {
+  if (n.kind === 'pass') return { hw: 20, top: -24, bot: 16 };
+  if (n.kind === 'port') return { hw: 20, top: -24, bot: 15 };
+  const w = n.size === '大' ? 62 : n.size === '中' ? 52 : 42;
+  return { hw: w / 2, top: -w * 0.62, bot: w * 0.34 };
+}
+// 選取／目標圈的倍率：拉遠時圖示很小，圈維持至少一定的螢幕大小才看得見
+let RING = 1, NK = 1;
 // 寫實 2D 圖示（Gemini 繪製、去背）：載入前先用程式畫的舊圖示
 const SPR = {}, SPR_LIST = ['city-L1', 'city-L2', 'city-M1', 'city-M2', 'city-S1', 'city-S2', 'pass1', 'pass2', 'port1', 'port2', 'army1', 'fleet1'];
 for (const n of SPR_LIST) {
@@ -295,10 +307,11 @@ function drawNode(c, n, selected, targeted, now = 0) {
   NOW = now;
   if (selected || targeted) {
     const ph = (now / 900) % 1;
-    c.strokeStyle = selected ? 'rgba(255,222,140,.95)' : 'rgba(226,60,40,.95)'; c.lineWidth = 2.4;
-    c.beginPath(); c.ellipse(0, 2, 24, 16, 0, 0, 7); c.stroke();
-    c.strokeStyle = selected ? `rgba(255,222,140,${0.7 * (1 - ph)})` : `rgba(226,60,40,${0.7 * (1 - ph)})`; c.lineWidth = 1.5;
-    c.beginPath(); c.ellipse(0, 2, 24 + ph * 10, 16 + ph * 7, 0, 0, 7); c.stroke();
+    const r = RING;   // 線寬固定約 2 個螢幕像素
+    c.strokeStyle = selected ? 'rgba(255,222,140,.95)' : 'rgba(226,60,40,.95)'; c.lineWidth = 2.2 / NK;
+    c.beginPath(); c.ellipse(0, 2 * r, 24 * r, 16 * r, 0, 0, 7); c.stroke();
+    c.strokeStyle = selected ? `rgba(255,222,140,${0.7 * (1 - ph)})` : `rgba(226,60,40,${0.7 * (1 - ph)})`; c.lineWidth = 1.4 / NK;
+    c.beginPath(); c.ellipse(0, 2 * r, (24 + ph * 10) * r, (16 + ph * 7) * r, 0, 0, 7); c.stroke();
   }
   if (n.kind === 'pass') return drawPass(c, n);
   if (n.kind === 'port') return drawPort(c, n);
