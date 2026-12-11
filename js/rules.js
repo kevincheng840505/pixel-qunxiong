@@ -627,8 +627,21 @@ export function endMonthEconomy(s) {
 }
 export const endSeasonEconomy = endMonthEconomy;
 
+// 月初：赴任中的武將（army.js transfer）倒數，抵達前不能行動
+export function travelTick(s) {
+  for (const g of s.generals) {
+    const t = g.travel;
+    if (!t) continue;
+    if (g.status !== 'active' || g.army || g.city !== t.to || city(s, t.to).owner !== g.faction) { g.travel = null; continue; }
+    if (--t.left > 0) { g.acted = true; continue; }
+    g.travel = null;
+    if (g.faction === s.player && t.long) log(s, `${g.name}抵達${city(s, t.to).name}。`);
+  }
+}
+
 export function advanceMonth(s) {
   for (const g of s.generals) g.acted = false;
+  travelTick(s);
   s.turn++;
   s.month = (s.month + 1) % 12;
   if (s.month === 0) { s.year++; lifeTick(s); }

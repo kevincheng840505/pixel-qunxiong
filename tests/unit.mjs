@@ -4,7 +4,7 @@ import * as R from '../js/rules.js';
 import { newScenarioGame } from '../js/scenario.js';
 import { FAMINE } from '../js/balance.js';
 import { planTurn } from '../js/ai.js';
-import { findPath } from '../js/army.js';
+import { findPath, transfer, transferRoute } from '../js/army.js';
 import { routeOf } from '../js/terrain.js';
 
 const tests = [];
@@ -83,6 +83,60 @@ test('尋路：二元堆與原本的排序寫法結果完全相同', () => {
       for (const a of s.cities) for (const b of s.cities) assert.deepEqual(findPath(s, 'cao', a.id, b.id), findPathSort(s, 'cao', a.id, b.id));
     }
   }
+});
+
+test('武將移動：只能去己方據點，依路程花 1～數個月，途中不能行動', () => {
+  const s = newScenarioGame('200', 'cao', 5);
+  const cn = n => s.cities.find(c => c.name === n);
+  const xu = cn('許昌'), luo = cn('洛陽'), cl = cn('陳留');
+  assert.equal(xu.owner, 'cao'); assert.equal(luo.owner, 'cao');
+  const gs = R.gensIn(s, xu.id, 'cao').filter(g => !g.acted);
+  assert.ok(gs.length >= 2);
+  // 鄰近：一個月內抵達
+  const near = transferRoute(s, 'cao', xu.id, cl.id);
+  assert.equal(near.months, 1);
+  let r = transfer(s, 'cao', xu.id, cl.id, [gs[0].id]);
+  assert.ok(r.ok, r.msg);
+  assert.equal(gs[0].city, cl.id); assert.ok(gs[0].acted);
+  assert.ok(!transfer(s, 'cao', cl.id, xu.id, [gs[0].id]).ok, '已行動者不能再移動');
+  R.advanceMonth(s);
+  assert.ok(!gs[0].acted && !gs[0].travel, '下個月即可行動');
+  // 遠途：多個月，途中仍算已行動
+  const far = R.citiesOf(s, 'cao').map(c => ({ c, rt: transferRoute(s, 'cao', xu.id, c.id) })).filter(x => x.rt).sort((a, b) => b.rt.days - a.rt.days)[0];
+  assert.ok(far.rt.months >= 2, `最遠 ${far.c.name} ${far.rt.days.toFixed(0)} 日`);
+  const g = R.gensIn(s, xu.id, 'cao').find(x => !x.acted);
+  r = transfer(s, 'cao', xu.id, far.c.id, [g.id]);
+  assert.ok(r.ok, r.msg);
+  for (let m = 1; m < far.rt.months; m++) { R.advanceMonth(s); assert.ok(g.acted && g.travel, `第 ${m} 月仍在途中`); }
+  R.advanceMonth(s);
+  assert.ok(!g.acted && !g.travel);
+  // 不能去別家或中立據點
+  const foe = s.cities.find(c => c.owner && c.owner !== 'cao');
+  const h = R.gensIn(s, xu.id, 'cao').find(x => !x.acted);
+  assert.ok(!transfer(s, 'cao', xu.id, foe.id, [h.id]).ok);
+  assert.equal(transferRoute(s, 'cao', xu.id, foe.id), null);
+});
+test('武將移動：目的地失守時取消赴任狀態', () => {
+  const s = newScenarioGame('200', 'cao', 5);
+  const xu = s.cities.find(c => c.name === '許昌');
+  const far = R.citiesOf(s, 'cao').map(c => ({ c, rt: transferRoute(s, 'cao', xu.id, c.id) })).filter(x => x.rt && x.rt.months >= 2)[0];
+  const g = R.gensIn(s, xu.id, 'cao').find(x => !x.acted);
+  assert.ok(transfer(s, 'cao', xu.id, far.c.id, [g.id]).ok);
+  far.c.owner = 'sun'; g.city = xu.id;
+  R.advanceMonth(s);
+  assert.ok(!g.travel && !g.acted);
+});
+test('電腦勢力會把閒置武將調往缺將的前線', () => {
+  let moved = 0;
+  for (const seed of [1, 2, 3]) {
+    const s = newScenarioGame('200', 'cao', seed);
+    for (let i = 0; i < 6; i++) {
+      for (const f of Object.values(s.factions)) if (f.alive && f.id !== s.player) planTurn(s, f.id);
+      moved += s.generals.filter(g => g.travel && g.faction !== s.player).length;
+      R.advanceMonth(s);
+    }
+  }
+  assert.ok(moved > 0);
 });
 
 let bad = 0;

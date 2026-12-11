@@ -6,7 +6,7 @@ import {
 } from './rules.js';
 import { DOMINANCE as DOM } from './balance.js';
 import { prefType } from './battle.js';
-import { muster, reroute, findPath, FOOD_RATE, armiesOf } from './army.js';
+import { muster, reroute, findPath, FOOD_RATE, armiesOf, transfer, transferRoute } from './army.js';
 import { armyTroops } from './rules.js';
 import { routeOf } from './terrain.js';
 
@@ -93,6 +93,9 @@ export function planTurn(s, fid) {
     orders--;
   }
 
+  // 1.5) 調動武將：空城補人、後方閒將往前線（不耗軍令，每月至多兩批）
+  aiTransfers(s, fid, myCities);
+
   // 2) 內政
   const work = [];
   for (const c of myCities) {
@@ -122,9 +125,6 @@ export function planTurn(s, fid) {
     if (frontline(s, fid, c) || c.troops < 4000) continue;
     const dest = ADJ[c.id].map(id => city(s, id)).filter(x => x.owner === fid && frontline(s, fid, x)).sort((a, b) => a.troops - b.troops)[0];
     if (dest) moveUnits(s, fid, c.id, dest.id, [], Math.floor(c.troops * 0.6));
-    // 武將也往前線靠
-    const idle = gensIn(s, c.id, fid).filter(g => g.id !== f.ruler);
-    if (dest && idle.length > 1) moveUnits(s, fid, c.id, dest.id, [idle[0].id], 0);
   }
 
   // 4) 外交
@@ -164,6 +164,32 @@ export function planTurn(s, fid) {
     s.log.unshift({ t: '', text: `${f.name}遣使贈送 200 金，表示友好。`, kind: '' });
   }
   return attacks;
+}
+
+// 武將調動：先補沒有武將的前線據點，再把後方多餘的閒將送往缺將的前線
+function aiTransfers(s, fid, myCities) {
+  const f = fac(s, fid);
+  const idle = c => gensIn(s, c.id, fid).filter(g => !g.acted && g.id !== f.ruler);
+  const staff = c => gensIn(s, c.id, fid).length;
+  const need = myCities.filter(c => frontline(s, fid, c) && staff(c) < 2)
+    .sort((a, b) => staff(a) - staff(b) || threat(s, fid, b) - threat(s, fid, a));
+  let moves = 0;
+  for (const t of need) {
+    if (moves >= 2) break;
+    // 捐出方：後方據點留一人，前線據點至少留三人
+    let best = null;
+    for (const c of myCities) {
+      if (c === t) continue;
+      const free = idle(c), keep = frontline(s, fid, c) ? 3 : 1;
+      if (!free.length || staff(c) - 1 < keep) continue;
+      const rt = transferRoute(s, fid, c.id, t.id);
+      if (!rt || rt.months > 3) continue;
+      if (!best || rt.months < best.rt.months || (rt.months === best.rt.months && free.length > best.free.length)) best = { c, rt, free };
+    }
+    if (!best) continue;
+    const g = best.free.sort((a, b) => b.str + b.int - (a.str + a.int))[0];
+    if (transfer(s, fid, best.c.id, t.id, [g.id]).ok) moves++;
+  }
 }
 
 // 電腦勢力：出陣與部隊管理

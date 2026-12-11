@@ -261,6 +261,7 @@ body.marching #panel { opacity: .75; }
 .modal-box h3 { margin: 0 0 12px; font-size: 19px; font-weight: 700; letter-spacing: 2px; padding-bottom: 10px; border-bottom: 1px solid var(--line); color: #fff; }
 .modal-box .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
 .modal-box .foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px; margin-top: 12px; }
+.modal-box .foot.sticky { position: sticky; bottom: -14px; margin: 8px -16px -14px; padding: 10px 16px 14px; background: var(--bg2); border-top: 1px solid var(--line2); z-index: 2; }
 .modal-box select, .modal-box input[type=range] { font-family: var(--font); font-size: 14px; accent-color: var(--acc); }
 .modal-box select { background: var(--bg3); color: var(--tx); border: 1px solid var(--line2); border-radius: 4px; padding: 4px 6px; }
 .close-x { position: absolute; right: 8px; top: 8px; z-index: 2; }

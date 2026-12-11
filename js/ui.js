@@ -852,6 +852,7 @@ function renderPanel() {
     const ok = { farm: c.kind === 'city', market: c.kind !== 'pass' };
     html += `<div class="actions">
       <button class="btn red" data-pa="muster" ${dis}>出陣<small>令 1</small></button>
+      <button class="btn" data-pa="transfer" ${dis}>移動<small>令 1</small></button>
       ${['draft', 'farm', 'market', 'wall', 'govern', 'search'].map(a => { const A_ = R.ACTIONS[a]; return `<button class="btn" data-pa="${a}" ${dis || (ok[a] === false ? 'disabled' : '')}>${A_.name}<small>令 1${A_.gold ? `・金 ${A_.gold}` : ''}</small></button>`; }).join('')}
       <button class="btn" data-pa="reward">賞賜<small>金 100</small></button>
     </div>`;
@@ -881,9 +882,11 @@ function genRow(g, showDone, extra = '', hl = null) {
   const st = k => `<span class="${hl && hl.stat === k ? 'hl' : ''}">${STAT_NAME[k]}${g[k]}</span>`;
   return `<div class="grow ${extra}" data-g="${g.id}">${portraitImg(g)}<div><div class="nm">${isRuler ? '👑' : ''}${esc(g.name)}</div>
     <div class="st">${st('str')}${st('int')}${st('pol')}${st('cha')}</div></div>
-    ${hl && hl.preview ? `<span class="pv">${hl.preview}</span>` : showDone ? `<span class="done">${g.army ? '出陣中' : g.acted ? '已行動' : '待命'}</span>` : ''}</div>`;
+    ${hl && hl.preview ? `<span class="pv">${hl.preview}</span>` : showDone ? `<span class="done">${genState(g)}</span>` : ''}</div>`;
 }
-const genWhere = g => g.army ? `${AR.leaderOf(S, AR.armyOf(S, g.army)).name}軍` : g.city ? R.city(S, g.city).name : '－';
+// 武將狀態：出陣中／赴任中（剩幾個月）／已行動／待命
+const genState = g => g.army ? '出陣中' : g.travel ? (g.travel.left > 1 ? `赴任中・${g.travel.left} 個月` : '赴任中') : g.acted ? '已行動' : '待命';
+const genWhere = g => g.army ? `${AR.leaderOf(S, AR.armyOf(S, g.army)).name}軍` : g.travel ? `${R.city(S, g.travel.from).name}→${R.city(S, g.travel.to).name}途中` : g.city ? R.city(S, g.city).name : '－';
 
 function overviewHtml() {
   const f = R.fac(S, S.player);
@@ -974,6 +977,7 @@ function panelAction(a) {
     openMuster(src, c.id); return;
   }
   if (a === 'reward') { openReward(c.id); return; }
+  if (a === 'transfer') { if (needOrder()) openTransfer(c.id); return; }
   if (!needOrder()) return;
   pickGeneral(c.id, a);
 }
@@ -1051,6 +1055,43 @@ function pickGeneral(cid, act) {
     renderAll();
   }, { dock: true });
   $('modal-box').querySelectorAll('.grow').forEach(el => el.setAttribute('data-a', 'g'));
+}
+
+// ---------- 移動（調動武將） ----------
+// 先在地圖上選己方目的地，再勾選要移動的武將；路程越遠赴任越久
+function openTransfer(from) {
+  const src = R.city(S, from);
+  const avail = R.gensIn(S, from, S.player).filter(g => !g.acted);
+  if (!avail.length) { toast(`${src.name}沒有待命的武將`); return; }
+  const set = new Set(R.citiesOf(S, S.player).filter(c => c.id !== from && AR.transferRoute(S, S.player, from, c.id)).map(c => c.id));
+  if (!set.size) { toast('沒有可以前往的己方據點'); return; }
+  const picked = new Set();
+  const draw = to => {
+    const t = R.city(S, to), rt = AR.transferRoute(S, S.player, from, to);
+    const here = R.gensIn(S, to, S.player).length;
+    const eta = rt.months > 1 ? `約 ${Math.ceil(rt.days)} 日・<b>${rt.months} 個月</b>後抵達，途中無法執行指令` : `約 ${Math.max(1, Math.ceil(rt.days))} 日・本月內抵達，下個月即可行動`;
+    openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>移動・${src.name} → ${t.name}</h3>
+      <div class="row"><b>${t.name}</b><span class="muted">${KIND_TAG(t)}・兵 ${fmt(t.troops)}・現有武將 ${here} 人</span><button class="btn small" data-a="dest">更改</button></div>
+      ${terrainBar(from, rt.path)}
+      <div class="note">${eta}。武將輕騎赴任，不帶兵；要調兵請用「出陣」並以己方據點為目的地。</div>
+      <div class="sec">選擇武將（可多選）</div>
+      <div class="glist">${avail.map(g => genRow(g, false, picked.has(g.id) ? 'sel' : '', { preview: picked.has(g.id) ? '✓ 移動' : '' })).join('')}</div>
+      <div class="foot sticky"><button class="btn red big" data-a="go" ${picked.size ? '' : 'disabled'}>移動 ${picked.size || ''} 人（軍令 1）</button></div>`,
+    (a, el) => {
+      if (a === 'g') { const id = +el.dataset.g; if (picked.has(id)) picked.delete(id); else picked.add(id); draw(to); }
+      else if (a === 'dest') { if (isNarrow()) closeModal(); enterPick(`${src.name}移動：點選目的地`, set, draw, isNarrow() ? () => draw(to) : null); }
+      else if (a === 'go') {
+        if (!needOrder()) return;
+        const r = AR.transfer(S, S.player, from, to, [...picked]);
+        if (!r.ok) { toast(r.msg); return; }
+        S.orders--;
+        closeModal(); toast(r.msg, 3500); R.log(S, r.msg);
+        renderAll();
+      }
+    }, { dock: true });
+    $('modal-box').querySelectorAll('.glist .grow').forEach(el => el.setAttribute('data-a', 'g'));
+  };
+  enterPick(`${src.name}移動武將：點選己方目的地`, set, draw, null);
 }
 
 function openReward(cid) {
@@ -1491,7 +1532,7 @@ function openGenerals() {
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>我方武將（${gens.length}）</h3>
     <div class="glist">${gens.map(g => `<div class="grow" data-a="g" data-g="${g.id}">${portraitImg(g)}<div><div class="nm">${esc(g.name)}</div>
       <div class="st"><span>勇${g.str}</span><span>謀${g.int}</span><span>治${g.pol}</span><span>德${g.cha}</span></div></div>
-      <div class="muted">${genWhere(g)}<br>忠${g.loyalty}</div><span class="done">${g.army ? '出陣中' : g.acted ? '已行動' : '待命'}</span></div>`).join('')}</div>`,
+      <div class="muted">${genWhere(g)}<br>忠${g.loyalty}</div><span class="done">${genState(g)}</span></div>`).join('')}</div>`,
   (a, el) => { if (a === 'g') openGeneral(+el.dataset.g, true); });
 }
 
@@ -1649,6 +1690,7 @@ function openHelp() {
     <h4>軍情看板、時間軸、跟拍</h4><p>左上「軍情」列出天下所有部隊的狀態與預計抵達月數，紅色「來犯」是正朝我方據點前進的敵軍，點一列即可定位。發光流動的線是各部隊的行軍路線（橘色為我軍、紅色為來犯）。
     地圖下方時間軸顯示今年各月：金色為本月，紅數字為該月戰事數，黃點為秋收、紅點為聯軍期滿、藍點為停戰期滿，點月份可看當月大事。右上「跟拍」讓鏡頭跟著下一支即將交戰的部隊，☾／☀ 切換晝夜。</p>
     <h4>回合與軍令</h4><p>一個月一回合。每月有若干<b>軍令</b>（君主德越高、城池越多就越多），內政、出陣、外交每個指令花 1 點。每位武將每月只能行動一次。</p>
+    <h4>移動武將</h4><p>在己方據點按<b>移動</b>（1 軍令），點選另一座己方據點，再勾選要調過去的武將（可多選）。只能經由己方或和平勢力的據點前往；鄰近據點本月內抵達，路途遙遠則需數個月，赴任途中不能執行指令。武將不帶兵，調兵請用出陣並以己方據點為目的地。</p>
     <h4>出陣與行軍</h4><ul><li>在己方據點按<b>出陣</b>，選最多 5 位武將、兵種與兵力，攜帶糧草，再到地圖上點選目的地（紅圈為可抵達的地點），出陣畫面會顯示路線經過的地形與預計天數。</li>
     <li>按「結束本月」後，所有勢力的部隊同時沿道路前進。部隊只能穿過己方或和平勢力的據點，遇到敵方或中立據點就停下攻城。</li>
     <li>敵我部隊在路上相遇會打<b>野戰</b>（水路上是水戰），沒有城牆，12 回合內分勝負。</li>
@@ -1682,7 +1724,8 @@ function openHelp() {
 }
 
 // 測試用：網址加上 ?debug 時開放內部狀態
-if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; } };
+if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; },
+  get sel() { return sel; }, set sel(v) { sel = v; selArmy = null; renderAll(); }, pick: id => { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(id); } };
 
 // 手機：點日期展開／收合本年時間軸
 $('tb-date').addEventListener('click', () => { document.body.classList.toggle('tl-on'); });
