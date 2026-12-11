@@ -2,7 +2,7 @@
 import {
   fac, city, citiesOf, gensIn, gensOf, ADJ, atPeace, doCityAction, calcOrders, chance, rand, clamp,
   capOf, troopCapOf, moveUnits, diplomacy, power, gen, randInt, recruitChance, changeRel, pick,
-  dominant, bordering,
+  dominant, bordering, defendersIn,
 } from './rules.js';
 import { DOMINANCE as DOM } from './balance.js';
 import { prefType } from './battle.js';
@@ -13,7 +13,7 @@ import { routeOf } from './terrain.js';
 const THRESH = { 擴張: 0.95, 穩健: 1.15, 投機: 1.0, 守成: 1.4 };
 
 function defenseStrength(s, c) {
-  const gens = c.owner ? gensIn(s, c.id, c.owner) : [];
+  const gens = c.owner ? defendersIn(s, c.id, c.owner) : [];
   const best = gens.reduce((a, g) => Math.max(a, g.str), 45);
   return c.troops * (1 + c.wall / 1000 * 0.3) * (0.75 + best / 200);
 }

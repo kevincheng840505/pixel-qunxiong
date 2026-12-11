@@ -116,15 +116,19 @@ test('武將移動：只能去己方據點，依路程花 1～數個月，途中
   assert.ok(!transfer(s, 'cao', xu.id, foe.id, [h.id]).ok);
   assert.equal(transferRoute(s, 'cao', xu.id, foe.id), null);
 });
-test('武將移動：目的地失守時取消赴任狀態', () => {
+test('武將移動：途中不守城，目的地失守時折返出發地', () => {
   const s = newScenarioGame('200', 'cao', 5);
   const xu = s.cities.find(c => c.name === '許昌');
   const far = R.citiesOf(s, 'cao').map(c => ({ c, rt: transferRoute(s, 'cao', xu.id, c.id) })).filter(x => x.rt && x.rt.months >= 2)[0];
   const g = R.gensIn(s, xu.id, 'cao').find(x => !x.acted);
   assert.ok(transfer(s, 'cao', xu.id, far.c.id, [g.id]).ok);
-  far.c.owner = 'sun'; g.city = xu.id;
+  // 途中不算守將
+  assert.ok(!R.defendersIn(s, far.c.id, 'cao').includes(g));
+  // 目的地失守：折返出發地，不被俘
+  far.c.owner = 'sun';
   R.advanceMonth(s);
-  assert.ok(!g.travel && !g.acted);
+  assert.ok(!g.travel && !g.acted && g.status === 'active');
+  assert.equal(g.city, xu.id);
 });
 test('電腦勢力會把閒置武將調往缺將的前線', () => {
   let moved = 0;

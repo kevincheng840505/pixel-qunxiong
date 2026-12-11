@@ -2,7 +2,7 @@
 // 規則層，不碰畫面；戰鬥交給呼叫端提供的 battle(kind, plan) 回呼。
 import {
   ADJ, edgeOf, city, gen, fac, citiesOf, gensIn, atPeace, chance, pick, clamp, log, changeRel,
-  troopCapOf, armyTroops, checkVictory, checkElimination,
+  troopCapOf, armyTroops, checkVictory, checkElimination, defendersIn, recallTravelers,
 } from './rules.js';
 import { CITIES as _C } from './data.js';
 import { routeOf, segAt, TERRAINS, ROAD_GRADE, WEATHER, weatherAt, miasma, LI_PER_UNIT, BASE_LI } from './terrain.js';
@@ -302,6 +302,7 @@ function resolveSiege(s, a, node, res, ev) {
   caps.push(...captureGens(s, res.capturedA, def, node));
   caps.push(...captureGens(s, res.capturedD, atk, node));
   if (res.winner === 'A') {
+    recallTravelers(s, c.id);
     const defGens = def ? gensIn(s, c.id, def) : [];
     const escapes = def ? ADJ[c.id].filter(id => city(s, id).owner === def) : [];
     for (const g of defGens) {
@@ -366,9 +367,10 @@ async function arrive(s, a, node, hooks, ev) {
   }
   // 中立或敵方據點：停下攻城
   a.path = [];
-  const defenders = c.owner ? gensIn(s, c.id, c.owner) : [];
+  const defenders = c.owner ? defendersIn(s, c.id, c.owner) : [];
   if (c.troops <= 0 && !defenders.length) {
     const old = c.owner;
+    recallTravelers(s, c.id);
     c.owner = a.faction; c.troops = Math.min(troopCapOf(c), armyTroops(a));
     for (const u of a.units) { const g = gen(s, u.genId); g.army = null; g.city = c.id; }
     fac(s, a.faction).food += a.food;

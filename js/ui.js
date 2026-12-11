@@ -1246,7 +1246,7 @@ async function battleHook(kind, plan, ctx) {
   let title, body;
   const atkTot = plan.units.reduce((a, u) => a + u.troops, 0);
   if (kind === 'siege') {
-    const dg = def ? R.gensIn(S, node.id, def) : [];
+    const dg = def ? R.defendersIn(S, node.id, def) : [];
     title = side === 'A' ? `兵臨${node.name}` : `⚠ 敵軍來襲・${node.name}`;
     body = `<p>${facTag(atk)} 軍抵達${KIND_TAG(node)}<b>${node.name}</b>${def ? `（${facName(def)}）` : '（中立）'}。</p>
       <p>攻方：${unitsDesc(plan.units)}・共 ${fmt(atkTot)}${plan.fat >= 30 ? `・疲勞 ${Math.round(plan.fat)}` : ''}<br>守方：守軍 ${fmt(node.troops)}・城防 ${node.wall}・守將 ${dg.length ? dg.map(g => esc(g.name)).join('、') : '無'}</p>`;
