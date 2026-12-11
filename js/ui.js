@@ -3,7 +3,7 @@ import * as R from './rules.js';
 import * as B from './battle.js';
 import * as T from './tactics.js';
 import { runTactical } from './battleui.js';
-import { drawInkMap, drawInkTitle, clampView, nodeScale, mapAssetVersion } from './inkmap.js';
+import { drawInkMap, drawInkTitle, clampView, nodeScale, nodeBox, mapAssetVersion } from './inkmap.js';
 import { regionBlend, drawMinimap, minimapToMap, hexHere, ownerVersion } from './terramap.js';
 import { zhouAt, zhouOfCity, BIOME } from './region.js';
 import { aiMilitary, aiProposals } from './ai.js';
@@ -438,6 +438,9 @@ function drawLabels() {
   const armies = armyViews();
   const bl = regionBlend(V.z, zMin()), minor = bl >= 0.5;
   let html = '';
+  // 兵力城防那一行會把名牌拉寬：只有旁邊放得下（或選取中）才顯示，免得名牌疊成一片、點不到下面的城
+  const shown = S.cities.filter(c => c.kind === 'city' || minor).map(c => [c.id, ...l2s(c.x, c.y)]);
+  const roomy = (c, px, py) => shown.every(([id, x, y]) => id === c.id || Math.abs(x - px) > 120 || Math.abs(y - py) > 26);
   for (const c of S.cities) {
     const picked = pickMode && pickMode.set.has(c.id);
     if (c.kind !== 'city' && !minor && c.id !== sel && !picked) continue;
@@ -445,8 +448,8 @@ function drawLabels() {
     py += (c.kind !== 'city' ? 16 : c.size === '大' ? 21 : c.size === '中' ? 18 : 14.5) * nodeScale(bl, V.z) + 1;
     if (px < -50 || py < -20 || px > CW + 50 || py > CH + 10) continue;
     // 州郡圖上的城池資訊牌：多一行兵力與城防
-    const info = bl >= 0.9 && c.kind !== 'port' ? `<span class="cinfo"><b>兵</b>${fmtK(c.troops)}<s style="--w:${Math.round(Math.min(1, c.wall / Math.max(1, R.capOf(c))) * 100)}%"></s></span>` : '';
-    html += `<div class="clabel k-${c.kind} ${c.owner === S.player ? 'mine' : ''} ${sel === c.id ? 'sel' : ''} ${picked ? 'pick' : ''} ${info ? 'info' : ''}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${c.kind === 'city' ? `<i style="background:${A.facColor(c.owner)};color:${c.owner === 'gong' ? '#2b2118' : '#fff'}">${c.owner ? A.FAC_GLYPH[c.owner] : '－'}</i>` : ''}${c.name}${info}</div>`;
+    const info = bl >= 0.9 && c.kind !== 'port' && (c.id === sel || roomy(c, ...l2s(c.x, c.y))) ? `<span class="cinfo"><b>兵</b>${fmtK(c.troops)}<s style="--w:${Math.round(Math.min(1, c.wall / Math.max(1, R.capOf(c))) * 100)}%"></s></span>` : '';
+    html += `<div data-id="${c.id}" class="clabel k-${c.kind} ${c.owner === S.player ? 'mine' : ''} ${sel === c.id ? 'sel' : ''} ${picked ? 'pick' : ''} ${info ? 'info' : ''}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${c.kind === 'city' ? `<i style="background:${A.facColor(c.owner)};color:${c.owner === 'gong' ? '#2b2118' : '#fff'}">${c.owner ? A.FAC_GLYPH[c.owner] : '－'}</i>` : ''}${c.name}${info}</div>`;
   }
   $('maplabels').innerHTML = html;
   drawPlaques(armies, bl);
@@ -575,13 +578,36 @@ const ptrEnd = e => {
   if (ptrs.size < 2) pinch = null;
   if (ptrs.size === 1) { const p = [...ptrs.values()][0]; drag = { p, l: s2l(...p), moved: true }; return; }
   if (ptrs.size === 0) {
-    if (drag && !drag.moved && e.type === 'pointerup') mapTap(...wrapXY(e));
+    if (drag && !drag.moved && e.type === 'pointerup') mapTap(...wrapXY(e), e.pointerType !== 'mouse');
     drag = null;
   }
 };
 $('mapwrap').addEventListener('pointerup', ptrEnd);
 $('mapwrap').addEventListener('pointerleave', () => { hoverCity = hoverArmy = null; $('maptip').classList.add('hidden'); });
 
+// 據點點選判定：城池圖示跟地圖一起縮放，拉遠時很小，所以判定比圖示寬鬆：
+// 1) 點在圖示外框或城名牌上（外擴 pad）就算；2) 否則取最近的據點，手指 34px、滑鼠 22px 內都吸附。
+// 同時命中多個時取離據點中心最近的。只算畫面上看得到的據點（天下圖不含關港）。
+const SNAP = { touch: 34, mouse: 22 };
+function cityHit(sx, sy, touch, only = null) {
+  const bl = regionBlend(V.z, zMin()), k = nodeScale(bl, V.z), pad = touch ? 8 : 3;
+  const vis = c => only ? only.has(c.id) : (bl >= 0.5 || c.kind === 'city' || c.id === sel);
+  const lab = new Map(), wr = $('mapwrap').getBoundingClientRect();
+  for (const el of $('maplabels').children) {
+    const r = el.getBoundingClientRect();
+    lab.set(+el.dataset.id, [r.left - wr.left, r.top - wr.top, r.right - wr.left, r.bottom - wr.top]);
+  }
+  const inBox = (b, x, y) => b && x >= b[0] - pad && x <= b[2] + pad && y >= b[1] - pad && y <= b[3] + pad;
+  let best = null, bd = Infinity, near = null, nd = touch ? SNAP.touch : SNAP.mouse;
+  for (const c of S.cities) {
+    if (!vis(c)) continue;
+    const [px, py] = l2s(c.x, c.y), d = Math.hypot(px - sx, py - sy), nb = nodeBox(c);
+    const icon = [px - nb.hw * k, py + nb.top * k, px + nb.hw * k, py + nb.bot * k];
+    if ((inBox(icon, sx, sy) || inBox(lab.get(c.id), sx, sy)) && d < bd) { bd = d; best = c; }
+    if (d < nd) { nd = d; near = c; }
+  }
+  return best || near;
+}
 // 滑鼠停留：據點發光、顯示小卡
 function nearAt(sx, sy) {
   const sd = ([px, py]) => Math.hypot(px - sx, py - sy);
@@ -589,9 +615,8 @@ function nearAt(sx, sy) {
   for (const p of plaqueHits) if (Math.hypot(p.x - sx, p.y - sy) < p.r + 2) return { army: p.id };
   for (const a of armyViews()) { const d = sd(armyAt(a)); if (d < bd) { bd = d; best = { army: a.id }; } }
   if (best) return best;
-  bd = 22;
-  for (const c of S.cities) { const d = sd(l2s(c.x, c.y)); if (d < bd) { bd = d; best = { city: c.id }; } }
-  return best;
+  const c = cityHit(sx, sy, false);
+  return c ? { city: c.id } : null;
 }
 function hoverAt(e) {
   const tip = $('maptip');
@@ -663,7 +688,7 @@ $('mapwrap').addEventListener('click', e => {
   }
 });
 
-function mapTap(sx, sy) {
+function mapTap(sx, sy, touch = false) {
   if (busy) return;
   const [lx, ly] = s2l(sx, sy);
   const near = (list, at, r) => {
@@ -671,15 +696,14 @@ function mapTap(sx, sy) {
     for (const o of list) { const [px, py] = at(o), d = Math.hypot(px - sx, py - sy); if (d < bd) { bd = d; best = o; } }
     return best;
   };
-  const cityAt = c => l2s(c.x, c.y);
   if (pickMode) {
-    const c = near(S.cities.filter(c => pickMode.set.has(c.id)), cityAt, 26);
+    const c = cityHit(sx, sy, true, pickMode.set);
     if (c) { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(c.id); }
     return;
   }
-  const av = near(armyViews(), armyAt, 18);
+  const av = near(armyViews(), armyAt, touch ? 24 : 18);
   if (av) { selArmy = selArmy === av.id ? null : av.id; if (selArmy) sel = null; if (follow != null && selArmy) follow = selArmy; sheetFor(); renderMap(); renderPanel(); renderIntel(); return; }
-  const c = near(S.cities, cityAt, 22);
+  const c = cityHit(sx, sy, touch);
   // 天下圖點空地：拉近進入該處的州郡圖
   if (!c && regionBlend(V.z, zMin()) < 0.5 && zhouAt(lx, ly)) { flyTo(lx, ly, zMin() * REGION_Z); return; }
   // 手機：州郡圖點空地顯示該格地形
@@ -1682,7 +1706,7 @@ function openHelp() {
 }
 
 // 測試用：網址加上 ?debug 時開放內部狀態
-if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; } };
+if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, cityHit, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; } };
 
 // 手機：點日期展開／收合本年時間軸
 $('tb-date').addEventListener('click', () => { document.body.classList.toggle('tl-on'); });
