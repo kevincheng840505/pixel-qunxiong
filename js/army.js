@@ -2,7 +2,7 @@
 // 規則層，不碰畫面；戰鬥交給呼叫端提供的 battle(kind, plan) 回呼。
 import {
   ADJ, edgeOf, city, gen, fac, citiesOf, gensIn, atPeace, chance, pick, clamp, log, changeRel,
-  troopCapOf, armyTroops, checkVictory, checkElimination,
+  troopCapOf, armyTroops, checkVictory, checkElimination, defendersIn, recallTravelers,
 } from './rules.js';
 import { CITIES as _C } from './data.js';
 import { routeOf, segAt, TERRAINS, ROAD_GRADE, WEATHER, weatherAt, miasma, LI_PER_UNIT, BASE_LI } from './terrain.js';
@@ -177,6 +177,33 @@ export function muster(s, fid, from, units, food, dest, mode = 'normal') {
   return { ok: true, army: a, msg: `${leaderOf(s, a).name}率 ${total} 兵自${c.name}出陣，目標${city(s, dest).name}。` };
 }
 
+// ---------- 武將移動（調動） ----------
+// 武將輕騎赴任，不帶兵：只能前往己方據點，沿途須為己方或和平勢力的據點。
+// 路程以全騎兵日程估算，每 30 日（含）為一個月；赴任期間不能執行其他指令，抵達後下個月即可行動。
+const ESCORT = [{ type: 'cav', troops: 0 }];
+export function transferRoute(s, fid, from, to) {
+  if (from === to || city(s, to).owner !== fid) return null;
+  const path = findPath(s, fid, from, to);
+  if (path == null) return null;
+  const days = pathDays(s, fid, from, path, ESCORT);
+  return { path, days, months: Math.max(1, Math.ceil(days / DAYS)) };
+}
+export const transferMonths = (s, fid, from, to) => transferRoute(s, fid, from, to)?.months ?? null;
+
+export function transfer(s, fid, from, to, gids) {
+  const a = city(s, from), b = city(s, to);
+  if (a.owner !== fid || b.owner !== fid) return { ok: false, msg: '只能在己方據點之間移動' };
+  if (from === to) return { ok: false, msg: '已在此地' };
+  if (!gids.length) return { ok: false, msg: '請選擇要移動的武將' };
+  const rt = transferRoute(s, fid, from, to);
+  if (!rt) return { ok: false, msg: `沒有可通往${b.name}的己方道路` };
+  const gs = gids.map(id => gen(s, id));
+  for (const g of gs) if (g.city !== from || g.faction !== fid || g.status !== 'active' || g.acted || g.army || g.travel) return { ok: false, msg: `${g.name}無法移動` };
+  for (const g of gs) { g.city = to; g.acted = true; g.travel = { from, to, left: rt.months, long: rt.months > 1 }; }
+  const names = gs.map(g => g.name).join('、');
+  return { ok: true, months: rt.months, days: rt.days, msg: rt.months > 1 ? `${names}自${a.name}前往${b.name}，約 ${rt.months} 個月後抵達。` : `${names}自${a.name}前往${b.name}，本月內抵達。` };
+}
+
 // 改變目的地
 export function reroute(s, a, dest) {
   const from = a.edge ? a.edge.to : a.at;
@@ -275,6 +302,7 @@ function resolveSiege(s, a, node, res, ev) {
   caps.push(...captureGens(s, res.capturedA, def, node));
   caps.push(...captureGens(s, res.capturedD, atk, node));
   if (res.winner === 'A') {
+    recallTravelers(s, c.id);
     const defGens = def ? gensIn(s, c.id, def) : [];
     const escapes = def ? ADJ[c.id].filter(id => city(s, id).owner === def) : [];
     for (const g of defGens) {
@@ -339,9 +367,10 @@ async function arrive(s, a, node, hooks, ev) {
   }
   // 中立或敵方據點：停下攻城
   a.path = [];
-  const defenders = c.owner ? gensIn(s, c.id, c.owner) : [];
+  const defenders = c.owner ? defendersIn(s, c.id, c.owner) : [];
   if (c.troops <= 0 && !defenders.length) {
     const old = c.owner;
+    recallTravelers(s, c.id);
     c.owner = a.faction; c.troops = Math.min(troopCapOf(c), armyTroops(a));
     for (const u of a.units) { const g = gen(s, u.genId); g.army = null; g.city = c.id; }
     fac(s, a.faction).food += a.food;

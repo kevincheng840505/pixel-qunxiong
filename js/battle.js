@@ -1,6 +1,6 @@
 // 三路陣線戰：左、中、右三路，共 8 回合。
 import { TRAITS } from './data.js';
-import { rand, chance, clamp, gen, city, gensIn, pick } from './rules.js';
+import { rand, chance, clamp, gen, city, defendersIn, pick } from './rules.js';
 
 export const TYPES = { spear: '槍兵', cav: '騎兵', bow: '弓兵' };
 export const LANES = ['左路', '中路', '右路'];
@@ -33,7 +33,7 @@ export function prefType(s, g) {
 // 守方佈陣：針對攻方兵種選擇剋制兵種
 function buildDefenders(s, c, attackers) {
   const units = [];
-  const gens = c.owner ? gensIn(s, c.id, c.owner).sort((a, b) => (b.str + b.int / 2) - (a.str + a.int / 2)).slice(0, 3) : [];
+  const gens = c.owner ? defendersIn(s, c.id, c.owner).sort((a, b) => (b.str + b.int / 2) - (a.str + a.int / 2)).slice(0, 3) : [];
   const n = gens.length || (c.troops > 0 ? 3 : 0);
   if (!n || c.troops <= 0) return units;
   const weights = gens.length ? gens.map(g => g.str + 50) : [1, 1, 1];
