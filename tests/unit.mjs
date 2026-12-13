@@ -376,6 +376,49 @@ test('城內設施：建格、等級、效果、電腦會建', async () => {
   assert.ok(s2.cities.some(x => x.owner !== 'cao' && FC.usedSlots(x) > 0), '電腦會建設');
 });
 
+test('武將扮演：只能指揮自己、升官受封、自立、主公由電腦治理', async () => {
+  const HE = await import('../js/hero.js');
+  const { aiMilitary } = await import('../js/ai.js');
+  const s = newScenarioGame('200', 'cao', 7);
+  const g = R.gensOf(s, 'cao').find(x => x.id !== R.fac(s, 'cao').ruler && x.name === '夏侯惇') || R.gensOf(s, 'cao').find(x => x.id !== R.fac(s, 'cao').ruler);
+  HE.startHero(s, g.id);
+  assert.equal(s.player, 'cao');
+  assert.equal(R.calcOrders(s, 'cao'), 1);
+  assert.ok(R.calcOrders(s, 'cao', true) > 1, '主公仍有完整軍令');
+  const other = R.gensOf(s, 'cao').find(x => x.id !== g.id && x.id !== R.fac(s, 'cao').ruler);
+  assert.ok(HE.commandable(s, g) && !HE.commandable(s, other));
+  assert.ok(HE.canCommandCity(s, g.city));
+  const far = R.citiesOf(s, 'cao').find(c => c.id !== g.city);
+  if (far) assert.ok(!HE.canCommandCity(s, far.id));
+  assert.equal(HE.troopLimit(s, g.city), HE.SOLO_TROOPS);
+  // 升官：功績達門檻受封城池
+  s.hero.bonus = 200;
+  R.advanceMonth(s);
+  assert.equal(s.hero.rank, 2);
+  assert.ok(s.hero.fief.length >= 1 && s.hero.fief.length <= 3);
+  assert.ok(!s.hero.fief.includes(R.gen(s, R.fac(s, 'cao').ruler).city), '不封主公所在城');
+  assert.equal(s.orders, 3);
+  // 主公由電腦治理：不調動封地武將
+  for (const x of R.gensOf(s, 'cao')) if (HE.commandable(s, x)) x.acted = true;
+  aiMilitary(s, 'cao');
+  // 自立
+  g.city = s.hero.fief[0]; g.army = null; g.travel = null;
+  const fief = s.hero.fief.slice(), n0 = R.citiesOf(s, 'cao').length;
+  const r = HE.independence(s);
+  assert.ok(r.ok, r.msg);
+  assert.ok(!s.hero && s.player !== 'cao');
+  assert.equal(R.fac(s, s.player).ruler, g.id);
+  assert.ok(fief.every(id => R.city(s, id).owner === s.player));
+  assert.equal(R.citiesOf(s, 'cao').length, n0 - fief.length);
+  assert.ok(R.fac(s, 'cao').relations[s.player] <= -50);
+  // 主角身故則結束
+  const s2 = newScenarioGame('200', 'cao', 8);
+  HE.startHero(s2, other.id);
+  R.gen(s2, other.id).status = 'dead';
+  R.advanceMonth(s2);
+  assert.equal(s2.over, 'lose');
+});
+
 let bad = 0;
 for (const [name, fn] of tests) { try { await fn(); console.log('通過', name); } catch (e) { bad++; console.log('失敗', name, '\n', e.stack); } }
 console.log(`${tests.length - bad} / ${tests.length} 通過`);

@@ -5,6 +5,7 @@ import { loyaltyTick, bondRecruitMod, bondBattle } from './intrigue.js';
 import { officeTick, hasOffice } from './court.js';
 import { tribeTick } from './elite.js';
 import { BLD, bl, canBuild } from './facility.js';
+import { heroTick, HERO_RANKS } from './hero.js';
 
 // ---------- 隨機數（可重現） ----------
 export function rand(state) {
@@ -99,7 +100,8 @@ export function log(s, text, kind = '') {
 }
 
 const cityCount = (s, fid) => citiesOf(s, fid).filter(c => c.kind === 'city').length;
-export function calcOrders(s, fid) {
+export function calcOrders(s, fid, lord = false) {
+  if (s.hero && fid === s.player && !lord) return HERO_RANKS[s.hero.rank].orders;
   const f = fac(s, fid);
   const ruler = gen(s, f.ruler);
   const rk = fac(s, fid).rank || 0;
@@ -746,6 +748,7 @@ export function advanceMonth(s) {
   academyTick(s);
   aiEvents(s);
   updateCoalition(s);
+  heroTick(s);
   s.orders = calcOrders(s, s.player);
   checkVictory(s);
 }

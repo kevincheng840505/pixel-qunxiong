@@ -35,6 +35,8 @@ export const ACH = [
   { id: 'debate', name: '舌戰群儒', desc: '舌戰獲勝 3 次', test: s => ensureStats(s).debates >= 3 },
   { id: 'bond', name: '生死之交', desc: '麾下有武將並肩作戰結為知己', test: s => { const ids = new Set(gensOf(s, s.player).map(g => g.id)); return Object.entries(s.bonds || {}).some(([k, v]) => v >= KNOWN_AT && k.split('-').every(x => ids.has(+x))); } },
   { id: 'build', name: '金城湯池', desc: '一座城的建設格全部蓋滿且都擴建到最高級', test: s => citiesOf(s, s.player).some(c => { const v = Object.values(c.bld || {}).filter(x => x > 0); return v.length >= slotsOf(c) && v.every(x => x >= BLD_MAX); }) },
+  { id: 'indep', name: '自立為王', desc: '以武將身分起兵自立', test: s => !!s.indep },
+  { id: 'minister', name: '位極人臣', desc: '以武將身分官至重臣', test: s => !!(s.hero && s.hero.rank >= 3) },
   { id: 'chron', name: '青史留名', desc: '經歷 30 段歷史劇情', test: s => !!(s.story && s.story.rec && s.story.rec.length >= 30) },
 ];
 

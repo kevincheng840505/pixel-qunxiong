@@ -746,3 +746,8 @@ body.picking #maptabs, body.picking #coach { display: none; }
 .bld-row .bld { padding: 1px 6px; border: 1px solid var(--line2); border-radius: 3px; background: var(--bg3); color: var(--tx); }
 .bld-opt .lv { margin-left: 6px; font-size: 11px; color: var(--acc); }
 .bld-opt.off { opacity: .55; }
+/* 武將扮演 */
+.hero-chip { padding: 1px 8px; border: 1px solid var(--acc); border-radius: 3px; color: var(--tx); font-size: 12px; }
+.hero-box { margin-bottom: 10px; padding: 8px; border: 1px solid var(--line2); border-radius: 4px; background: rgba(63, 127, 214, .08); }
+.hero-box .ph { display: flex; align-items: center; gap: 8px; }
+.hero-box .ph h2 { margin: 0; }

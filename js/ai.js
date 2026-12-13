@@ -44,7 +44,7 @@ function antiBonus(s, fid, dom, t) {
 // 規劃一個勢力本季的行動；出征以 plan 形式回傳，由呼叫端執行戰鬥
 export function planTurn(s, fid) {
   const f = fac(s, fid);
-  let orders = calcOrders(s, fid);
+  let orders = calcOrders(s, fid, true);
   const attacks = [];
   const th = THRESH[f.aiType] || 1.5;
   const myCities = citiesOf(s, fid);
@@ -130,6 +130,7 @@ export function planTurn(s, fid) {
   // 3) 調兵：後方往前線
   for (const c of myCities) {
     if (frontline(s, fid, c) || c.troops < 4000) continue;
+    if (s.hero && fid === s.player && s.hero.fief.includes(c.id)) continue;   // 不動玩家封地的兵
     const dest = ADJ[c.id].map(id => city(s, id)).filter(x => x.owner === fid && frontline(s, fid, x)).sort((a, b) => a.troops - b.troops)[0];
     if (dest) moveUnits(s, fid, c.id, dest.id, [], Math.floor(c.troops * 0.6));
   }
@@ -202,7 +203,8 @@ function aiTransfers(s, fid, myCities) {
 // 電腦勢力：出陣與部隊管理
 export function aiMilitary(s, fid) {
   const out = [];
-  if (fid !== s.player) {
+  const lord = fid !== s.player || !!s.hero;   // 武將扮演時，玩家所屬勢力的君主仍由電腦主持
+  if (lord) {
     aiRewards(s, fid);
     aiOffices(s, fid);
     aiEdicts(s, fid);
@@ -217,7 +219,7 @@ export function aiMilitary(s, fid) {
     const r = muster(s, fid, p.from, p.units, Math.round(tot * FOOD_RATE * 4), p.to, 'normal', aiForm(s, p.units));
     if (r.ok) out.push(r.army);
   }
-  if (fid !== s.player) aiIntrigue(s, fid);
+  if (lord) aiIntrigue(s, fid);
   for (const a of armiesOf(s, fid)) {
     const d = city(s, a.dest);
     // 目標已成友方或和平：改回最近己方城
