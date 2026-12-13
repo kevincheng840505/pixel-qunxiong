@@ -143,6 +143,31 @@ test('電腦勢力會把閒置武將調往缺將的前線', () => {
   assert.ok(moved > 0);
 });
 
+test('武將成長：功績累積到門檻提升能力，有上限，戰後依表現成長', () => {
+  const s = newScenarioGame('200', 'cao', 5);
+  const g = R.gensOf(s, 'cao').find(x => x.id !== R.fac(s, 'cao').ruler && x.pol < 90);
+  const pol0 = g.pol;
+  R.gainExp(s, g, { pol: R.growNeed(g.pol) - 1 });
+  assert.equal(g.pol, pol0);
+  R.gainExp(s, g, { pol: 1 });
+  assert.equal(g.pol, pol0 + 1);
+  assert.ok(s.log.some(l => l.kind === 'good' && l.text.includes(g.name)));
+  R.gainExp(s, g, { pol: 10000 });
+  assert.equal(g.grown, R.GROW.cap);
+  assert.equal(g.pol, Math.min(100, pol0 + R.GROW.cap));
+  const h = R.gensOf(s, 'cao').find(x => x !== g && !x.grown);
+  const before = h.exp || 0;
+  R.battleExp(s, { winner: 'A', units: [{ side: 'A', genId: h.id, fs: 3, fi: 2 }] });
+  assert.equal(h.exp, before + 1 + 3 + 2 + 2 + 1);
+  // 內政行動也累積功績
+  const ok = x => !x.acted && x !== g && x !== h && !x.travel && !x.army;
+  const c = R.citiesOf(s, 'cao').find(x => x.kind === 'city' && R.gensIn(s, x.id, 'cao').some(ok)), k = R.gensIn(s, c.id, 'cao').find(ok);
+  R.fac(s, 'cao').gold = 9999; c.order = 50;
+  const e0 = k.exp || 0;
+  assert.ok(R.doCityAction(s, 'cao', c.id, k.id, 'govern').ok);
+  assert.equal(k.exp, e0 + 2);
+});
+
 let bad = 0;
 for (const [name, fn] of tests) { try { await fn(); console.log('通過', name); } catch (e) { bad++; console.log('失敗', name, '\n', e.stack); } }
 console.log(`${tests.length - bad} / ${tests.length} 通過`);

@@ -1,6 +1,7 @@
 // 戰術戰場介面：點選部隊、移動、攻擊、計策、單挑，以及敵軍回合動畫。
 import * as T from './tactics.js';
 import * as I from './inkart.js';
+import * as AU from './audio.js';
 import { createDuel, duelHint, duelRound, autoDuel, DUEL_MOVES, DUEL_HEAVY, QI_MAX, QI_DEF, QI_ATK_WIN } from './battle.js';
 
 let E = null;   // 介面環境（由 ui.js 傳入）
@@ -306,7 +307,7 @@ function playDuel(mine, foe) {
           play(ev).then(() => { render(); res(); if (b.over) finish(); });
           return;
         }
-        if ((DUEL_MOVES[a] || a === DUEL_HEAVY) && !duel.over) { duelRound(S, duel, a); draw(); }
+        if ((DUEL_MOVES[a] || a === DUEL_HEAVY) && !duel.over) { duelRound(S, duel, a); AU.sfx(a === DUEL_HEAVY ? 'gate' : 'clash'); draw(); }
       });
     };
     draw();
@@ -401,6 +402,7 @@ async function play(ev, enemy = false) {
     if (e.kind === 'move') { await animPath(U(e.id), e.path); render(); }
     else if (e.kind === 'atk') {
       const u = U(e.id), a = I.hexCenter(u.q, u.r), t = I.hexCenter(e.q, e.r);
+      AU.sfx(e.ranged || u.type === 'bow' ? 'arrow' : 'clash');
       if (e.ranged || u.type === 'bow') {
         for (let p = 0; p <= 1.3; p += 0.1) { V.arrows = [{ x1: a.x, y1: a.y, x2: t.x, y2: t.y, p }]; await wait(24); }
         V.arrows = [];
@@ -413,13 +415,14 @@ async function play(ev, enemy = false) {
       V.flash.add(e.id); floatAt(u.q, u.r, `-${E.fmt(e.dmg)}`);
       await wait(160); V.flash.delete(e.id);
     } else if (e.kind === 'counter') { const u = U(e.id); floatAt(u.q, u.r, '反擊', 'info'); await wait(120); }
-    else if (e.kind === 'gate') { floatAt(e.q, e.r, `-${E.fmt(e.dmg)}`); await wait(200); }
-    else if (e.kind === 'gatebreak') { banner('城門已破！'); await wait(800); }
-    else if (e.kind === 'rout') { const u = U(e.id); floatAt(u.q, u.r, '潰散', 'fail'); await wait(300); }
-    else if (e.kind === 'tactic') { banner(`${U(e.id).name}・${e.name}`); await wait(650); }
+    else if (e.kind === 'gate') { AU.sfx('drum'); floatAt(e.q, e.r, `-${E.fmt(e.dmg)}`); await wait(200); }
+    else if (e.kind === 'gatebreak') { AU.sfx('gate'); banner('城門已破！'); await wait(800); }
+    else if (e.kind === 'rout') { AU.sfx('thud'); const u = U(e.id); floatAt(u.q, u.r, '潰散', 'fail'); await wait(300); }
+    else if (e.kind === 'tactic') { AU.sfx('page'); banner(`${U(e.id).name}・${e.name}`); await wait(650); }
     else if (e.kind === 'fail') { floatAt(e.q, e.r, '識破', 'fail'); await wait(300); }
     else if (e.kind === 'conf') { const u = U(e.id); floatAt(u.q, u.r, '混亂', 'info'); await wait(250); }
-    else if (e.kind === 'buff') { const u = U(e.id); floatAt(u.q, u.r, '士氣↑', 'info'); await wait(120); }
+    else if (e.kind === 'buff') { AU.sfx('buff'); const u = U(e.id); floatAt(u.q, u.r, '士氣↑', 'info'); await wait(120); }
+    else if (e.kind === 'fire') { AU.sfx('fire'); await wait(200); }
     else if (e.kind === 'confused') { const u = U(e.id); floatAt(u.q, u.r, '混亂中', 'info'); await wait(250); }
     render();
   }
@@ -433,6 +436,7 @@ function finish(go) {
   render();
   if (!go) return;
   const won = b.winner === V.mySide;
+  AU.sfx(b.draw ? 'thud' : won ? 'win' : 'lose');
   const t = T.totals(b);
   const myStart = V.mySide === 'A' ? b.startA : b.startD, enStart = V.mySide === 'A' ? b.startD : b.startA;
   const myNow = V.mySide === 'A' ? t.A : t.D, enNow = V.mySide === 'A' ? t.D : t.A;
