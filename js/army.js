@@ -491,7 +491,7 @@ export async function marchMonth(s, hooks) {
     for (const a of s.armies) {
       const w = armyWeather(s, a, day);
       const r = a.edge && routeOf(a.edge.from, a.edge.to);
-      const restDay = MODES[a.mode || 'normal'].rest && day % 5 === 4 && (a.edge || a.path.length) && !(r && r.type === 'water');
+      const restDay = (a.hold > 0) || (MODES[a.mode || 'normal'].rest && day % 5 === 4 && (a.edge || a.path.length) && !(r && r.type === 'water'));
       todays.set(a, { rest: restDay, w, li: 0, hard: 0, t: r ? segAt(r, a.edge.prog).t : null, water: !!(r && r.type === 'water') || (!a.edge && a.path.length && routeOf(a.at, a.path[0]).type === 'water') });
     }
     for (let k = 0; k < SUB; k++) {
@@ -511,6 +511,7 @@ export async function marchMonth(s, hooks) {
   s.day = null;
   for (const a of [...s.armies]) {
     a.food = Math.round(a.food);
+    if (a.hold > 0) a.hold--;
     // 停在己方據點且已到達目的地者自動入城
     if (!a.edge && !a.path.length && city(s, a.at).owner === a.faction && a.dest === a.at) disband(s, a);
   }

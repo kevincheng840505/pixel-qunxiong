@@ -2,6 +2,7 @@
 // 座標為 odd-r 位移（尖頂六角），q = 欄、r = 列。
 import { TRAITS } from './data.js';
 import { rand, chance, clamp, gen, city, defendersIn, pick } from './rules.js';
+import { annotateBonds, BOND_ATK, FOE_ATK } from './intrigue.js';
 
 export const COLS = 16, ROWS = 11;
 export const MAX_TURNS = 20;
@@ -136,7 +137,7 @@ function createField(s, plan) {
 // ---------- 建立戰鬥 ----------
 // plan.units: [{ genId, troops, type }]
 export function createTactical(s, plan) {
-  if (plan.field) return createField(s, plan);
+  if (plan.field) { const fb = createField(s, plan); annotateBonds(s, fb); return fb; }
   const c = city(s, plan.to);
   const map = buildMap(c);
   const b = {
@@ -179,6 +180,7 @@ export function createTactical(s, plan) {
   b.startD = b.units.filter(u => u.side === 'D').reduce((a, u) => a + u.troops, 0);
   if (!b.units.some(u => u.side === 'D')) { b.over = true; b.winner = 'A'; b.log.push(`${b.cityName}無人防守，不戰而下！`); }
   else b.log.push(`第 1 回合・${b.winter ? '寒冬行軍，士卒疲憊' : '兩軍對陣'}`);
+  annotateBonds(s, b);
   return b;
 }
 
@@ -298,6 +300,8 @@ export function previewDamage(b, u, t, from = u) {
   const flank = neighbors(e.q, e.r).filter(h => { const x = unitAt(b, h.q, h.r); return x && x.side === u.side && x !== u; }).length;
   d *= 1 + flank * 0.1;
   if (e.conf) d *= 1.2;
+  if (u.bondUp) d *= BOND_ATK;
+  if (u.foes && e.genId && u.foes.includes(e.genId)) d *= FOE_ATK;
   if (u.fat) d *= 1 - u.fat / 250;
   if (e.fat) d *= 1 + e.fat / 400;
   return Math.max(30, Math.round(d));

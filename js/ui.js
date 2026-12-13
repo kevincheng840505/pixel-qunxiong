@@ -14,6 +14,7 @@ import * as SV from './save.js';
 import * as ST from './story.js';
 import * as SC from './scenario.js';
 import * as AU from './audio.js';
+import * as IN from './intrigue.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
 
 let S = null;
@@ -884,6 +885,7 @@ function renderPanel() {
       <button class="btn red" data-pa="muster" ${dis}>出陣<small>令 1</small></button>
       <button class="btn" data-pa="transfer" ${dis}>移動<small>令 1</small></button>
       ${['draft', 'farm', 'market', 'wall', 'govern', 'search'].map(a => { const A_ = R.ACTIONS[a]; return `<button class="btn" data-pa="${a}" ${dis || (ok[a] === false ? 'disabled' : '')}>${A_.name}<small>令 1${A_.gold ? `・金 ${A_.gold}` : ''}</small></button>`; }).join('')}
+      <button class="btn" data-pa="scheme" ${dis}>計略<small>令 1・金 100+</small></button>
       <button class="btn" data-pa="reward">賞賜<small>金 100</small></button>
     </div>`;
     if (S.orders <= 0) html += `<div class="note">本月軍令已用完，請按「結束本月」。</div>`;
@@ -1008,6 +1010,7 @@ function panelAction(a) {
   }
   if (a === 'reward') { openReward(c.id); return; }
   if (a === 'transfer') { if (needOrder()) openTransfer(c.id); return; }
+  if (a === 'scheme') { if (needOrder()) openScheme(c.id); return; }
   if (!needOrder()) return;
   pickGeneral(c.id, a);
 }
@@ -1122,6 +1125,45 @@ function openTransfer(from) {
     $('modal-box').querySelectorAll('.glist .grow').forEach(el => el.setAttribute('data-a', 'g'));
   };
   enterPick(`${src.name}移動武將：點選己方目的地`, set, draw, null);
+}
+
+// ---------- 計略 ----------
+// 由城中謀略最高的待命武將，對兩站內的敵城、敵將或敵軍施計
+let schemeKind = 'rumor', schemeGen = null;
+function openScheme(cid, kind = schemeKind) {
+  schemeKind = kind;
+  const c = R.city(S, cid), f = R.fac(S, S.player);
+  const avail = R.gensIn(S, cid, S.player).filter(g => !g.acted && !g.travel).sort((a, b) => b.int - a.int);
+  if (!avail.length) { toast(`${c.name}沒有待命的武將`); return; }
+  const g = avail.find(x => x.id === schemeGen) || avail[0];
+  const K = IN.SCHEMES[kind];
+  const ts = IN.schemeTargets(S, S.player, cid, kind).map(t => ({ t, p: IN.schemeChance(S, S.player, g, t) })).sort((a, b) => b.p - a.p);
+  const row = ({ t, p }) => {
+    if (kind === 'rumor') { const x = R.city(S, t.id); return `<div class="grow" data-a="t" data-t="${t.id}"><div><div class="nm">${esc(x.name)}</div><div class="st"><span>${facName(t.fid)}</span><span>民心 ${x.order}</span><span>兵 ${fmt(x.troops)}</span></div></div><span class="pv">${p}%</span></div>`; }
+    if (kind === 'fake') { const a = AR.armyOf(S, t.id), ld = AR.leaderOf(S, a); return `<div class="grow" data-a="t" data-t="${t.id}">${portraitImg(ld, 32)}<div><div class="nm">${esc(ld.name)}軍</div><div class="st"><span>${facName(t.fid)}</span><span>兵 ${fmt(R.armyTroops(a))}</span>${a.dest ? `<span>往 ${R.city(S, a.dest).name}</span>` : ''}</div></div><span class="pv">${p}%</span></div>`; }
+    const x = R.gen(S, t.id), bd = IN.bondsOf(S, x).filter(b => b.g.faction === S.player && IN.goodBond(b.k));
+    return `<div class="grow" data-a="t" data-t="${t.id}">${portraitImg(x)}<div><div class="nm">${esc(x.name)}</div><div class="st"><span>${facName(t.fid)}・${R.city(S, x.city).name}</span><span>忠 ${x.loyalty}</span><span class="muted">${x.pers}</span>${bd.length ? `<span class="hl">${bd[0].k}：${esc(bd[0].g.name)}</span>` : ''}</div></div><span class="pv">${p}%</span></div>`;
+  };
+  openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>計略・${c.name}</h3>
+    <div class="seg row">${Object.entries(IN.SCHEMES).map(([k, x]) => `<button class="btn small ${k === kind ? 'sel' : ''}" data-a="kind" data-k="${k}">${x.name}</button>`).join('')}</div>
+    <div class="note">${K.desc}（金 ${K.gold}、軍令 1）。範圍：兩站以內。成功率主要比雙方謀略${kind === 'poach' ? '，對方忠誠越低、我方君主德越高越容易；與我方有交情者更願意來' : ''}。</div>
+    <div class="row"><span class="muted">施計者</span><select id="sch-gen">${avail.map(x => `<option value="${x.id}" ${x === g ? 'selected' : ''}>${esc(x.name)}（謀 ${x.int}${x.trait === '鬼謀' ? '・鬼謀' : ''}）</option>`).join('')}</select><span class="muted">金 ${fmt(f.gold)}</span></div>
+    <div class="glist">${ts.map(row).join('') || '<span class="muted">範圍內沒有可以施計的目標</span>'}</div>`,
+  (a, el) => {
+    if (a === 'kind') { openScheme(cid, el.dataset.k); return; }
+    if (a !== 't') return;
+    if (!needOrder()) return;
+    const t = ts.find(x => String(x.t.id) === el.dataset.t);
+    if (!t) return;
+    const r = IN.doScheme(S, S.player, g.id, t.t);
+    if (!r.ok) { toast(r.msg); return; }
+    S.orders--;
+    AU.sfx(r.win ? 'coin' : 'thud');
+    closeModal(); toast(r.msg, 4000); R.log(S, r.msg, r.win ? '' : 'warn');
+    renderAll();
+  }, { dock: true });
+  const sg = document.getElementById('sch-gen');
+  if (sg) sg.addEventListener('change', () => { schemeGen = +sg.value; openScheme(cid, kind); });
 }
 
 function openReward(cid) {
@@ -1580,6 +1622,7 @@ function openGeneral(id, back) {
     <div class="stats"><span>勇</span>${bar(g.str, 100, 'red')}<span>${g.str}</span><span>謀</span>${bar(g.int, 100, 'blue')}<span>${g.int}</span>
     <span>治</span>${bar(g.pol, 100)}<span>${g.pol}</span><span>德</span>${bar(g.cha, 100, 'gold')}<span>${g.cha}</span></div>
     <div class="note"><b>天賦・${g.trait}</b>：${TRAITS[g.trait].desc}<br><b>性格・${g.pers}</b>：${PERSONALITIES[g.pers]}</div>
+    ${(() => { const bs = IN.bondsOf(S, g).filter(b => b.g.status !== 'dead' || IN.goodBond(b.k)); return bs.length ? `<div class="note"><b>人物關係</b>：${bs.map(b => `<span class="bond ${b.k === '宿敵' ? 'foe' : ''}">${b.k}・${esc(b.g.name)}${b.g.status === 'dead' ? '（已故）' : ''}</span>`).join(' ')}<br><span class="muted">與交好者同隊出陣攻擊 +10%，對上宿敵攻擊 +15%；招降、登用時交情也有影響。</span></div>` : ''; })()}
     <div class="grow-note">功績 ${g.exp || 0}・已成長 ${g.grown || 0}／${R.GROW.cap}${(g.grown || 0) < R.GROW.cap ? `　下一級：${['str', 'int', 'pol', 'cha'].map(k => `${{ str: '勇', int: '謀', pol: '治', cha: '德' }[k]} ${(g.xp && g.xp[k]) || 0}/${R.growNeed(g[k])}`).join('　')}` : '（已達成長上限）'}<br>內政與作戰都會累積功績：開墾經商長治、徵兵長德與勇、作戰與單挑長勇、計策長謀。</div>`,
   a => { if (a === 'back') openGenerals(); });
 }
@@ -1590,7 +1633,7 @@ function openDiplomacy() {
   const others = Object.values(S.factions).filter(f => f.alive && f.id !== S.player);
   const coal = R.canCallCoalition(S, S.player);
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>外交（每項 1 軍令，剩 ${S.orders}）</h3>
-    <div class="muted">贈禮 200 金提高關係；關係 0 以上可議停戰、50 以上可結盟。</div>
+    <div class="muted">贈禮 200 金提高關係；關係 0 以上可議停戰、50 以上可結盟。接壤的小勢力（4 城以下）與我方實力懸殊時可勸其歸附。</div>
     ${others.map(f => {
       const rel = me.relations[f.id] || 0;
       const st = me.alliance[f.id] ? '同盟' : (me.truce[f.id] || 0) > S.turn ? `停戰至 ${truceEnd(me.truce[f.id])}` : '敵對';
@@ -1602,6 +1645,7 @@ function openDiplomacy() {
           <button class="btn small" data-a="truce" data-f="${f.id}" ${dis || (rel < 0 || R.atPeace(S, S.player, f.id) ? 'disabled' : '')}>停戰 ${rel >= 0 ? R.truceChance(S, S.player, f.id) + '%' : ''}</button>
           <button class="btn small" data-a="ally" data-f="${f.id}" ${dis || (rel < 50 || me.alliance[f.id] ? 'disabled' : '')}>結盟 ${rel >= 50 ? R.allyChance(S, S.player, f.id) + '%' : ''}</button>
           ${me.alliance[f.id] ? `<button class="btn small red" data-a="break" data-f="${f.id}">斷盟</button>` : ''}
+          ${IN.submitChance(S, S.player, f.id) ? `<button class="btn small gold" data-a="submit" data-f="${f.id}" ${dis}>勸降 ${IN.submitChance(S, S.player, f.id)}%</button>` : ''}
         </div></div>`;
     }).join('')}
     ${coal ? `<div class="note"><b>合縱聯軍</b>：${esc(R.fac(S, coal).name)}勢力過大，可號召諸侯共同討伐（金 300，軍令 1）。<br>
@@ -1614,6 +1658,12 @@ function openDiplomacy() {
     }
     const f = el.dataset.f; if (!f) return;
     if (a !== 'break' && S.orders <= 0) { toast('軍令不足'); return; }
+    if (a === 'submit') {
+      const r = IN.proposeSubmit(S, S.player, f);
+      S.orders--; toast(r.msg, 4000); R.log(S, r.msg, r.win ? 'big' : '');
+      if (r.win) { AU.sfx('win'); R.checkVictory(S); }
+      renderAll(); if (S.over) { closeModal(); gameOver(); return; } openDiplomacy(); return;
+    }
     const r = R.diplomacy(S, S.player, f, a);
     toast(r.msg, 3500);
     if (r.ok) { if (a !== 'break') S.orders--; R.log(S, r.msg); }
@@ -1756,6 +1806,10 @@ function openHelp() {
     <li>相剋：<b>槍剋騎、騎剋弓、弓剋槍</b>。林地與丘陵易守、河川難行；敵軍身旁會阻擋移動，多部隊包夾傷害更高。</li>
     <li>計策消耗氣力：火計（林地更易成功）、混亂（敵軍停擺一回合）、鼓舞、落石（須在丘陵或城牆上）。成功率看雙方智謀。</li></ul>
     <h4>武將成長</h4><p>武將執行內政或出戰都會累積<b>功績</b>，某項功績到門檻就提升該項能力：開墾、經商提升治；徵兵提升德與勇；施政提升治與德；訪賢提升德；作戰依攻擊、擊潰敵隊、單挑獲勝提升勇，計策成功提升謀，勝方多得。能力越高，下一級需要的功績越多；每位武將最多成長 12 點。武將詳情可看目前進度。</p>
+    <h4>忠誠與人心</h4><p>武將一年以上沒被賞賜、君主德望不足、勢力缺糧時，忠誠每季慢慢下滑（單純被冷落最多降到 50，貴利者 35、野心家 25）。忠誠低於 40 可能出走；<b>野心家</b>忠誠低於 30 時，若坐鎮君主不在的城池，可能<b>據城投敵</b>。忠義之士與君主有交情者不會變心。打勝仗忠誠 +1，敗仗 -1。</p>
+    <h4>計略</h4><p>城池面板的<b>計略</b>（軍令 1）由城中待命武將對兩站內的敵方施計，成功率主要比雙方謀略：<b>流言</b>降低敵城民心並使守軍逃散；<b>離間</b>降低敵將忠誠；<b>挖角</b>以重金延攬敵將（對方忠誠越低越容易，忠義之士幾乎不動）；<b>偽報</b>讓敵軍部隊下個月按兵不動。電腦勢力也會對你施計。</p>
+    <h4>勸告降伏</h4><p>外交中，接壤且只剩 4 城以下、實力與我方懸殊的勢力會出現<b>勸降</b>按鈕；成功則城池、武將、部隊與金糧一併歸附。電腦大國也會這樣併吞小國。</p>
+    <h4>人物關係</h4><p>結義（劉關張）、夫婦、知己、親族、宿敵。與交好者同隊出陣攻擊 +10%，對上宿敵 +15%；俘虜或在野人才與我方有交情時較易招降登用，若交好者在敵方則較難。並肩打贏 6 場的武將會結為知己。</p>
     <h4>聲音與安裝</h4><p>選單可調整音效與配樂音量（設為 0 即關閉）。手機瀏覽器選「加入主畫面」即可像 App 一樣全螢幕開啟，玩過一次之後沒有網路也能玩。</p>
     <h4>單挑</h4><p>與相鄰敵將單挑。攻剋奇、奇剋守、守剋攻，智謀高出 5 以上，能看穿對手最可能的下一招；相近時只能略知一二。猛將好攻、謀士好奇、謹慎者好守，天賦也有影響。敗者部隊大亂，甚至可能被生擒。</p>
     <p><b>氣力</b>：守 +40、以攻取勝 +35，該合落敗則不得氣（守被奇破也一樣）。氣力集滿 100 可使出<b>重擊</b>：必中、傷害約兩倍，並耗盡氣力。敵將氣滿時也會重擊。</p>

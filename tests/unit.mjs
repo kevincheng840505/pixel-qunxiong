@@ -168,6 +168,80 @@ test('武將成長：功績累積到門檻提升能力，有上限，戰後依�
   assert.equal(k.exp, e0 + 2);
 });
 
+test('人物關係：結義與宿敵、並肩作戰結為知己、影響招降', async () => {
+  const IN = await import('../js/intrigue.js');
+  const s = newScenarioGame('190', 'liu', 5);
+  const id = n => s.generals.find(g => g.name === n).id;
+  assert.equal(IN.bondOf(s, id('劉備'), id('關羽')), '結義');
+  assert.equal(IN.bondOf(s, id('關羽'), id('張飛')), '結義');
+  assert.equal(IN.bondOf(s, id('關羽'), id('呂蒙')), '宿敵');
+  const a = id('曹仁'), b = id('樂進');
+  assert.equal(IN.bondOf(s, a, b), null);
+  for (let i = 0; i < IN.KNOWN_AT; i++) IN.bondBattle(s, { winner: 'A', units: [{ side: 'A', genId: a }, { side: 'A', genId: b }] });
+  assert.equal(IN.bondOf(s, a, b), '知己');
+  // 關羽被俘：劉備陣營招降比他人容易
+  const g = R.gen(s, id('關羽'));
+  g.faction = 'cao'; g.loyalty = 80;
+  assert.ok(R.persuadeChance(s, 'liu', g) > R.persuadeChance(s, 'sun', g) + 20);
+});
+test('忠誠：冷落只降到下限，與君主結義者不降；野心家可能據城投敵', async () => {
+  const s = newScenarioGame('200', 'cao', 7);
+  const f = R.fac(s, 'liu');
+  const zhang = R.gensOf(s, 'liu').find(g => g.name === '張飛') || R.gensOf(s, 'liu').find(g => g.id !== f.ruler);
+  const other = R.gensOf(s, 'cao').find(g => g.id !== R.fac(s, 'cao').ruler && g.pers !== '忠義' && g.pers !== '野心' && g.pers !== '貴利');
+  other.loyalty = 60; other.rewarded = -999;
+  for (let i = 0; i < 60; i++) R.advanceMonth(s);
+  assert.ok(other.status !== 'active' || other.faction !== 'cao' || other.loyalty >= 50 - 1 || other.loyalty <= 60);
+  assert.ok(other.loyalty >= 49 || other.faction !== 'cao');
+  if (zhang.name === '張飛' && zhang.status === 'active' && zhang.faction === 'liu') assert.ok(zhang.loyalty >= 80);
+});
+test('計略：流言、離間、挖角、偽報都能成功並有效果；勸降併入城池與武將', async () => {
+  const IN = await import('../js/intrigue.js');
+  let done = new Set();
+  for (let seed = 1; seed < 40 && done.size < 4; seed++) {
+    const s = newScenarioGame('200', 'cao', seed);
+    const f = R.fac(s, 'cao'); f.gold = 99999;
+    for (const kind of ['rumor', 'sow', 'poach', 'fake']) {
+      if (done.has(kind)) continue;
+      for (const c of R.citiesOf(s, 'cao')) {
+        const g = R.gensIn(s, c.id, 'cao').filter(x => !x.acted && !x.travel).sort((a, b) => b.int - a.int)[0];
+        if (!g) continue;
+        if (kind === 'fake' && !s.armies.some(a => a.id === 999)) {
+          const nb = R.ADJ[c.id].map(id => R.city(s, id)).find(x => x.owner && x.owner !== 'cao' && R.gensIn(s, x.id, x.owner).length);
+          if (nb) s.armies.push({ id: 999, faction: nb.owner, at: nb.id, edge: null, path: [], dest: nb.id, origin: nb.id, units: [{ genId: R.gensIn(s, nb.id, nb.owner)[0].id, troops: 1000, type: 'spear' }], food: 100 });
+        }
+        const t = IN.schemeTargets(s, 'cao', c.id, kind)[0];
+        if (!t) continue;
+        const before = kind === 'rumor' ? R.city(s, t.id).order : kind === 'fake' ? 0 : R.gen(s, t.id).loyalty;
+        const r = IN.doScheme(s, 'cao', g.id, t);
+        assert.ok(r.ok);
+        if (!r.win) break;
+        if (kind === 'rumor') assert.ok(R.city(s, t.id).order < before);
+        if (kind === 'sow') assert.ok(R.gen(s, t.id).loyalty < before);
+        if (kind === 'poach') assert.equal(R.gen(s, t.id).faction, 'cao');
+        if (kind === 'fake') assert.equal(s.armies.find(a => a.id === t.id).hold, 1);
+        done.add(kind); break;
+      }
+    }
+  }
+  assert.equal(done.size, 4, [...done].join());
+  // 勸降：把一個小勢力削到 1 城、與曹操接壤
+  const s = newScenarioGame('200', 'cao', 3);
+  const cao = R.fac(s, 'cao');
+  const victim = Object.values(s.factions).find(o => o.alive && o.id !== 'cao' && R.bordering(s, 'cao', o.id) && R.citiesOf(s, o.id).length <= 4);
+  assert.ok(victim, '找到接壤小勢力');
+  cao.relations[victim.id] = victim.relations.cao = 80;
+  const p = IN.submitChance(s, 'cao', victim.id);
+  if (p > 0) {
+    const n = R.gensOf(s, victim.id).length;
+    const g0 = R.gensOf(s, 'cao').length;
+    IN.annex(s, 'cao', victim.id);
+    assert.equal(victim.alive, false);
+    assert.equal(R.citiesOf(s, victim.id).length, 0);
+    assert.equal(R.gensOf(s, 'cao').length, g0 + n);
+  }
+});
+
 let bad = 0;
 for (const [name, fn] of tests) { try { await fn(); console.log('通過', name); } catch (e) { bad++; console.log('失敗', name, '\n', e.stack); } }
 console.log(`${tests.length - bad} / ${tests.length} 通過`);

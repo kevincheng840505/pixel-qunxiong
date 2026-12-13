@@ -158,6 +158,7 @@ function normalize(s) {
     if (e) a.edge.prog = R.clamp(a.edge.prog || 0, 0, e.len);
   }
   s.log = Array.isArray(s.log) ? s.log : [];
+  s.bonds = s.bonds && typeof s.bonds === 'object' ? s.bonds : {};
   s.opt = { story: 'yanyi', life: 'hist', ...s.opt };
   s.story = { ...s.story };
   s.story.done = s.story.done || {}; s.story.flags = s.story.flags || {}; s.story.rec = s.story.rec || [];

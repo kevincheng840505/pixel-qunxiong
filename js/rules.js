@@ -1,6 +1,7 @@
 // 規則層：不碰任何畫面，可在 Node 中無畫面模擬。
 import { FACTIONS, EXTRA_FACTIONS, CITIES, EDGES, GENERALS, SIZE_INFO, RULERS, INIT_RELATIONS, SEASONS } from './data.js';
 import { ORDERS, FAMINE, famineAt, DOMINANCE, EVENT } from './balance.js';
+import { loyaltyTick, bondRecruitMod, bondBattle } from './intrigue.js';
 
 // ---------- 隨機數（可重現） ----------
 export function rand(state) {
@@ -230,6 +231,7 @@ export function battleExp(s, res) {
     const won = res.winner && u.side === res.winner;
     gainExp(s, g, { str: 1 + Math.min(u.fs || 0, 5) + (won ? 2 : 0), int: Math.min(u.fi || 0, 6) + (won ? 1 : 0) });
   }
+  bondBattle(s, res);
 }
 
 export function recruitChance(s, fid, recruiter, target) {
@@ -240,6 +242,7 @@ export function recruitChance(s, fid, recruiter, target) {
   if (target.pers === '貴名') p += (ruler.cha - 60) * 0.4;
   if (target.pers === '貴利') p += fac(s, fid).gold > 1000 ? 10 : -5;
   if (target.pers === '野心') p += 5;
+  p += bondRecruitMod(s, fid, target);
   return clamp(Math.round(p), 5, 95);
 }
 
@@ -268,7 +271,7 @@ export function reward(s, fid, gid) {
   if (g.id === f.ruler) return { ok: false, msg: '君主不需要賞賜' };
   f.gold -= 100;
   const add = g.pers === '貴利' ? 20 : 10;
-  g.loyalty = clamp(g.loyalty + add, 0, 100);
+  g.loyalty = clamp(g.loyalty + add, 0, 100); g.rewarded = s.turn;
   return { ok: true, msg: `賞賜${g.name}百金，忠誠 +${add}` };
 }
 
@@ -572,6 +575,7 @@ export function persuadeChance(s, fid, g) {
   if (g.pers === '野心') p += 15;
   if (g.pers === '貴名') p += (ruler.cha - 70) * 0.5;
   if (!g.faction || !fac(s, g.faction).alive) p += 25;
+  p += bondRecruitMod(s, fid, g);
   return clamp(Math.round(p), 3, 95);
 }
 
@@ -702,16 +706,7 @@ export function advanceMonth(s) {
   if (s.month % 3 === 0) for (const f of Object.values(s.factions)) for (const k in f.relations) {
     if (f.relations[k] > 0) f.relations[k] -= 1; else if (f.relations[k] < 0) f.relations[k] += 1;
   }
-  for (const g of s.generals) {
-    if (g.status !== 'active' || !g.faction || g.army) continue;
-    const f = fac(s, g.faction);
-    if (f.ruler === g.id) continue;
-    if (g.pers === '忠義') { if (s.month % 3 === 0) g.loyalty = Math.min(100, g.loyalty + 1); continue; }
-    if (g.loyalty < 40 && chance(s, 5)) {
-      g.faction = null; g.status = 'free';
-      if (f.id === s.player) log(s, `${g.name}對你心生不滿，離開了。`, 'warn');
-    }
-  }
+  loyaltyTick(s);
   aiEvents(s);
   updateCoalition(s);
   s.orders = calcOrders(s, s.player);
