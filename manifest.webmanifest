@@ -1,0 +1,17 @@
+{
+  "name": "三國傳",
+  "short_name": "三國傳",
+  "description": "網頁版三國群雄策略遊戲",
+  "lang": "zh-Hant",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0c1117",
+  "theme_color": "#0c1117",
+  "icons": [
+    { "src": "img/icon/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "img/icon/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "img/icon/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -13,6 +13,7 @@ import * as A from './art.js';
 import * as SV from './save.js';
 import * as ST from './story.js';
 import * as SC from './scenario.js';
+import * as AU from './audio.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
 
 let S = null;
@@ -84,11 +85,15 @@ function animTitle(t) {
   titleAnim = requestAnimationFrame(animTitle);
 }
 
+// 所有按鈕的點擊音
+document.addEventListener('click', e => { if (e.target.closest('button, .btn')) AU.sfx('click'); }, true);
+
 export function initTitle() {
   cancelAnimationFrame(titleAnim);
   titleAnim = requestAnimationFrame(animTitle);
   $('btn-continue').disabled = !localStorage.getItem('pxqx.auto');
   show('screen-title');
+  AU.music('title');
 }
 
 $('screen-title').addEventListener('click', e => {
@@ -156,6 +161,7 @@ $('faction-list').addEventListener('click', e => {
 
 function startGame(intro) {
   show('screen-game');
+  AU.music('map');
   selArmy = null; pickMode = null; follow = null; fx = []; disp.clear(); marchStep = -1;
   chronSeen = S.story.rec.length; chronTab = 'rec'; logKind = 'all'; chronBadge();
   setSheet('peek');
@@ -1281,12 +1287,14 @@ async function battleHook(kind, plan, ctx) {
       <p>${facName(atk)}：${unitsDesc(plan.units)}・共 ${fmt(atkTot)}${plan.fat >= 30 ? `・疲勞 ${Math.round(plan.fat)}` : ''}<br>${facName(def)}：${unitsDesc(plan.defUnits)}・共 ${fmt(defTot)}${plan.defFat >= 30 ? `・疲勞 ${Math.round(plan.defFat)}` : ''}</p>
       ${plan.day != null ? `<p class="muted">${R.seasonName(S)}第 ${plan.day + 1} 日</p>` : ''}`;
   }
+  AU.sfx(side === 'A' ? 'horn' : 'march');
   const k = await choose(title, body, [{ label: '親自指揮', cls: 'red' }, { label: '自動交戰' }]);
   let res;
-  if (k === 0) { res = await runBattle(plan, side); show('screen-game'); }
+  if (k === 0) { AU.music('battle'); res = await runBattle(plan, side); show('screen-game'); AU.music('map'); }
   else {
     res = T.autoBattle(S, T.createTactical(S, plan));
     const won = res.winner === side;
+    AU.sfx(res.draw ? 'thud' : won ? 'win' : 'lose');
     toast(res.draw ? '勝負未分，雙方收兵' : won ? '我軍獲勝！' : '我軍敗退……', 3500);
   }
   renderAll();
@@ -1341,19 +1349,20 @@ async function endTurn() {
       captives: captivesHook,
       frame: async step => { marchStep = step + 1; labelsDirty = true; renderTop(); renderTimeline(); renderIntel(); await wait(38); },
     });
-    for (const e of ev) if (e.kind === 'capture') { const c = R.city(S, e.node); addFx(c.x, c.y, 'capture'); hist(S.turn).c++; }
+    for (const e of ev) if (e.kind === 'capture') { const c = R.city(S, e.node); addFx(c.x, c.y, 'capture'); hist(S.turn).c++; if (e.faction === S.player) AU.sfx('drum'); }
     await wait(250);
   }
   marchStep = -1;
   document.body.classList.remove('marching');
-  if (!S.over) { R.endMonthEconomy(S); R.advanceMonth(S); }
+  if (!S.over) { R.endMonthEconomy(S); R.advanceMonth(S); AU.sfx('gong'); }
   renderAll();
   if (S.over) { busy = false; $('btn-end').disabled = false; gameOver(); return; }
   // 月報
   const news = [];
   for (const l of S.log) { if (l === marker) break; news.push(l); }
-  const imp = news.filter(l => l.kind === 'big' || l.kind === 'warn');
+  const imp = news.filter(l => l.kind === 'big' || l.kind === 'warn' || l.kind === 'good');
   if (imp.length) {
+    if (imp.some(l => l.kind === 'good')) AU.sfx('up');
     await choose(`${R.seasonName(S)}・軍報`, `<div>${imp.slice(0, 14).map(l => `<div class="logline ${l.kind}">${esc(l.text)}</div>`).join('')}</div>
       ${news.length > imp.length ? `<div class="muted">其他消息 ${news.length - imp.length} 則，可在「史冊・軍報」查看。</div>` : ''}`, [{ label: '確定', cls: 'red' }]);
   }
@@ -1412,6 +1421,7 @@ async function runStory(list) {
   const news = [];
   for (const it of list) {
     if (it.kind === 'news') { news.push(it); continue; }
+    AU.sfx('page');
     await storyScene(it);
     renderAll();
     if (S.over) return;
@@ -1526,7 +1536,7 @@ function chronChapters() {
 }
 // 所有紀錄（戰事、外交、劇情），可依類別篩選
 function chronLog() {
-  const kinds = [['all', '全部'], ['big', '要事'], ['story', '劇情'], ['warn', '警訊']];
+  const kinds = [['all', '全部'], ['big', '要事'], ['story', '劇情'], ['good', '成長'], ['warn', '警訊']];
   const list = S.log.filter(l => logKind === 'all' || l.kind === logKind);
   return `<div class="ctabs seg sm">${kinds.map(([k, t]) => `<button class="btn small ${logKind === k ? 'on' : ''}" data-a="kind" data-v="${k}">${t}</button>`).join('')}</div>
     ${list.length ? list.map(l => `<div class="logline ${l.kind}"><span class="t">${l.t}</span>${esc(l.text)}</div>`).join('') : '<p class="muted">沒有這類紀錄。</p>'}
@@ -1545,6 +1555,7 @@ function runBattle(plan, mySide) {
 function gameOver() {
   const win = S.over === 'win';
   localStorage.removeItem('pxqx.auto');
+  AU.music(null); AU.sfx(win ? 'win' : 'lose');
   choose(win ? '天下一統！' : '勢力覆滅', win
     ? `<p>${R.seasonName(S)}，${esc(R.fac(S, S.player).name)}平定群雄，一統天下！</p>`
     : `<p>${R.seasonName(S)}，你的勢力失去了最後一座城池……</p>`, [{ label: '回到標題', cls: 'red' }]).then(() => initTitle());
@@ -1555,7 +1566,7 @@ function openGenerals() {
   const gens = R.gensOf(S, S.player).sort((a, b) => b.str + b.int - a.str - a.int);
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>我方武將（${gens.length}）</h3>
     <div class="glist">${gens.map(g => `<div class="grow" data-a="g" data-g="${g.id}">${portraitImg(g)}<div><div class="nm">${esc(g.name)}</div>
-      <div class="st"><span>勇${g.str}</span><span>謀${g.int}</span><span>治${g.pol}</span><span>德${g.cha}</span></div></div>
+      <div class="st"><span>勇${g.str}</span><span>謀${g.int}</span><span>治${g.pol}</span><span>德${g.cha}</span>${g.grown ? `<span class="up">▲${g.grown}</span>` : ''}</div></div>
       <div class="muted">${genWhere(g)}<br>忠${g.loyalty}</div><span class="done">${genState(g)}</span></div>`).join('')}</div>`,
   (a, el) => { if (a === 'g') openGeneral(+el.dataset.g, true); });
 }
@@ -1568,7 +1579,8 @@ function openGeneral(id, back) {
     <div class="muted">${genWhere(g)}${g.faction === S.player ? `・忠誠 ${g.loyalty}` : ''}</div></div></div>
     <div class="stats"><span>勇</span>${bar(g.str, 100, 'red')}<span>${g.str}</span><span>謀</span>${bar(g.int, 100, 'blue')}<span>${g.int}</span>
     <span>治</span>${bar(g.pol, 100)}<span>${g.pol}</span><span>德</span>${bar(g.cha, 100, 'gold')}<span>${g.cha}</span></div>
-    <div class="note"><b>天賦・${g.trait}</b>：${TRAITS[g.trait].desc}<br><b>性格・${g.pers}</b>：${PERSONALITIES[g.pers]}</div>`,
+    <div class="note"><b>天賦・${g.trait}</b>：${TRAITS[g.trait].desc}<br><b>性格・${g.pers}</b>：${PERSONALITIES[g.pers]}</div>
+    <div class="grow-note">功績 ${g.exp || 0}・已成長 ${g.grown || 0}／${R.GROW.cap}${(g.grown || 0) < R.GROW.cap ? `　下一級：${['str', 'int', 'pol', 'cha'].map(k => `${{ str: '勇', int: '謀', pol: '治', cha: '德' }[k]} ${(g.xp && g.xp[k]) || 0}/${R.growNeed(g[k])}`).join('　')}` : '（已達成長上限）'}<br>內政與作戰都會累積功績：開墾經商長治、徵兵長德與勇、作戰與單挑長勇、計策長謀。</div>`,
   a => { if (a === 'back') openGenerals(); });
 }
 
@@ -1695,6 +1707,8 @@ function openMenu() {
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>選單</h3>
     <div class="sec">存檔</div>${[1, 2, 3].map(s => `<div class="row"><button class="btn" data-a="save" data-s="${s}">存到檔案 ${s}</button><span>${slotLabel(s)}</span></div>`).join('')}
     <div class="sec">備份</div><div class="row"><button class="btn" data-a="export">匯出備份</button><button class="btn" data-a="import">匯入備份</button><span>JSON 檔，可換裝置或瀏覽器續玩</span></div>
+    <div class="sec">聲音</div>
+    <div class="row vol"><label>音效</label><input type="range" id="vol-sfx" min="0" max="100" value="${Math.round(AU.volume('sfx') * 100)}"><label>配樂</label><input type="range" id="vol-bgm" min="0" max="100" value="${Math.round(AU.volume('bgm') * 100)}"></div>
     <div class="sec">其他</div><div class="row"><button class="btn" data-a="loadm">讀取存檔</button><button class="btn" data-a="help">玩法說明</button><button class="btn danger" data-a="title">回到標題</button></div>`,
   (a, el) => {
     if (a === 'save' && saveSlot(el.dataset.s)) openMenu();
@@ -1704,6 +1718,10 @@ function openMenu() {
     if (a === 'help') openHelp();
     if (a === 'title') { closeModal(); choose('回到標題？', '<p>尚未存檔的進度會遺失（自動存檔保留到上個月）。</p>', [{ label: '回到標題', cls: 'danger' }], { closable: true }).then(k => { if (k === 0) initTitle(); }); }
   });
+  for (const k of ['sfx', 'bgm']) {
+    const el = document.getElementById(`vol-${k}`);
+    if (el) el.addEventListener('input', () => { AU.setVolume(k, el.value / 100); if (k === 'sfx') AU.sfx('click'); });
+  }
 }
 
 function openHelp() {
@@ -1737,6 +1755,8 @@ function openHelp() {
     <li>兵種：槍兵（穩健）、騎兵（移動遠，衝鋒有加成）、弓兵（射程 2，站在城牆或丘陵上射程 +1）、衝車（專破城門）。</li>
     <li>相剋：<b>槍剋騎、騎剋弓、弓剋槍</b>。林地與丘陵易守、河川難行；敵軍身旁會阻擋移動，多部隊包夾傷害更高。</li>
     <li>計策消耗氣力：火計（林地更易成功）、混亂（敵軍停擺一回合）、鼓舞、落石（須在丘陵或城牆上）。成功率看雙方智謀。</li></ul>
+    <h4>武將成長</h4><p>武將執行內政或出戰都會累積<b>功績</b>，某項功績到門檻就提升該項能力：開墾、經商提升治；徵兵提升德與勇；施政提升治與德；訪賢提升德；作戰依攻擊、擊潰敵隊、單挑獲勝提升勇，計策成功提升謀，勝方多得。能力越高，下一級需要的功績越多；每位武將最多成長 12 點。武將詳情可看目前進度。</p>
+    <h4>聲音與安裝</h4><p>選單可調整音效與配樂音量（設為 0 即關閉）。手機瀏覽器選「加入主畫面」即可像 App 一樣全螢幕開啟，玩過一次之後沒有網路也能玩。</p>
     <h4>單挑</h4><p>與相鄰敵將單挑。攻剋奇、奇剋守、守剋攻，智謀高出 5 以上，能看穿對手最可能的下一招；相近時只能略知一二。猛將好攻、謀士好奇、謹慎者好守，天賦也有影響。敗者部隊大亂，甚至可能被生擒。</p>
     <p><b>氣力</b>：守 +40、以攻取勝 +35，該合落敗則不得氣（守被奇破也一樣）。氣力集滿 100 可使出<b>重擊</b>：必中、傷害約兩倍，並耗盡氣力。敵將氣滿時也會重擊。</p>
     <h4>歷史劇情與史冊</h4><p>開局可選劇情模式：<b>演義</b>（天下大事盡量照《三國演義》走）、<b>假想</b>（條件成立才發生）、<b>關閉</b>。劇情依年代、誰佔哪座城、哪些人物在場而觸發；你的勢力是主角時可以抉擇，標「史實」的選項是原著走向，其他選項會改寫歷史。有些劇情是單挑或擲骰，成功率看武將的勇、謀、德。按下方「史冊」可回顧已發生的劇情。</p>

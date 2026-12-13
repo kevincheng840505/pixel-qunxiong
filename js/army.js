@@ -2,7 +2,7 @@
 // 規則層，不碰畫面；戰鬥交給呼叫端提供的 battle(kind, plan) 回呼。
 import {
   ADJ, edgeOf, city, gen, fac, citiesOf, gensIn, atPeace, chance, pick, clamp, log, changeRel,
-  troopCapOf, armyTroops, checkVictory, checkElimination, defendersIn, recallTravelers,
+  troopCapOf, armyTroops, checkVictory, checkElimination, defendersIn, recallTravelers, battleExp,
 } from './rules.js';
 import { CITIES as _C } from './data.js';
 import { routeOf, segAt, TERRAINS, ROAD_GRADE, WEATHER, weatherAt, miasma, LI_PER_UNIT, BASE_LI } from './terrain.js';
@@ -297,7 +297,7 @@ function captureGens(s, ids, captor, where) {
 function resolveSiege(s, a, node, res, ev) {
   const c = city(s, node), def = c.owner, atk = a.faction;
   if (def) changeRel(s, atk, def, -15);
-  for (const u of a.units) gen(s, u.genId).exp += 2;
+  battleExp(s, res);
   const caps = [];
   caps.push(...captureGens(s, res.capturedA, def, node));
   caps.push(...captureGens(s, res.capturedD, atk, node));
@@ -335,6 +335,7 @@ function resolveSiege(s, a, node, res, ev) {
 // 野戰結果
 function resolveField(s, A, D, res, ev) {
   changeRel(s, A.faction, D.faction, -10);
+  battleExp(s, res);
   const caps = [];
   caps.push(...captureGens(s, res.capturedA, D.faction, A.last));
   caps.push(...captureGens(s, res.capturedD, A.faction, D.last));

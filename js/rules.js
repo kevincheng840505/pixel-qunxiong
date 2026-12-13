@@ -191,8 +191,45 @@ export function doCityAction(s, fid, cid, gid, act) {
     }
   }
   f.gold -= A.gold;
-  g.acted = true; g.exp += 1;
+  g.acted = true;
+  gainExp(s, g, ACT_EXP[act]);
   return { ok: true, msg };
+}
+
+// ---------- 武將成長：功績累積到門檻就提升對應能力 ----------
+export const GROW = { cap: 12, base: 8, per10: 2, statMax: 100 };
+const STAT_NAME = { str: '勇', int: '謀', pol: '治', cha: '德' };
+const ACT_EXP = { farm: { pol: 2 }, market: { pol: 2 }, wall: { pol: 1, str: 1 }, draft: { cha: 1, str: 1 }, govern: { pol: 1, cha: 1 }, search: { cha: 2 } };
+export const growNeed = (v) => GROW.base + Math.floor(v / 10) * GROW.per10;
+// add：{ str, int, pol, cha } 的功績點數；回傳本次提升的能力
+export function gainExp(s, g, add) {
+  if (!g || !add) return [];
+  g.xp = g.xp || { str: 0, int: 0, pol: 0, cha: 0 };
+  g.grown = g.grown || 0;
+  const up = [];
+  for (const k in add) {
+    const n = Math.max(0, Math.round(add[k]));
+    g.exp = (g.exp || 0) + n; g.xp[k] = (g.xp[k] || 0) + n;
+    while (g.grown < GROW.cap && g[k] < GROW.statMax && g.xp[k] >= growNeed(g[k])) {
+      g.xp[k] -= growNeed(g[k]); g[k]++; g.grown++; up.push(k);
+    }
+    if (g.grown >= GROW.cap || g[k] >= GROW.statMax) g.xp[k] = 0;
+  }
+  if (up.length && g.faction && g.faction === s.player) {
+    const cnt = {}; for (const k of up) cnt[k] = (cnt[k] || 0) + 1;
+    log(s, `${g.name}累積功績，${Object.entries(cnt).map(([k, v]) => `${STAT_NAME[k]} +${v}`).join('、')}。`, 'good');
+  }
+  return up;
+}
+// 戰後：出戰武將依戰場表現（攻擊、擊潰、計策、單挑）成長，勝方多得
+export function battleExp(s, res) {
+  for (const u of res.units || []) {
+    if (!u.genId) continue;
+    const g = gen(s, u.genId);
+    if (!g || g.status === 'dead') continue;
+    const won = res.winner && u.side === res.winner;
+    gainExp(s, g, { str: 1 + Math.min(u.fs || 0, 5) + (won ? 2 : 0), int: Math.min(u.fi || 0, 6) + (won ? 1 : 0) });
+  }
 }
 
 export function recruitChance(s, fid, recruiter, target) {
@@ -357,7 +394,8 @@ export function applyBattle(s, plan, res) {
   const captives = [];
   src.troops = Math.max(0, src.troops - sent);
   if (def) { changeRel(s, atk, def, -15); }
-  for (const u of plan.units) { const g = gen(s, u.genId); g.acted = true; g.exp += 2; }
+  for (const u of plan.units) { const g = gen(s, u.genId); g.acted = true; }
+  battleExp(s, res);
   if (res.winner === 'A') {
     dst.troops = res.survA;
     // 守將處置（赴任途中者折返）

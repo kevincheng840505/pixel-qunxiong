@@ -200,7 +200,7 @@ function addUnit(b, side, g, troops, type, q, r) {
     id: ++b.seq, side, genId: g ? g.id : null, name: g ? g.name : '守備隊',
     str: g ? g.str : 45, int: g ? g.int : 30, cha: g ? g.cha : 40, trait: g ? g.trait : null,
     troops: Math.round(troops), max: Math.round(troops), type, q, r,
-    energy: 40 + (g ? Math.round(g.int / 4) : 0), conf: 0, moved: false, acted: false, dead: false, steps: 0,
+    energy: 40 + (g ? Math.round(g.int / 4) : 0), conf: 0, moved: false, acted: false, dead: false, steps: 0, fs: 0, fi: 0,
   });
 }
 
@@ -344,6 +344,7 @@ export function doAttack(s, b, u, t) {
   } else {
     const e = tgt.unit;
     hurt(b, e, d, ev);
+    u.fs += e.dead ? 2 : 1;
     b.log.push(`${u.name}攻擊${e.name}，造成 ${Math.round(d)} 傷亡。`);
     // 反擊：近戰且相鄰
     if (!e.dead && dist(u, e) === 1 && e.type !== 'siege' && !e.conf) {
@@ -396,6 +397,7 @@ export function doTactic(s, b, u, kind, t) {
     b.log.push(`${u.name}的${T.name}被識破了。`);
     return ev;
   }
+  u.fi += 2;
   if (kind === 'fire') {
     const tiles = [tileAt(b, t.q, t.r), ...neighbors(t.q, t.r).map(h => tileAt(b, h.q, h.r)).filter(x => x.t === 'forest' && chance(s, 50))];
     for (const x of tiles) if (x.t !== 'river') x.fire = 2;
@@ -442,6 +444,7 @@ export function applyDuel(s, b, u, e, winner, ko) {
   if (!winner) { b.log.push(`${u.name}與${e.name}大戰數十回合，不分勝負。`); return ev; }
   const [w, l] = winner === 'a' ? [u, e] : [e, u];
   b.log.push(`${w.name}在單挑中擊敗了${l.name}！`);
+  w.fs += 3;
   hurt(b, l, l.troops * 0.25, ev);
   l.conf = Math.max(l.conf, 2);
   w.energy = clamp(w.energy + 20, 0, 100);
@@ -521,7 +524,7 @@ export function result(s, b) {
   const t = totals(b);
   return {
     winner: b.winner, draw: !!b.draw, survA: Math.round(t.A), survD: Math.round(t.D), capturedA: [...new Set(b.capturedA)], capturedD: [...new Set(b.capturedD)],
-    units: b.units.map(u => ({ side: u.side, genId: u.genId, troops: Math.max(0, Math.round(u.troops)), type: u.type })),
+    units: b.units.map(u => ({ side: u.side, genId: u.genId, troops: Math.max(0, Math.round(u.troops)), type: u.type, fs: u.fs || 0, fi: u.fi || 0 })),
   };
 }
 
