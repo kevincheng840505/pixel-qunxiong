@@ -2,6 +2,7 @@
 import * as T from './tactics.js';
 import * as I from './inkart.js';
 import * as AU from './audio.js';
+import * as AC from './achieve.js';
 import { createDuel, duelHint, duelRound, autoDuel, DUEL_MOVES, DUEL_HEAVY, QI_MAX, QI_DEF, QI_ATK_WIN } from './battle.js';
 
 let E = null;   // 介面環境（由 ui.js 傳入）
@@ -304,6 +305,7 @@ function playDuel(mine, foe) {
           E.closeModal();
           const ko = (duel.winner === 'a' ? duel.hpD : duel.hpA) <= 0;
           const ev = T.applyDuel(S, b, mine, foe, duel.winner, ko);
+          if (duel.winner === 'a') AC.bump(S, 'duels');
           play(ev).then(() => { render(); res(); if (b.over) finish(); });
           return;
         }
@@ -437,6 +439,7 @@ function finish(go) {
   if (!go) return;
   const won = b.winner === V.mySide;
   AU.sfx(b.draw ? 'thud' : won ? 'win' : 'lose');
+  if (won && !b.draw && (V.mySide === 'A' ? b.startA < b.startD * 0.5 : b.startD < b.startA * 0.5)) AC.bump(E.S, 'upset');
   const t = T.totals(b);
   const myStart = V.mySide === 'A' ? b.startA : b.startD, enStart = V.mySide === 'A' ? b.startD : b.startA;
   const myNow = V.mySide === 'A' ? t.A : t.D, enNow = V.mySide === 'A' ? t.D : t.A;

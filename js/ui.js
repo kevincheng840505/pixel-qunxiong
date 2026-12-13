@@ -16,6 +16,8 @@ import * as SC from './scenario.js';
 import * as AU from './audio.js';
 import * as IN from './intrigue.js';
 import * as CT from './court.js';
+import * as DB from './debate.js';
+import * as AC from './achieve.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
 
 let S = null;
@@ -104,7 +106,13 @@ $('screen-title').addEventListener('click', e => {
   if (a === 'continue') loadSlot('auto');
   if (a === 'load') openLoadMenu();
   if (a === 'help') openHelp();
+  if (a === 'ach') openAch();
 });
+function openAch() {
+  const got = AC.loadAch(), n = AC.ACH.filter(a => got[a.id]).length;
+  openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>成就（${n} / ${AC.ACH.length}）</h3>
+    <div class="achs">${AC.ACH.map(a => `<div class="ach ${got[a.id] ? 'on' : ''}"><b>${got[a.id] ? '🏆' : '🔒'} ${a.name}</b><span>${a.desc}</span>${got[a.id] ? `<small>${esc(got[a.id])}</small>` : ''}</div>`).join('')}</div>`);
+}
 
 const OPT_DEF = { story: 'yanyi', life: 'hist' };
 const getOpt = () => { try { return { ...OPT_DEF, ...JSON.parse(localStorage.getItem('pxqx.opt') || '{}') }; } catch { return { ...OPT_DEF }; } };
@@ -163,6 +171,7 @@ $('faction-list').addEventListener('click', e => {
 
 function startGame(intro) {
   show('screen-game');
+  AC.ensureStats(S);
   AU.music('map');
   selArmy = null; pickMode = null; follow = null; fx = []; disp.clear(); marchStep = -1;
   chronSeen = S.story.rec.length; chronTab = 'rec'; logKind = 'all'; chronBadge();
@@ -1170,6 +1179,7 @@ function openScheme(cid, kind = schemeKind) {
     if (!r.ok) { toast(r.msg); return; }
     S.orders--;
     AU.sfx(r.win ? 'coin' : 'thud');
+    if (r.win) { AC.bump(S, 'schemes'); achToast(); }
     closeModal(); toast(r.msg, 4000); R.log(S, r.msg, r.win ? '' : 'warn');
     renderAll();
   }, { dock: true });
@@ -1294,6 +1304,35 @@ function openMuster(from, dest) {
   draw();
 }
 
+// ---------- 舌戰 ----------
+// 我方謀略最高（同分看德）的武將出面
+function bestTalker(fid) { return R.gensOf(S, fid).filter(g => g.status === 'active').sort((a, b) => b.int - a.int || b.cha - a.cha)[0]; }
+function runDebate(gA, gD, title, intro) {
+  return new Promise(res => {
+    const deb = DB.createDebate(S, gA, gD);
+    const draw = () => {
+      const hint = DB.debateHint(deb);
+      openModal(`<div class="duel debate"><h3>${esc(title)}</h3>
+        <div class="vs"><div>${portraitImg(gA, 96)}<div><b>${esc(gA.name)}</b> 謀${gA.int} 德${gA.cha}</div><div class="hp">${bar(deb.hpA, 100, 'blue')}</div></div>
+        <b class="vsx">對</b>
+        <div>${portraitImg(gD, 96)}<div><b>${esc(gD.name)}</b> 謀${gD.int} 德${gD.cha}</div><div class="hp">${bar(deb.hpD, 100, 'blue')}</div></div></div>
+        <div class="note">${deb.last ? esc(deb.last.txt) : esc(intro || '')}<br><span class="muted">引經剋譬喻、譬喻剋詰問、詰問剋引經。謀略高出 5 以上能看穿對方下一步。</span>${hint ? `<br><b>${esc(hint)}</b>` : ''}</div>
+        ${deb.over ? `<p><b>${deb.winner === 'a' ? `${esc(gA.name)}辯勝！` : deb.winner === 'd' ? `${esc(gD.name)}辯勝……` : '不分勝負'}</b></p>
+          <div class="foot" style="justify-content:center"><button class="btn red" data-a="end">繼續</button></div>`
+        : `<div class="moves row" style="justify-content:center">${Object.entries(DB.ARGS).map(([k, n]) => `<button class="btn" data-a="m" data-k="${k}">${n}</button>`).join('')}<button class="btn small" data-a="auto">交給${esc(gA.name)}</button></div>
+           <div class="muted">第 ${deb.round + 1} / ${DB.ROUNDS} 合</div>`}</div>`,
+      (a, el) => {
+        if (a === 'end') { closeModal(); if (deb.winner === 'a') { AC.bump(S, 'debates'); achToast(); } res(deb); return; }
+        if (a === 'm' && !deb.over) { DB.debateRound(S, deb, el.dataset.k); AU.sfx(deb.last && deb.last.txt.startsWith('我方') ? 'coin' : 'page'); draw(); }
+        if (a === 'auto' && !deb.over) { while (!deb.over) DB.debateRound(S, deb, deb.ia >= deb.id + 5 ? DB.counterOf(deb.plan) : Object.keys(DB.ARGS)[Math.floor(R.rand(S) * 3)]); draw(); }
+      });
+    };
+    draw();
+  });
+}
+// 成就解鎖提示
+function achToast() { for (const a of AC.checkAch(S)) { AU.sfx('up'); toast(`🏆 成就解鎖：${a.name}・${a.desc}`, 6000, 'news'); } }
+
 async function handleCaptives(ids) {
   for (const id of ids) {
     const g = R.gen(S, id);
@@ -1305,8 +1344,17 @@ async function handleCaptives(ids) {
     const k = await choose('處置俘虜', `<div class="captive">${portraitImg(g, 64)}<div><b style="font-size:18px">${esc(g.name)}</b>
       ${g.faction ? facTag(g.faction) : ''}<div>勇${g.str} 謀${g.int} 治${g.pol} 德${g.cha}</div><div class="muted">${g.trait}・${g.pers}</div></div></div>
       ${isRuler ? '<div class="note">對方是一方君主，不會投降。</div>' : `<div class="note">勸降成功率約 ${p}%</div>`}`,
-    [{ label: '勸降', cls: 'gold', disabled: isRuler }, { label: '釋放' }, { label: '處斬', cls: 'red' }]);
-    const r = R.handleCaptive(S, S.player, id, ['persuade', 'release', 'execute'][k]);
+    [{ label: '勸降', cls: 'gold', disabled: isRuler }, { label: '舌戰勸降', disabled: isRuler }, { label: '釋放' }, { label: '處斬', cls: 'red' }]);
+    if (k === 1) {
+      const me = bestTalker(S.player);
+      const deb = await runDebate(me, g, `舌戰勸降・${g.name}`, `${me.name}出面勸說${g.name}。駁倒對方則必定歸降，辯輸則對方拒降、只好釋放；不分勝負則照常勸降。`);
+      let r;
+      if (deb.winner === 'a') { g.status = 'active'; g.faction = S.player; g.loyalty = 65 + Math.round(R.rand(S) * 15); g.acted = true; g.captor = null; const own = R.citiesOf(S, S.player); if (R.city(S, g.city).owner !== S.player) g.city = own[0].id; r = { msg: `${g.name}被說服，歸降了！` }; }
+      else if (deb.winner === 'd') r = R.handleCaptive(S, S.player, id, 'release');
+      else r = R.handleCaptive(S, S.player, id, 'persuade');
+      toast(r.msg, 3500); R.log(S, r.msg); continue;
+    }
+    const r = R.handleCaptive(S, S.player, id, ['persuade', null, 'release', 'execute'][k]);
     toast(r.msg, 3500); R.log(S, r.msg);
   }
 }
@@ -1445,6 +1493,7 @@ async function endTurn() {
   busy = false;
   $('btn-end').disabled = false;
   renderAll();
+  achToast();
 }
 
 // ---------- 歷史劇情 ----------
@@ -1610,9 +1659,14 @@ function gameOver() {
   const win = S.over === 'win';
   localStorage.removeItem('pxqx.auto');
   AU.music(null); AU.sfx(win ? 'win' : 'lose');
-  choose(win ? '天下一統！' : '勢力覆滅', win
+  const fresh = AC.checkAch(S), rt = AC.rating(S);
+  const tbl = `<div class="rating"><div class="grade g-${rt.grade}">${rt.grade}</div><table class="dtable">
+    <tr><td>${win ? '統一用時' : '征戰年數'}</td><td>${rt.years} 年</td></tr><tr><td>最大版圖</td><td>${rt.maxCities} 個據點</td></tr><tr><td>麾下武將</td><td>${rt.gens} 人</td></tr>
+    <tr><td>計略成功／單挑勝／舌戰勝</td><td>${rt.st.schemes}／${rt.st.duels}／${rt.st.debates}</td></tr><tr><td>勸降歸附</td><td>${rt.st.annex}</td></tr><tr><td>總分</td><td><b>${fmt(rt.score)}</b></td></tr></table></div>
+    ${fresh.length ? `<div class="note">🏆 本局新成就：${fresh.map(a => a.name).join('、')}</div>` : ''}`;
+  choose(win ? '天下一統！' : '勢力覆滅', (win
     ? `<p>${R.seasonName(S)}，${esc(R.fac(S, S.player).name)}平定群雄，一統天下！</p>`
-    : `<p>${R.seasonName(S)}，你的勢力失去了最後一座城池……</p>`, [{ label: '回到標題', cls: 'red' }]).then(() => initTitle());
+    : `<p>${R.seasonName(S)}，你的勢力失去了最後一座城池……</p>`) + tbl, [{ label: '回到標題', cls: 'red' }]).then(() => initTitle());
 }
 
 // ---------- 武將一覽 ----------
@@ -1668,6 +1722,7 @@ function openDiplomacy() {
           <button class="btn small" data-a="truce" data-f="${f.id}" ${dis || (rel < 0 || R.atPeace(S, S.player, f.id) ? 'disabled' : '')}>停戰 ${rel >= 0 ? R.truceChance(S, S.player, f.id) + '%' : ''}</button>
           <button class="btn small" data-a="ally" data-f="${f.id}" ${dis || (rel < 50 || me.alliance[f.id] ? 'disabled' : '')}>結盟 ${rel >= 50 ? R.allyChance(S, S.player, f.id) + '%' : ''}</button>
           ${me.alliance[f.id] ? `<button class="btn small red" data-a="break" data-f="${f.id}">斷盟</button>` : ''}
+          <button class="btn small" data-a="debate" data-f="${f.id}" ${dis}>舌戰</button>
           ${S.emperor === S.player && CT.edictReady(S, S.player) ? `${CT.edictChance(S, S.player, 'truce', f.id) ? `<button class="btn small" data-a="edict" data-k="truce" data-f="${f.id}" ${dis}>罷兵詔 ${CT.edictChance(S, S.player, 'truce', f.id)}%</button>` : ''}${CT.edictChance(S, S.player, 'outlaw', f.id) ? `<button class="btn small red" data-a="edict" data-k="outlaw" data-f="${f.id}" ${dis}>討伐詔</button>` : ''}` : ''}
           ${CT.outlawed(S, f.id) ? '<b class="muted">朝敵</b>' : ''}
           ${IN.submitChance(S, S.player, f.id) ? `<button class="btn small gold" data-a="submit" data-f="${f.id}" ${dis}>勸降 ${IN.submitChance(S, S.player, f.id)}%</button>` : ''}
@@ -1692,10 +1747,22 @@ function openDiplomacy() {
     }
     const f = el.dataset.f; if (!f) return;
     if (a !== 'break' && S.orders <= 0) { toast('軍令不足'); return; }
+    if (a === 'debate') {
+      const me = bestTalker(S.player), foe = bestTalker(el.dataset.f);
+      if (!me || !foe) { toast('沒有可以出面的人'); return; }
+      S.orders--; closeModal();
+      runDebate(me, foe, `舌戰・${R.fac(S, el.dataset.f).name}`, `${me.name}出使${R.fac(S, el.dataset.f).name}，與${foe.name}當廷辯論。辯勝則關係 +20，辯輸關係 -5。`).then(deb => {
+        const d = deb.winner === 'a' ? 20 : deb.winner === 'd' ? -5 : 5;
+        R.changeRel(S, S.player, el.dataset.f, d);
+        const msg = `${me.name}與${foe.name}舌戰${deb.winner === 'a' ? '獲勝' : deb.winner === 'd' ? '落敗' : '不分勝負'}，與${R.fac(S, el.dataset.f).name}關係 ${d > 0 ? '+' : ''}${d}。`;
+        toast(msg, 4000); R.log(S, msg); renderAll(); openDiplomacy();
+      });
+      return;
+    }
     if (a === 'submit') {
       const r = IN.proposeSubmit(S, S.player, f);
       S.orders--; toast(r.msg, 4000); R.log(S, r.msg, r.win ? 'big' : '');
-      if (r.win) { AU.sfx('win'); R.checkVictory(S); }
+      if (r.win) { AU.sfx('win'); AC.bump(S, 'annex'); achToast(); R.checkVictory(S); }
       renderAll(); if (S.over) { closeModal(); gameOver(); return; } openDiplomacy(); return;
     }
     const r = R.diplomacy(S, S.player, f, a);
@@ -1847,6 +1914,8 @@ function openHelp() {
     <h4>委任</h4><p>城池面板可設<b>委任</b>方針（均衡、重農商、徵兵、守備）。月底時，該城仍待命的武將會依方針自動執行內政，不耗軍令、照常花金（至少保留 300 金）。總覽可一鍵全部委任或解除。</p>
     <h4>官職</h4><p>在武將詳情任免官職：<b>軍師</b>（計略與計策 +10%）、<b>將軍</b>（出陣攻擊 +8%）、<b>從事</b>（本人內政效果 +20%）、<b>侍中</b>（全勢力登用招降 +10%）。名額隨爵位增加，奉天子者將軍多一席。任官忠誠 +10，在任期間忠誠每季 +1。</p>
     <h4>天子詔令</h4><p>奉迎天子的勢力每 3 個月可下一道詔令（外交面板）：<b>請封爵位</b>（4 城封公、8 城封王）、<b>勅令罷兵</b>（命某勢力停戰一年）、<b>討伐詔書</b>（宣布朝敵一年：諸侯關係 -15、民心 -5，各方更願意攻打它）。</p>
+    <h4>舌戰</h4><p>以謀略與德望交鋒的論辯，五合定勝負：<b>引經剋譬喻、譬喻剋詰問、詰問剋引經</b>。謀略高出 5 以上可看穿對方下一步。處置俘虜時可選「舌戰勸降」（辯勝必降、辯輸只好釋放）；外交中可遣使舌戰（辯勝關係 +20）。</p>
+    <h4>成就與評價</h4><p>標題畫面的「成就」記錄跨局解鎖的成就；一局結束時依統一用時、版圖、武將與戰績給出 S～D 評價。</p>
     <h4>聲音與安裝</h4><p>選單可調整音效與配樂音量（設為 0 即關閉）。手機瀏覽器選「加入主畫面」即可像 App 一樣全螢幕開啟，玩過一次之後沒有網路也能玩。</p>
     <h4>單挑</h4><p>與相鄰敵將單挑。攻剋奇、奇剋守、守剋攻，智謀高出 5 以上，能看穿對手最可能的下一招；相近時只能略知一二。猛將好攻、謀士好奇、謹慎者好守，天賦也有影響。敗者部隊大亂，甚至可能被生擒。</p>
     <p><b>氣力</b>：守 +40、以攻取勝 +35，該合落敗則不得氣（守被奇破也一樣）。氣力集滿 100 可使出<b>重擊</b>：必中、傷害約兩倍，並耗盡氣力。敵將氣滿時也會重擊。</p>
@@ -1859,7 +1928,7 @@ function openHelp() {
 }
 
 // 測試用：網址加上 ?debug 時開放內部狀態
-if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, cityHit, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; },
+if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, cityHit, handleCaptives, gameOver, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; },
   get sel() { return sel; }, set sel(v) { sel = v; selArmy = null; renderAll(); }, pick: id => { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(id); } };
 
 // 手機：點日期展開／收合本年時間軸

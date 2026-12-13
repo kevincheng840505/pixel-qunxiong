@@ -278,6 +278,29 @@ test('委任：待命武將依方針自動內政，保留金；官職名額與�
   if (cityN >= 4) { assert.ok(CT.doEdict(s, 'cao', 'grant').ok); assert.equal(f.rank, 1); }
 });
 
+test('舌戰：剋招扣對方論點、謀略高者勝率高、看穿提示；成就與評價', async () => {
+  const DB = await import('../js/debate.js');
+  const AC = await import('../js/achieve.js');
+  const s = newScenarioGame('207', 'liu', 3);
+  const kong = s.generals.find(g => g.name === '諸葛亮'), zhang = s.generals.find(g => g.name === '張飛');
+  let wins = 0;
+  for (let i = 0; i < 200; i++) if (DB.autoDebate(s, kong, zhang).winner === 'a') wins++;
+  assert.ok(wins > 150, `諸葛亮勝 ${wins}/200`);
+  const deb = DB.createDebate(s, kong, zhang);
+  assert.ok(DB.debateHint(deb).includes('看穿'));
+  const hp = deb.hpD;
+  DB.debateRound(s, deb, DB.counterOf(deb.plan));
+  assert.ok(deb.hpD < hp && deb.hpA === 100);
+  // 成就：localStorage 不存在時也不會壞
+  globalThis.localStorage = { m: {}, getItem(k) { return this.m[k] ?? null; }, setItem(k, v) { this.m[k] = String(v); } };
+  const got = AC.checkAch(s).map(a => a.id);
+  assert.ok(got.includes('peach'), got.join());
+  assert.equal(AC.checkAch(s).length, 0, '不重複解鎖');
+  s.over = 'win';
+  const r = AC.rating(s);
+  assert.ok(['S', 'A', 'B', 'C'].includes(r.grade) && r.score > 0);
+});
+
 let bad = 0;
 for (const [name, fn] of tests) { try { await fn(); console.log('通過', name); } catch (e) { bad++; console.log('失敗', name, '\n', e.stack); } }
 console.log(`${tests.length - bad} / ${tests.length} 通過`);

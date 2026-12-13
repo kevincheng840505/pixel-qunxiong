@@ -735,3 +735,10 @@ body.picking #maptabs, body.picking #coach { display: none; }
 .bond { display: inline-block; padding: 1px 6px; margin: 2px 2px 0 0; border-radius: 3px; background: #1f3350; color: #b9d3f5; font-size: 12px; }
 .bond.foe { background: #4a2323; color: #f2b3b3; }
 #sch-gen { background: var(--bg3, #1b2430); color: inherit; border: 1px solid var(--line); padding: 3px 6px; border-radius: 4px; }
+.achs { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; }
+.ach { display: flex; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; opacity: .55; font-size: 13px; }
+.ach.on { opacity: 1; border-color: var(--acc); background: rgba(63, 127, 214, .12); }
+.ach small { color: var(--tx3); }
+.rating { display: flex; gap: 14px; align-items: center; margin: 8px 0; }
+.rating .grade { font: bold 56px/1 var(--display, serif); width: 76px; text-align: center; color: var(--acc-hi, #8fb8f0); }
+.rating .grade.g-S { color: #f0c860; } .rating .grade.g-D { color: var(--tx3); }
