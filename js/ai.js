@@ -2,13 +2,17 @@
 import {
   fac, city, citiesOf, gensIn, gensOf, ADJ, atPeace, doCityAction, calcOrders, chance, rand, clamp,
   capOf, troopCapOf, moveUnits, diplomacy, power, gen, randInt, recruitChance, changeRel, pick,
-  dominant, bordering, defendersIn,
+  dominant, bordering, defendersIn, doBuild, buildCost,
 } from './rules.js';
+import { pickBuild } from './facility.js';
 import { DOMINANCE as DOM } from './balance.js';
 import { prefType } from './battle.js';
 import { muster, reroute, findPath, FOOD_RATE, armiesOf, transfer, transferRoute } from './army.js';
 import { armyTroops } from './rules.js';
 import { routeOf } from './terrain.js';
+import { aiIntrigue, aiSubmit, aiRewards } from './intrigue.js';
+import { aiOffices, aiEdicts, outlawed } from './court.js';
+import { aiElite, aiForm, aiTribes } from './elite.js';
 
 const THRESH = { 擴張: 0.95, 穩健: 1.15, 投機: 1.0, 守成: 1.4 };
 
@@ -40,7 +44,7 @@ function antiBonus(s, fid, dom, t) {
 // 規劃一個勢力本季的行動；出征以 plan 形式回傳，由呼叫端執行戰鬥
 export function planTurn(s, fid) {
   const f = fac(s, fid);
-  let orders = calcOrders(s, fid);
+  let orders = calcOrders(s, fid, true);
   const attacks = [];
   const th = THRESH[f.aiType] || 1.5;
   const myCities = citiesOf(s, fid);
@@ -66,6 +70,7 @@ export function planTurn(s, fid) {
       let need = defenseStrength(s, t) * th;
       if (s.coalition && s.coalition.target === t.owner) need *= 0.85;
       if (anti && t.owner === dom) need *= DOM.needMul;
+      if (outlawed(s, t.owner)) need *= 0.85;
       if (!t.owner) need *= 1.1;
       if (t.owner === s.player) { if (s.turn < 6) continue; if (!(anti && dom === s.player)) need *= 1.15; }
       if (s.season === 3) need *= 1.2;
@@ -113,16 +118,19 @@ export function planTurn(s, fid) {
     if (c.market < capOf(c) && f.gold >= 50) opts.push(['market', f.gold < 600 ? 2.5 : 1.2]);
     if (c.wall < capOf(c) && f.gold >= 60 && front) opts.push(['wall', f.aiType === '守成' ? 1.8 : 0.8]);
     if (s.generals.some(x => x.city === c.id && (x.status === 'hidden' || x.status === 'free')) && chance(s, 30)) opts.push(['search', 2]);
+    const bk = f.gold >= 700 && pickBuild(c, front);
+    if (bk && f.gold >= buildCost(c, bk, g) + 400) opts.push(['build', 1.4 + f.gold / 2000]);
     if (!opts.length) continue;
     opts.sort((a, b) => b[1] - a[1]);
     const act = opts[0][0];
-    const r = doCityAction(s, fid, c.id, g.id, act);
+    const r = act === 'build' ? doBuild(s, fid, c.id, g.id, bk) : doCityAction(s, fid, c.id, g.id, act);
     if (r.ok) orders--;
   }
 
   // 3) 調兵：後方往前線
   for (const c of myCities) {
     if (frontline(s, fid, c) || c.troops < 4000) continue;
+    if (s.hero && fid === s.player && s.hero.fief.includes(c.id)) continue;   // 不動玩家封地的兵
     const dest = ADJ[c.id].map(id => city(s, id)).filter(x => x.owner === fid && frontline(s, fid, x)).sort((a, b) => a.troops - b.troops)[0];
     if (dest) moveUnits(s, fid, c.id, dest.id, [], Math.floor(c.troops * 0.6));
   }
@@ -195,12 +203,23 @@ function aiTransfers(s, fid, myCities) {
 // 電腦勢力：出陣與部隊管理
 export function aiMilitary(s, fid) {
   const out = [];
+  const lord = fid !== s.player || !!s.hero;   // 武將扮演時，玩家所屬勢力的君主仍由電腦主持
+  if (lord) {
+    aiRewards(s, fid);
+    aiOffices(s, fid);
+    aiEdicts(s, fid);
+    aiTribes(s, fid);
+    aiSubmit(s, fid);
+    if (!fac(s, fid).alive) return out;
+  }
   for (const p of planTurn(s, fid)) {
     const tot = p.units.reduce((a, u) => a + u.troops, 0);
     for (const u of p.units) gen(s, u.genId).acted = false;
-    const r = muster(s, fid, p.from, p.units, Math.round(tot * FOOD_RATE * 4), p.to);
+    aiElite(s, fid, p.units);
+    const r = muster(s, fid, p.from, p.units, Math.round(tot * FOOD_RATE * 4), p.to, 'normal', aiForm(s, p.units));
     if (r.ok) out.push(r.army);
   }
+  if (lord) aiIntrigue(s, fid);
   for (const a of armiesOf(s, fid)) {
     const d = city(s, a.dest);
     // 目標已成友方或和平：改回最近己方城

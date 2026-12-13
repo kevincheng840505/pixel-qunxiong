@@ -1,6 +1,11 @@
 // 規則層：不碰任何畫面，可在 Node 中無畫面模擬。
 import { FACTIONS, EXTRA_FACTIONS, CITIES, EDGES, GENERALS, SIZE_INFO, RULERS, INIT_RELATIONS, SEASONS } from './data.js';
 import { ORDERS, FAMINE, famineAt, DOMINANCE, EVENT } from './balance.js';
+import { loyaltyTick, bondRecruitMod, bondBattle } from './intrigue.js';
+import { officeTick, hasOffice } from './court.js';
+import { tribeTick } from './elite.js';
+import { BLD, bl, canBuild } from './facility.js';
+import { heroTick, HERO_RANKS } from './hero.js';
 
 // ---------- 隨機數（可重現） ----------
 export function rand(state) {
@@ -87,7 +92,7 @@ export const armyTroops = a => a.units.reduce((x, u) => x + u.troops, 0);
 export const power = (s, fid) => totalTroops(s, fid) + citiesOf(s, fid).filter(c => c.kind === 'city').length * 3000;
 export const lv = v => Math.floor(v / 100);
 export const capOf = c => SIZE_INFO[c.size].cap;
-export const troopCapOf = c => SIZE_INFO[c.size].troopCap;
+export const troopCapOf = c => Math.round(SIZE_INFO[c.size].troopCap * (1 + 0.2 * bl(c, 'barracks')));
 
 export function log(s, text, kind = '') {
   s.log.unshift({ t: seasonName(s), text, kind });
@@ -95,7 +100,8 @@ export function log(s, text, kind = '') {
 }
 
 const cityCount = (s, fid) => citiesOf(s, fid).filter(c => c.kind === 'city').length;
-export function calcOrders(s, fid) {
+export function calcOrders(s, fid, lord = false) {
+  if (s.hero && fid === s.player && !lord) return HERO_RANKS[s.hero.rank].orders;
   const f = fac(s, fid);
   const ruler = gen(s, f.ruler);
   const rk = fac(s, fid).rank || 0;
@@ -138,14 +144,16 @@ export const ACTIONS = {
   search:  { name: '訪賢', gold: 0,   desc: '在城中尋找在野人才' },
 };
 
-function devAmount(g) { return Math.round(40 + g.pol * 0.8); }
+const offMul = g => (g.office === '從事' ? 1.2 : 1);
+const draftAmount = (c, g) => Math.round((500 + g.cha * 6 + c.order * 3) * (1 + 0.2 * bl(c, 'barracks')));
+function devAmount(g) { return Math.round((40 + g.pol * 0.8) * offMul(g)); }
 // 預估某武將執行內政的效果（給介面顯示，不改變狀態）
 export function actionPreview(s, cid, g, act) {
   const c = city(s, cid), cap = capOf(c);
   switch (act) {
     case 'farm': case 'market': case 'wall': return `+${Math.max(0, Math.min(cap - c[act], devAmount(g)))}`;
-    case 'draft': return `兵 +${Math.max(0, Math.min(troopCapOf(c) - c.troops, Math.round(500 + g.cha * 6 + c.order * 3)))}`;
-    case 'govern': return `民心 +${Math.max(0, Math.min(100 - c.order, Math.round((5 + g.pol / 12) * (g.trait === '仁德' ? 1.5 : 1))))}`;
+    case 'draft': return `兵 +${Math.max(0, Math.min(troopCapOf(c) - c.troops, draftAmount(c, g)))}`;
+    case 'govern': return `民心 +${Math.max(0, Math.min(100 - c.order, Math.round((5 + g.pol / 12) * (g.trait === '仁德' ? 1.5 : 1) * offMul(g))))}`;
     default: return '';
   }
 }
@@ -172,13 +180,13 @@ export function doCityAction(s, fid, cid, gid, act) {
     case 'draft': {
       const tc = troopCapOf(c);
       if (c.troops >= tc) return { ok: false, msg: '兵力已達上限' };
-      const add = Math.min(tc - c.troops, Math.round(500 + g.cha * 6 + c.order * 3));
+      const add = Math.min(tc - c.troops, draftAmount(c, g));
       c.troops += add; c.order = clamp(c.order - 5, 0, 100);
       msg = `${g.name}在${c.name}徵兵，兵力 +${add}，民心 -5`;
       break;
     }
     case 'govern': {
-      const add = Math.round((5 + g.pol / 12) * (g.trait === '仁德' ? 1.5 : 1));
+      const add = Math.round((5 + g.pol / 12) * (g.trait === '仁德' ? 1.5 : 1) * offMul(g));
       c.order = clamp(c.order + add, 0, 100);
       msg = `${g.name}在${c.name}施政，民心 +${add}`;
       break;
@@ -194,6 +202,33 @@ export function doCityAction(s, fid, cid, gid, act) {
   g.acted = true;
   gainExp(s, g, ACT_EXP[act]);
   return { ok: true, msg };
+}
+
+// ---------- 城內設施（facility.js）----------
+// 由一名未行動武將主持建設；政治越高越省錢（最多省 25%）
+export const buildCost = (c, k, g) => Math.round((canBuild(c, k).cost || 0) * (1 - Math.min(0.25, Math.max(0, (g ? g.pol : 50) - 50) / 200)));
+export function doBuild(s, fid, cid, gid, k) {
+  const f = fac(s, fid), c = city(s, cid), g = gen(s, gid);
+  if (!BLD[k] || c.owner !== fid || !g || g.faction !== fid || g.city !== cid || g.status !== 'active') return { ok: false, msg: '無法建設' };
+  if (g.acted) return { ok: false, msg: `${g.name}本月已經行動過了` };
+  const cb = canBuild(c, k);
+  if (!cb.ok) return cb;
+  const cost = buildCost(c, k, g);
+  if (f.gold < cost) return { ok: false, msg: '金不足' };
+  f.gold -= cost;
+  c.bld = c.bld || {};
+  c.bld[k] = (c.bld[k] || 0) + 1;
+  g.acted = true;
+  gainExp(s, g, { pol: 2 });
+  return { ok: true, msg: `${g.name}在${c.name}${c.bld[k] > 1 ? '擴建' : '興建'}${BLD[k].name}${c.bld[k] > 1 ? '（二級）' : ''}，花費金 ${cost}。` };
+}
+// 太學：駐城武將每月得謀略、政治功績
+export function academyTick(s) {
+  for (const c of s.cities) {
+    const lvl = bl(c, 'academy');
+    if (!lvl || !c.owner) continue;
+    for (const g of gensIn(s, c.id, c.owner)) if (!g.travel) gainExp(s, g, { int: lvl, pol: lvl });
+  }
 }
 
 // ---------- 武將成長：功績累積到門檻就提升對應能力 ----------
@@ -230,6 +265,7 @@ export function battleExp(s, res) {
     const won = res.winner && u.side === res.winner;
     gainExp(s, g, { str: 1 + Math.min(u.fs || 0, 5) + (won ? 2 : 0), int: Math.min(u.fi || 0, 6) + (won ? 1 : 0) });
   }
+  bondBattle(s, res);
 }
 
 export function recruitChance(s, fid, recruiter, target) {
@@ -240,6 +276,8 @@ export function recruitChance(s, fid, recruiter, target) {
   if (target.pers === '貴名') p += (ruler.cha - 60) * 0.4;
   if (target.pers === '貴利') p += fac(s, fid).gold > 1000 ? 10 : -5;
   if (target.pers === '野心') p += 5;
+  p += bondRecruitMod(s, fid, target);
+  if (hasOffice(s, fid, '侍中')) p += 10;
   return clamp(Math.round(p), 5, 95);
 }
 
@@ -268,7 +306,7 @@ export function reward(s, fid, gid) {
   if (g.id === f.ruler) return { ok: false, msg: '君主不需要賞賜' };
   f.gold -= 100;
   const add = g.pers === '貴利' ? 20 : 10;
-  g.loyalty = clamp(g.loyalty + add, 0, 100);
+  g.loyalty = clamp(g.loyalty + add, 0, 100); g.rewarded = s.turn;
   return { ok: true, msg: `賞賜${g.name}百金，忠誠 +${add}` };
 }
 
@@ -572,6 +610,8 @@ export function persuadeChance(s, fid, g) {
   if (g.pers === '野心') p += 15;
   if (g.pers === '貴名') p += (ruler.cha - 70) * 0.5;
   if (!g.faction || !fac(s, g.faction).alive) p += 25;
+  p += bondRecruitMod(s, fid, g);
+  if (hasOffice(s, fid, '侍中')) p += 10;
   return clamp(Math.round(p), 3, 95);
 }
 
@@ -638,8 +678,8 @@ export function endMonthEconomy(s) {
     for (const c of citiesOf(s, f.id)) {
       const of = 0.5 + c.order / 200;
       const base = c.kind === 'city' ? 40 : c.kind === 'port' ? 25 : 0;
-      gold += (base + lv(c.market) * 25 + c.market * 0.05) * of * (hasTrait(s, c.id, f.id, '理財') ? 1.2 : 1) / 3;
-      if (harvest && c.kind === 'city') food += (300 + lv(c.farm) * 250 + c.farm * 0.5) * of * (hasTrait(s, c.id, f.id, '勸農') ? 1.2 : 1);
+      gold += (base + lv(c.market) * 25 + c.market * 0.05) * of * (hasTrait(s, c.id, f.id, '理財') ? 1.2 : 1) * (1 + 0.15 * bl(c, 'mint')) / 3;
+      if (harvest && c.kind === 'city') food += (300 + lv(c.farm) * 250 + c.farm * 0.5) * of * (hasTrait(s, c.id, f.id, '勸農') ? 1.2 : 1) * (1 + 0.15 * bl(c, 'granary'));
       upkeep += c.troops * 0.04 / 3;
       if (c.order < 30 && chance(s, 9)) {
         const lost = Math.round(c.troops * 0.1);
@@ -702,18 +742,13 @@ export function advanceMonth(s) {
   if (s.month % 3 === 0) for (const f of Object.values(s.factions)) for (const k in f.relations) {
     if (f.relations[k] > 0) f.relations[k] -= 1; else if (f.relations[k] < 0) f.relations[k] += 1;
   }
-  for (const g of s.generals) {
-    if (g.status !== 'active' || !g.faction || g.army) continue;
-    const f = fac(s, g.faction);
-    if (f.ruler === g.id) continue;
-    if (g.pers === '忠義') { if (s.month % 3 === 0) g.loyalty = Math.min(100, g.loyalty + 1); continue; }
-    if (g.loyalty < 40 && chance(s, 5)) {
-      g.faction = null; g.status = 'free';
-      if (f.id === s.player) log(s, `${g.name}對你心生不滿，離開了。`, 'warn');
-    }
-  }
+  loyaltyTick(s);
+  officeTick(s);
+  tribeTick(s);
+  academyTick(s);
   aiEvents(s);
   updateCoalition(s);
+  heroTick(s);
   s.orders = calcOrders(s, s.player);
   checkVictory(s);
 }

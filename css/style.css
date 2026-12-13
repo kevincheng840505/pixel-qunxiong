@@ -296,11 +296,8 @@ body.marching #panel { opacity: .75; }
 #bfwrap { position: relative; width: 100%; aspect-ratio: 744 / 444; }
 #bf { width: 100%; height: 100%; display: block; cursor: pointer; touch-action: manipulation; }
 #bf-overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
-/* 戰場棋盤套冷色調，與地圖一致 */
-#bf { filter: saturate(.62) brightness(.66) contrast(1.12); }
 /* 寫實 2D 地圖：略收彩度，與深色介面相襯 */
 #map { filter: saturate(.9) brightness(.92); }
-#bfwrap::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1; background: #a8b9d2; mix-blend-mode: multiply; }
 .dmg { position: absolute; color: #fff; font-weight: 900; font-size: clamp(13px, 2.4vw, 20px); text-shadow: 0 2px 0 #7a1d18, 0 0 6px rgba(0,0,0,.8); animation: up 1s ease-out forwards; white-space: nowrap; }
 .dmg.fail { color: #dfe8ee; text-shadow: 0 2px 0 #23323e, 0 0 6px rgba(0,0,0,.8); }
 .dmg.info { color: var(--acc-hi); text-shadow: 0 2px 0 #0e2a52, 0 0 6px rgba(0,0,0,.8); }
@@ -732,3 +729,25 @@ body.picking #maptabs, body.picking #coach { display: none; }
 .crec .cx { color: var(--tx2); font-size: 13px; line-height: 1.6; margin-top: 2px; }
 .row.vol { align-items: center; gap: 8px; }
 .row.vol input[type=range] { flex: 1; min-width: 80px; accent-color: var(--acc); }
+.bond { display: inline-block; padding: 1px 6px; margin: 2px 2px 0 0; border-radius: 3px; background: #1f3350; color: #b9d3f5; font-size: 12px; }
+.bond.foe { background: #4a2323; color: #f2b3b3; }
+#sch-gen { background: var(--bg3, #1b2430); color: inherit; border: 1px solid var(--line); padding: 3px 6px; border-radius: 4px; }
+.achs { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; }
+.ach { display: flex; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; opacity: .55; font-size: 13px; }
+.ach.on { opacity: 1; border-color: var(--acc); background: rgba(63, 127, 214, .12); }
+.ach small { color: var(--tx3); }
+.rating { display: flex; gap: 14px; align-items: center; margin: 8px 0; }
+.rating .grade { font: bold 56px/1 var(--display, serif); width: 76px; text-align: center; color: var(--acc-hi, #8fb8f0); }
+.rating .grade.g-S { color: #f0c860; } .rating .grade.g-D { color: var(--tx3); }
+.btn.elite { border-color: #b08a3c; color: #f0d48a; }
+.btn.elite.sel { background: linear-gradient(#6a5220, #4a3a16); }
+/* 城內設施 */
+.bld-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 4px 0; font-size: 12px; }
+.bld-row .bld { padding: 1px 6px; border: 1px solid var(--line2); border-radius: 3px; background: var(--bg3); color: var(--tx); }
+.bld-opt .lv { margin-left: 6px; font-size: 11px; color: var(--acc); }
+.bld-opt.off { opacity: .55; }
+/* 武將扮演 */
+.hero-chip { padding: 1px 8px; border: 1px solid var(--acc); border-radius: 3px; color: var(--tx); font-size: 12px; }
+.hero-box { margin-bottom: 10px; padding: 8px; border: 1px solid var(--line2); border-radius: 4px; background: rgba(63, 127, 214, .08); }
+.hero-box .ph { display: flex; align-items: center; gap: 8px; }
+.hero-box .ph h2 { margin: 0; }

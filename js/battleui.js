@@ -2,6 +2,7 @@
 import * as T from './tactics.js';
 import * as I from './inkart.js';
 import * as AU from './audio.js';
+import * as AC from './achieve.js';
 import { createDuel, duelHint, duelRound, autoDuel, DUEL_MOVES, DUEL_HEAVY, QI_MAX, QI_DEF, QI_ATK_WIN } from './battle.js';
 
 let E = null;   // 介面環境（由 ui.js 傳入）
@@ -104,7 +105,7 @@ function render() {
     const mine = u.side === V.mySide;
     html += `<div class="uinfo ${mine ? '' : 'enemy'}">
       ${g ? E.portraitImg(g, 52) : `<div class="noface">${ty.glyph}</div>`}
-      <div class="ud"><div class="un"><b>${E.esc(u.name)}</b><span class="seal sm">${ty.glyph}</span><span class="muted">${ty.name}・${tt.name}${u.trait ? '・' + E.esc(u.trait) : ''}</span></div>
+      <div class="ud"><div class="un"><b>${E.esc(u.name)}</b><span class="seal sm">${ty.glyph}</span><span class="muted">${u.elite && T.ELITES[u.elite] ? T.ELITES[u.elite].name : ty.name}・${tt.name}${u.trait ? '・' + E.esc(u.trait) : ''}${u.form && u.form !== 'none' && T.FORMS[u.form] ? '・' + T.FORMS[u.form].name + '陣' : ''}</span></div>
       <div class="ubars"><span>兵</span>${E.bar(u.troops, u.max, 'red')}<em>${E.fmt(u.troops)}</em>
       <span>氣</span>${E.bar(u.energy, 100, 'blue')}<em>${u.energy}</em></div>
       <div class="muted">勇 ${u.str}・謀 ${u.int}・移動 ${ty.mv}${ty.range > 1 ? '・射程 ' + ty.range : ''}${u.conf ? '・<b style="color:#b48ae6">混亂中</b>' : ''}</div></div></div>`;
@@ -304,6 +305,7 @@ function playDuel(mine, foe) {
           E.closeModal();
           const ko = (duel.winner === 'a' ? duel.hpD : duel.hpA) <= 0;
           const ev = T.applyDuel(S, b, mine, foe, duel.winner, ko);
+          if (duel.winner === 'a') AC.bump(S, 'duels');
           play(ev).then(() => { render(); res(); if (b.over) finish(); });
           return;
         }
@@ -437,6 +439,7 @@ function finish(go) {
   if (!go) return;
   const won = b.winner === V.mySide;
   AU.sfx(b.draw ? 'thud' : won ? 'win' : 'lose');
+  if (won && !b.draw && (V.mySide === 'A' ? b.startA < b.startD * 0.5 : b.startD < b.startA * 0.5)) AC.bump(E.S, 'upset');
   const t = T.totals(b);
   const myStart = V.mySide === 'A' ? b.startA : b.startD, enStart = V.mySide === 'A' ? b.startD : b.startA;
   const myNow = V.mySide === 'A' ? t.A : t.D, enNow = V.mySide === 'A' ? t.D : t.A;

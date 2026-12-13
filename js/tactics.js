@@ -2,6 +2,10 @@
 // 座標為 odd-r 位移（尖頂六角），q = 欄、r = 列。
 import { TRAITS } from './data.js';
 import { rand, chance, clamp, gen, city, defendersIn, pick } from './rules.js';
+import { annotateBonds, BOND_ATK, FOE_ATK } from './intrigue.js';
+import { ELITES, FORMS, elitesOf } from './elite.js';
+import { bl } from './facility.js';
+export { ELITES, FORMS };
 
 export const COLS = 16, ROWS = 11;
 export const MAX_TURNS = 20;
@@ -116,13 +120,13 @@ function createField(s, plan) {
     field: true, water: !!plan.water, cityId: null, cityName: plan.name || '野外', atk: plan.faction, def: plan.defFaction,
     tiles: map.tiles, keep: null, turn: 1, side: 'A', units: [], log: [], maxTurns: 12,
     gateHp: {}, gateMax: 1, over: false, winner: null, capturedA: [], capturedD: [],
-    winter: s.season === 3, startA: 0, startD: 0, seq: 0,
+    winter: s.season === 3, startA: 0, startD: 0, seq: 0, form: { A: plan.form || 'none', D: plan.defForm || 'none' }, forge: { A: plan.forge || 0, D: plan.defForge || 0 }, tower: 0,
   };
   const slotsA = [[1, 5], [1, 3], [1, 7], [0, 4], [0, 6]], slotsD = [[14, 5], [14, 3], [14, 7], [15, 4], [15, 6]];
   const place = (side, units, slots) => units.forEach((u, i) => {
     const [q, r] = slots[i];
     const t = tileAt(b, q, r); if (t.t === 'mountain' || t.t === 'river') t.t = 'plain';
-    addUnit(b, side, u.genId ? gen(s, u.genId) : null, u.troops, u.type, q, r);
+    addUnit(b, side, u.genId ? gen(s, u.genId) : null, u.troops, u.type, q, r, u.elite);
   });
   place('A', plan.units, slotsA);
   place('D', plan.defUnits, slotsD);
@@ -136,14 +140,15 @@ function createField(s, plan) {
 // ---------- 建立戰鬥 ----------
 // plan.units: [{ genId, troops, type }]
 export function createTactical(s, plan) {
-  if (plan.field) return createField(s, plan);
+  if (plan.field) { const fb = createField(s, plan); annotateBonds(s, fb); return fb; }
   const c = city(s, plan.to);
   const map = buildMap(c);
   const b = {
     cityId: c.id, cityName: c.name, atk: plan.faction, def: c.owner,
     tiles: map.tiles, keep: map.keep, turn: 1, side: 'A', units: [], log: [], maxTurns: MAX_TURNS,
     gateHp: {}, gateMax: 0, over: false, winner: null, capturedA: [], capturedD: [],
-    winter: s.season === 3, startA: 0, startD: 0, seq: 0,
+    winter: s.season === 3, startA: 0, startD: 0, seq: 0, form: { A: plan.form || 'none', D: 'none' },
+    forge: { A: plan.forge || 0, D: bl(c, 'forge') }, tower: bl(c, 'tower'),
   };
   b.gateMax = Math.round(800 + c.wall * 3);
   for (const g of map.gates) b.gateHp[key(g.q, g.r)] = b.gateMax;
@@ -152,7 +157,7 @@ export function createTactical(s, plan) {
   plan.units.forEach((u, i) => {
     const g = gen(s, u.genId);
     const [q, r] = slotsA[i];
-    addUnit(b, 'A', g, u.troops, u.type, q, r);
+    addUnit(b, 'A', g, u.troops, u.type, q, r, u.elite);
   });
   // 守方
   const gens = c.owner ? defendersIn(s, c.id, c.owner).sort((a, b2) => (b2.str + b2.int) - (a.str + a.int)).slice(0, 5) : [];
@@ -171,7 +176,8 @@ export function createTactical(s, plan) {
       let type = g ? (g.int >= 75 && g.str < 80 ? 'bow' : (TRAITS[g.trait] && TRAITS[g.trait].pref === 'cav') ? 'cav' : (TRAITS[g.trait] && TRAITS[g.trait].pref) || 'spear') : (i === 1 ? 'bow' : 'spear');
       if (i > 0 && i < 3 && type === 'cav') type = 'bow'; // 城牆上不放騎兵
       const [q, r] = slotsD[i];
-      addUnit(b, 'D', g, c.troops * weights[i] / wsum, type, q, r);
+      const el = c.owner && elitesOf(s, c.owner).find(k => ELITES[k].base === type && (ELITES[k].cities || []).includes(c.name));
+      addUnit(b, 'D', g, c.troops * weights[i] / wsum, type, q, r, el && !b.units.some(x => x.side === 'D' && x.elite) ? el : null);
     }
   }
   applyFatigue(b, plan);
@@ -179,6 +185,7 @@ export function createTactical(s, plan) {
   b.startD = b.units.filter(u => u.side === 'D').reduce((a, u) => a + u.troops, 0);
   if (!b.units.some(u => u.side === 'D')) { b.over = true; b.winner = 'A'; b.log.push(`${b.cityName}無人防守，不戰而下！`); }
   else b.log.push(`第 1 回合・${b.winter ? '寒冬行軍，士卒疲憊' : '兩軍對陣'}`);
+  annotateBonds(s, b);
   return b;
 }
 
@@ -195,10 +202,10 @@ function applyFatigue(b, plan) {
   if (fd >= 50) b.log.push(`守方長途跋涉，士卒疲憊（疲勞 ${Math.round(fd)}）`);
 }
 
-function addUnit(b, side, g, troops, type, q, r) {
-  b.units.push({
+function addUnit(b, side, g, troops, type, q, r, elite = null) {
+  b.units.push({ elite: elite && ELITES[elite] && ELITES[elite].base === type ? elite : null, form: (b.form && b.form[side]) || 'none',
     id: ++b.seq, side, genId: g ? g.id : null, name: g ? g.name : '守備隊',
-    str: g ? g.str : 45, int: g ? g.int : 30, cha: g ? g.cha : 40, trait: g ? g.trait : null,
+    str: g ? g.str : 45, int: g ? g.int : 30, cha: g ? g.cha : 40, trait: g ? g.trait : null, office: g ? g.office || null : null,
     troops: Math.round(troops), max: Math.round(troops), type, q, r,
     energy: 40 + (g ? Math.round(g.int / 4) : 0), conf: 0, moved: false, acted: false, dead: false, steps: 0, fs: 0, fi: 0,
   });
@@ -222,7 +229,8 @@ function passable(b, u, q, r) {
 function moveCost(b, u, q, r) {
   const t = tileAt(b, q, r);
   let c = TERRAIN[t.t].cost;
-  if (u.type === 'cav' && (t.t === 'forest' || t.t === 'hill')) c += 1;
+  if (u.elite && ELITES[u.elite].woods && (t.t === 'forest' || t.t === 'hill')) c = 1;
+  else if (u.type === 'cav' && (t.t === 'forest' || t.t === 'hill')) c += 1;
   if (t.fire) c += 2;
   return c;
 }
@@ -234,7 +242,7 @@ export function reachable(b, u) {
   const start = { q: u.q, r: u.r, cost: 0, prev: null };
   res.set(key(u.q, u.r), start);
   if (u.moved || u.conf) return res;
-  let mv = TYPES[u.type].mv - (b.winter && u.side === 'A' ? 1 : 0);
+  let mv = TYPES[u.type].mv - (b.winter && u.side === 'A' ? 1 : 0) + ((u.elite && ELITES[u.elite].mv) || 0) + ((FORMS[u.form] && FORMS[u.form].mv) || 0);
   const open = [start];
   while (open.length) {
     open.sort((a, c) => a.cost - c.cost);
@@ -296,8 +304,18 @@ export function previewDamage(b, u, t, from = u) {
   if (e.trait === '善守' && e.side === 'D') d *= 0.85;
   // 夾擊：目標周圍每多一支我軍 +10%
   const flank = neighbors(e.q, e.r).filter(h => { const x = unitAt(b, h.q, h.r); return x && x.side === u.side && x !== u; }).length;
-  d *= 1 + flank * 0.1;
+  const F = FORMS[u.form] || {}, FE = FORMS[e.form] || {};
+  d *= 1 + flank * (0.1 + (F.flank || 0));
+  d *= (F.atk || 1) * (FE.take || 1);
+  if (F.ranged && dist(from, e) > 1) d *= F.ranged;
+  if (u.elite) d *= ELITES[u.elite].atk || 1;
+  if (e.elite) d /= ELITES[e.elite].def || 1;
   if (e.conf) d *= 1.2;
+  if (u.bondUp) d *= BOND_ATK;
+  if (u.office === '將軍') d *= 1.08;
+  if (b.forge) d *= 1 + 0.05 * (b.forge[u.side] || 0);
+  if (b.tower && e.side === 'D') d *= 1 - 0.06 * b.tower;
+  if (u.foes && e.genId && u.foes.includes(e.genId)) d *= FOE_ATK;
   if (u.fat) d *= 1 - u.fat / 250;
   if (e.fat) d *= 1 + e.fat / 400;
   return Math.max(30, Math.round(d));
@@ -370,6 +388,7 @@ export function tacticChance(b, u, kind, t) {
   const tt = tileAt(b, t.q, t.r).t;
   if (kind === 'fire') { if (tt === 'forest') p += 20; if (tt === 'river') p -= 40; if (['wall', 'gate', 'inner', 'keep'].includes(tt)) p -= 20; if (b.winter) p += 10; }
   if (u.trait === '鬼謀') p += 15;
+  if (u.office === '軍師') p += 10;
   return clamp(Math.round(p), 5, 95);
 }
 
@@ -402,7 +421,7 @@ export function doTactic(s, b, u, kind, t) {
     const tiles = [tileAt(b, t.q, t.r), ...neighbors(t.q, t.r).map(h => tileAt(b, h.q, h.r)).filter(x => x.t === 'forest' && chance(s, 50))];
     for (const x of tiles) if (x.t !== 'river') x.fire = 2;
     const e = unitAt(b, t.q, t.r);
-    if (e) hurt(b, e, e.troops * 0.06 + u.int * 4, ev);
+    if (e) hurt(b, e, (e.troops * 0.06 + u.int * 4) * (e.elite && ELITES[e.elite].fireWeak ? 2 : 1), ev);
     ev.push({ kind: 'fire', tiles: tiles.map(x => ({ q: x.q, r: x.r })) });
     b.log.push(`${u.name}施放火計，烈焰四起！`);
   } else if (kind === 'confuse') {
@@ -524,7 +543,7 @@ export function result(s, b) {
   const t = totals(b);
   return {
     winner: b.winner, draw: !!b.draw, survA: Math.round(t.A), survD: Math.round(t.D), capturedA: [...new Set(b.capturedA)], capturedD: [...new Set(b.capturedD)],
-    units: b.units.map(u => ({ side: u.side, genId: u.genId, troops: Math.max(0, Math.round(u.troops)), type: u.type, fs: u.fs || 0, fi: u.fi || 0 })),
+    units: b.units.map(u => ({ side: u.side, genId: u.genId, troops: Math.max(0, Math.round(u.troops)), type: u.type, elite: u.elite || null, fs: u.fs || 0, fi: u.fi || 0 })),
   };
 }
 
