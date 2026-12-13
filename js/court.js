@@ -1,8 +1,9 @@
 // 朝廷與治理：城池委任、官職、天子詔令。規則層，不碰畫面。
 import {
   city, gen, fac, citiesOf, gensIn, gensOf, chance, clamp, log, changeRel, capOf, troopCapOf, doCityAction,
-  atPeace, dominant, bordering, power, facName, rankTitle,
+  atPeace, dominant, bordering, power, facName, rankTitle, doBuild, buildCost,
 } from './rules.js';
+import { pickBuild } from './facility.js';
 
 // ---------- 委任 ----------
 // 每座己方城可設方針；月底時城中仍待命的武將依方針自動執行內政（不耗軍令，照常花金）。
@@ -34,9 +35,16 @@ function pickAct(c, pol, g) {
 // 回傳執行了幾項
 export function delegateMonth(s, fid) {
   const f = fac(s, fid);
-  let n = 0;
+  let n = 0, built = false;
   for (const c of citiesOf(s, fid)) {
     if (!c.policy || !POLICIES[c.policy]) continue;
+    // 金充裕時每月至多委任建設一項設施
+    const bk = !built && pickBuild(c, c.policy === 'mil' || c.policy === 'def');
+    const bg = bk && gensIn(s, c.id, fid).filter(x => !x.acted && !x.travel && !x.army).sort((a, b) => b.pol - a.pol)[0];
+    if (bg && f.gold - buildCost(c, bk, bg) >= DELEGATE_RESERVE + 400) {
+      const r = doBuild(s, fid, c.id, bg.id, bk);
+      if (r.ok) { built = true; n++; if (fid === s.player) log(s, r.msg); }
+    }
     for (const g of gensIn(s, c.id, fid).filter(x => !x.acted && !x.travel && !x.army)) {
       const act = pickAct(c, c.policy, g);
       if (!act) break;

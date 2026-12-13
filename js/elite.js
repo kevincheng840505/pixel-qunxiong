@@ -1,6 +1,7 @@
 // 特殊兵種、陣形與異民族。規則層，不碰畫面。
 // 特殊兵種沿用基本兵種（槍／騎／弓）的相剋與動作，只改數值；每支部隊最多帶一隊，上限 ELITE_MAX 人。
 import { CITIES } from './data.js';
+import { bl } from './facility.js';
 import { city, fac, gen, citiesOf, chance, clamp, log, randInt, troopCapOf, gensIn } from './rules.js';
 
 const cid = n => (CITIES.find(c => c.name === n) || {}).id;
@@ -90,6 +91,7 @@ export function tribeTick(s) {
     const targets = tribeCities(s, tid).filter(c => c.owner && tribeRel(s, tid, c.owner) < TRIBE_RAID_BELOW);
     if (!targets.length) continue;
     const c = targets[randInt(s, 0, targets.length - 1)], f = fac(s, c.owner);
+    if (bl(c, 'beacon') && chance(s, 50)) continue;   // 烽燧示警，胡騎退去
     const str = T.power * (0.6 + randInt(s, 0, 60) / 100);
     const mine = c.owner === s.player;
     if (c.troops >= str * 1.5) {

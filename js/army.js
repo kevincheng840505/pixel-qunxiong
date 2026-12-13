@@ -5,6 +5,7 @@ import {
   troopCapOf, armyTroops, checkVictory, checkElimination, defendersIn, recallTravelers, battleExp,
 } from './rules.js';
 import { CITIES as _C } from './data.js';
+import { bl } from './facility.js';
 import { routeOf, segAt, TERRAINS, ROAD_GRADE, WEATHER, weatherAt, miasma, LI_PER_UNIT, BASE_LI } from './terrain.js';
 
 export const FOOD_RATE = 0.03;    // 每兵每月耗糧
@@ -170,7 +171,7 @@ export function muster(s, fid, from, units, food, dest, mode = 'normal', form = 
   for (const u of units) { const g = gen(s, u.genId); if (g.city !== from || g.faction !== fid || g.status !== 'active' || g.acted) return { ok: false, msg: `${g.name}無法出陣` }; }
   const path = dest === from ? [] : findPath(s, fid, from, dest);
   if (path == null) return { ok: false, msg: '無法抵達該地' };
-  const a = { id: ++s.armySeq, faction: fid, units: units.map(u => ({ genId: u.genId, troops: Math.round(u.troops), type: u.type, ...(u.elite ? { elite: u.elite } : {}) })), food: Math.round(food), at: from, edge: null, path, dest, origin: from, last: from, mode, form, fat: 0, today: null };
+  const a = { id: ++s.armySeq, faction: fid, units: units.map(u => ({ genId: u.genId, troops: Math.round(u.troops), type: u.type, ...(u.elite ? { elite: u.elite } : {}) })), food: Math.round(food), at: from, edge: null, path, dest, origin: from, last: from, mode, form, forge: bl(city(s, from), 'forge'), fat: 0, today: null };
   c.troops -= total; f.food -= Math.round(food);
   for (const u of units) { const g = gen(s, u.genId); g.city = null; g.army = a.id; g.acted = true; }
   s.armies.push(a);
@@ -380,7 +381,7 @@ async function arrive(s, a, node, hooks, ev) {
     if (old) checkElimination(s, old, a.faction);
     return;
   }
-  const plan = { faction: a.faction, from: a.origin, to: node, units: a.units.map(u => ({ ...u })), armyId: a.id, fat: a.fat || 0, form: a.form || 'none' };
+  const plan = { faction: a.faction, from: a.origin, to: node, units: a.units.map(u => ({ ...u })), armyId: a.id, fat: a.fat || 0, form: a.form || 'none', forge: a.forge || 0 };
   const res = await hooks.battle('siege', plan, { army: a, node });
   const caps = resolveSiege(s, a, node, res, ev);
   if (hooks.captives && caps.length) await hooks.captives(caps);
@@ -533,7 +534,7 @@ async function encounters(s, hooks, ev) {
     const c = city(s, att.last);
     const plan = {
       field: true, faction: att.faction, defFaction: dfn.faction, units: att.units.map(u => ({ ...u })), defUnits: dfn.units.map(u => ({ ...u })),
-      terrain: c.terrain, water: pa.water || pd.water, seed: att.id * 31 + dfn.id, name: `${c.name}附近`, fat: att.fat || 0, defFat: dfn.fat || 0, day: s.day, form: att.form || 'none', defForm: dfn.form || 'none',
+      terrain: c.terrain, water: pa.water || pd.water, seed: att.id * 31 + dfn.id, name: `${c.name}附近`, fat: att.fat || 0, defFat: dfn.fat || 0, day: s.day, form: att.form || 'none', defForm: dfn.form || 'none', forge: att.forge || 0, defForge: dfn.forge || 0,
     };
     const res = await hooks.battle('field', plan, { a: att, d: dfn });
     const caps = resolveField(s, att, dfn, res, ev);

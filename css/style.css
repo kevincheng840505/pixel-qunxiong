@@ -741,3 +741,8 @@ body.picking #maptabs, body.picking #coach { display: none; }
 .rating .grade.g-S { color: #f0c860; } .rating .grade.g-D { color: var(--tx3); }
 .btn.elite { border-color: #b08a3c; color: #f0d48a; }
 .btn.elite.sel { background: linear-gradient(#6a5220, #4a3a16); }
+/* 城內設施 */
+.bld-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 4px 0; font-size: 12px; }
+.bld-row .bld { padding: 1px 6px; border: 1px solid var(--line2); border-radius: 3px; background: var(--bg3); color: var(--tx); }
+.bld-opt .lv { margin-left: 6px; font-size: 11px; color: var(--acc); }
+.bld-opt.off { opacity: .55; }

@@ -19,6 +19,7 @@ import * as CT from './court.js';
 import * as DB from './debate.js';
 import * as AC from './achieve.js';
 import * as EL from './elite.js';
+import * as FC from './facility.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
 
 let S = null;
@@ -887,6 +888,7 @@ function renderPanel() {
       <span>城防</span>${bar(c.wall, cap, 'blue')}<span>${c.wall}/${cap}</span>
       <span>民心</span>${bar(c.order, 100)}<span>${c.order}</span>
     </div>`;
+  { const bs = FC.bldList(c); html += `<div class="bld-row"><span class="muted">設施 ${FC.usedSlots(c)}/${FC.slotsOf(c)}</span>${bs.length ? bs.map(n => `<span class="bld">${n}</span>`).join('') : '<span class="muted">尚未建設</span>'}</div>`; }
   if (c.kind === 'pass') html += `<div class="muted">關卡易守難攻，無法開墾與經商。</div>`;
   if (c.kind === 'port') html += `<div class="muted">港口可經水路與其他港口往來，部隊乘船行進較快。</div>`;
   if (mine) {
@@ -897,6 +899,7 @@ function renderPanel() {
       <button class="btn" data-pa="transfer" ${dis}>移動<small>令 1</small></button>
       ${['draft', 'farm', 'market', 'wall', 'govern', 'search'].map(a => { const A_ = R.ACTIONS[a]; return `<button class="btn" data-pa="${a}" ${dis || (ok[a] === false ? 'disabled' : '')}>${A_.name}<small>令 1${A_.gold ? `・金 ${A_.gold}` : ''}</small></button>`; }).join('')}
       <button class="btn" data-pa="scheme" ${dis}>計略<small>令 1・金 100+</small></button>
+      <button class="btn" data-pa="build" ${dis}>建設<small>令 1・金 ${Math.round(FC.BLD_COST[1] * 0.75)}+</small></button>
       <button class="btn" data-pa="reward">賞賜<small>金 100</small></button>
     </div>`;
     html += `<div class="row deleg"><span class="muted">委任</span><span class="seg">${[['', '不委任'], ...Object.entries(CT.POLICIES).map(([k, v]) => [k, v.name])].map(([k, n]) => `<button class="btn small ${(c.policy || '') === k ? 'sel' : ''}" data-pa="pol:${k}" title="${k ? CT.POLICIES[k].desc : '全部親自下令'}">${n}</button>`).join('')}</span></div>
@@ -1032,6 +1035,7 @@ function panelAction(a) {
   if (a === 'reward') { openReward(c.id); return; }
   if (a === 'transfer') { if (needOrder()) openTransfer(c.id); return; }
   if (a === 'scheme') { if (needOrder()) openScheme(c.id); return; }
+  if (a === 'build') { if (needOrder()) openBuild(c.id); return; }
   if (!needOrder()) return;
   pickGeneral(c.id, a);
 }
@@ -1186,6 +1190,37 @@ function openScheme(cid, kind = schemeKind) {
   }, { dock: true });
   const sg = document.getElementById('sch-gen');
   if (sg) sg.addEventListener('change', () => { schemeGen = +sg.value; openScheme(cid, kind); });
+}
+
+// ---------- 城內設施 ----------
+let buildGen = null;
+function openBuild(cid) {
+  const c = R.city(S, cid), f = R.fac(S, S.player);
+  const avail = R.gensIn(S, cid, S.player).filter(g => !g.acted && !g.travel).sort((a, b) => b.pol - a.pol);
+  if (!avail.length) { toast(`${c.name}沒有待命的武將`); return; }
+  const g = avail.find(x => x.id === buildGen) || avail[0];
+  const rows = Object.entries(FC.BLD).filter(([, B]) => B.kinds.includes(c.kind)).map(([k, B]) => {
+    const lvl = FC.bl(c, k), cb = FC.canBuild(c, k), cost = cb.ok ? R.buildCost(c, k, g) : 0;
+    const why = !cb.ok ? cb.msg : f.gold < cost ? '金不足' : '';
+    return `<div class="grow bld-opt ${why ? 'off' : ''}" data-a="b" data-k="${k}"><div><div class="nm">${B.name}${lvl ? `<span class="lv">${lvl} 級</span>` : ''}</div><div class="st"><span>${B.desc}</span></div></div><span class="pv">${why ? `<span class="muted">${esc(why)}</span>` : `${lvl ? '擴建' : '興建'}・金 ${cost}`}</span></div>`;
+  }).join('');
+  openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>建設・${c.name}</h3>
+    <div class="note">每座據點有 ${FC.slotsOf(c)} 個建設格（已用 ${FC.usedSlots(c)}），設施可擴建到 ${FC.BLD_MAX} 級。由一名待命武將主持、耗軍令 1；政治越高越省金。城池易主時設施一併移交。</div>
+    <div class="row"><span class="muted">主持者</span><select id="bld-gen">${avail.map(x => `<option value="${x.id}" ${x === g ? 'selected' : ''}>${esc(x.name)}（治 ${x.pol}）</option>`).join('')}</select><span class="muted">金 ${fmt(f.gold)}</span></div>
+    <div class="glist">${rows}</div>`,
+  (a, el) => {
+    if (a !== 'b') return;
+    if (!needOrder()) return;
+    const r = R.doBuild(S, S.player, cid, g.id, el.dataset.k);
+    if (!r.ok) { toast(r.msg); return; }
+    S.orders--;
+    AU.sfx('up');
+    AC.bump(S, 'builds'); achToast();
+    closeModal(); toast(r.msg, 3500); R.log(S, r.msg);
+    renderAll();
+  }, { dock: true });
+  const sg = document.getElementById('bld-gen');
+  if (sg) sg.addEventListener('change', () => { buildGen = +sg.value; openBuild(cid); });
 }
 
 function openReward(cid) {
@@ -1939,6 +1974,7 @@ function openHelp() {
     <h4>成就與評價</h4><p>標題畫面的「成就」記錄跨局解鎖的成就；一局結束時依統一用時、版圖、武將與戰績給出 S～D 評價。</p>
     <h4>特殊兵種與陣形</h4><p>擁有發源城（如北海、平原的青州兵，下邳的陷陣營，許昌的虎豹騎，成都的元戎弩兵）或與異民族交好，即可在出陣時把一位武將的兵種換成<b>特殊兵種</b>（每支部隊限一隊、上限 6,000 人）。出陣時可選<b>陣形</b>：方圓（守）、魚鱗（攻）、鶴翼（包夾）、鋒矢（突進）、雁行（弓兵），主將謀略越高能用的越多。</p>
     <h4>異民族</h4><p>烏桓、鮮卑、羌、山越、南蠻分布在邊陲。關係差時會寇掠鄰近城池；在外交面板可<b>懷柔</b>（送金）、<b>征討</b>（接壤城需 12,000 兵以上，成功則三年不寇邊）、關係好時<b>借兵</b>，並可使用烏桓突騎、鮮卑騎、西涼鐵騎、山越兵、藤甲兵、無當飛軍等特殊兵種。</p>
+    <h4>城內設施</h4><p>城池面板的<b>建設</b>可興建兵舍（兵力上限與徵兵 +20%）、糧倉（秋收 +15%）、鑄錢坊（稅收 +15%）、太學（駐城武將每月長謀略與政治）、鍛冶坊（出陣與守城攻擊 +5%）、箭樓（守城受傷 -6%）、烽燧（敵方施計 -12%、異民族寇掠減半）。大城 4 格、中城 3 格、小城與關港 2 格，每項可擴建到 2 級（效果加倍）。</p>
     <h4>聲音與安裝</h4><p>選單可調整音效與配樂音量（設為 0 即關閉）。手機瀏覽器選「加入主畫面」即可像 App 一樣全螢幕開啟，玩過一次之後沒有網路也能玩。</p>
     <h4>單挑</h4><p>與相鄰敵將單挑。攻剋奇、奇剋守、守剋攻，智謀高出 5 以上，能看穿對手最可能的下一招；相近時只能略知一二。猛將好攻、謀士好奇、謹慎者好守，天賦也有影響。敗者部隊大亂，甚至可能被生擒。</p>
     <p><b>氣力</b>：守 +40、以攻取勝 +35，該合落敗則不得氣（守被奇破也一樣）。氣力集滿 100 可使出<b>重擊</b>：必中、傷害約兩倍，並耗盡氣力。敵將氣滿時也會重擊。</p>

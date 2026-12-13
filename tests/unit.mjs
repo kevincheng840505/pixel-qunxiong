@@ -341,6 +341,41 @@ test('特殊兵種、陣形與異民族', async () => {
   assert.ok(raids > 0, '十年內會有寇邊');
 });
 
+test('城內設施：建格、等級、效果、電腦會建', async () => {
+  const FC = await import('../js/facility.js');
+  const T = await import('../js/tactics.js');
+  const s = newScenarioGame('200', 'cao', 4), f = R.fac(s, 'cao');
+  const c = R.citiesOf(s, 'cao').find(x => x.kind === 'city' && R.gensIn(s, x.id, 'cao').length >= 2);
+  const [g1, g2] = R.gensIn(s, c.id, 'cao');
+  f.gold = 99999;
+  const cap0 = R.troopCapOf(c);
+  assert.ok(R.doBuild(s, 'cao', c.id, g1.id, 'barracks').ok);
+  assert.equal(R.troopCapOf(c), Math.round(cap0 * 1.2));
+  assert.ok(!R.doBuild(s, 'cao', c.id, g1.id, 'mint').ok, '同一武將一月只能做一件事');
+  assert.ok(R.doBuild(s, 'cao', c.id, g2.id, 'barracks').ok);
+  assert.equal(FC.bl(c, 'barracks'), 2);
+  g1.acted = g2.acted = false;
+  assert.ok(!R.doBuild(s, 'cao', c.id, g1.id, 'barracks').ok, '最高 2 級');
+  // 建格上限
+  const n = FC.slotsOf(c);
+  for (const k of ['mint', 'granary', 'academy', 'forge', 'tower']) { for (const g of R.gensIn(s, c.id, 'cao')) g.acted = false; R.doBuild(s, 'cao', c.id, g1.id, k); }
+  assert.equal(FC.usedSlots(c), n);
+  // 關卡不能建糧倉
+  const pass = s.cities.find(x => x.kind === 'pass');
+  assert.ok(!FC.canBuild(pass, 'granary').ok);
+  // 箭樓：守城受傷減少；鍛冶坊：攻擊增加
+  const t = s.cities.find(x => x.owner && x.owner !== 'cao' && x.kind === 'city' && R.defendersIn(s, x.id, x.owner).length);
+  const atk = R.gensOf(s, 'cao')[0];
+  const dmg = () => { const b = T.createTactical(s, { faction: 'cao', to: t.id, units: [{ genId: atk.id, troops: 5000, type: 'spear' }], forge: 0 }); const u = b.units.find(x => x.side === 'A'), e = b.units.find(x => x.side === 'D'); return T.previewDamage(b, u, { kind: 'unit', unit: e }); };
+  const d0 = dmg(); t.bld = { tower: 2 }; const d1 = dmg();
+  assert.ok(d1 < d0, '箭樓減傷');
+  // 電腦有錢時會建設施
+  const s2 = newScenarioGame('200', 'cao', 6);
+  for (const x of Object.values(s2.factions)) x.gold = 5000;
+  for (let i = 0; i < 6; i++) { for (const x of Object.values(s2.factions)) if (x.alive && x.id !== 'cao') planTurn(s2, x.id); R.advanceMonth(s2); }
+  assert.ok(s2.cities.some(x => x.owner !== 'cao' && FC.usedSlots(x) > 0), '電腦會建設');
+});
+
 let bad = 0;
 for (const [name, fn] of tests) { try { await fn(); console.log('通過', name); } catch (e) { bad++; console.log('失敗', name, '\n', e.stack); } }
 console.log(`${tests.length - bad} / ${tests.length} 通過`);

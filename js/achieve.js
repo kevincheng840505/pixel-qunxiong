@@ -2,6 +2,7 @@
 import { citiesOf, gensOf, fac } from './rules.js';
 import { KNOWN_AT } from './intrigue.js';
 import { scenarioById } from './scenario.js';
+import { slotsOf, BLD_MAX } from './facility.js';
 
 const KEY = 'pxqx.ach';
 
@@ -33,6 +34,7 @@ export const ACH = [
   { id: 'upset', name: '以寡擊眾', desc: '親自指揮，以不到敵軍一半的兵力獲勝', test: s => ensureStats(s).upset >= 1 },
   { id: 'debate', name: '舌戰群儒', desc: '舌戰獲勝 3 次', test: s => ensureStats(s).debates >= 3 },
   { id: 'bond', name: '生死之交', desc: '麾下有武將並肩作戰結為知己', test: s => { const ids = new Set(gensOf(s, s.player).map(g => g.id)); return Object.entries(s.bonds || {}).some(([k, v]) => v >= KNOWN_AT && k.split('-').every(x => ids.has(+x))); } },
+  { id: 'build', name: '金城湯池', desc: '一座城的建設格全部蓋滿且都擴建到最高級', test: s => citiesOf(s, s.player).some(c => { const v = Object.values(c.bld || {}).filter(x => x > 0); return v.length >= slotsOf(c) && v.every(x => x >= BLD_MAX); }) },
   { id: 'chron', name: '青史留名', desc: '經歷 30 段歷史劇情', test: s => !!(s.story && s.story.rec && s.story.rec.length >= 30) },
 ];
 

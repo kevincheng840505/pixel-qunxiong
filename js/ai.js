@@ -2,8 +2,9 @@
 import {
   fac, city, citiesOf, gensIn, gensOf, ADJ, atPeace, doCityAction, calcOrders, chance, rand, clamp,
   capOf, troopCapOf, moveUnits, diplomacy, power, gen, randInt, recruitChance, changeRel, pick,
-  dominant, bordering, defendersIn,
+  dominant, bordering, defendersIn, doBuild, buildCost,
 } from './rules.js';
+import { pickBuild } from './facility.js';
 import { DOMINANCE as DOM } from './balance.js';
 import { prefType } from './battle.js';
 import { muster, reroute, findPath, FOOD_RATE, armiesOf, transfer, transferRoute } from './army.js';
@@ -117,10 +118,12 @@ export function planTurn(s, fid) {
     if (c.market < capOf(c) && f.gold >= 50) opts.push(['market', f.gold < 600 ? 2.5 : 1.2]);
     if (c.wall < capOf(c) && f.gold >= 60 && front) opts.push(['wall', f.aiType === '守成' ? 1.8 : 0.8]);
     if (s.generals.some(x => x.city === c.id && (x.status === 'hidden' || x.status === 'free')) && chance(s, 30)) opts.push(['search', 2]);
+    const bk = f.gold >= 700 && pickBuild(c, front);
+    if (bk && f.gold >= buildCost(c, bk, g) + 400) opts.push(['build', 1.4 + f.gold / 2000]);
     if (!opts.length) continue;
     opts.sort((a, b) => b[1] - a[1]);
     const act = opts[0][0];
-    const r = doCityAction(s, fid, c.id, g.id, act);
+    const r = act === 'build' ? doBuild(s, fid, c.id, g.id, bk) : doCityAction(s, fid, c.id, g.id, act);
     if (r.ok) orders--;
   }
 

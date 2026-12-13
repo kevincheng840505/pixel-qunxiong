@@ -1,6 +1,7 @@
 // 謀略與人心：武將關係、忠誠變動與叛離、地圖計略、勸告降伏。
 // 規則層，不碰畫面。
 import { GENERALS } from './data.js';
+import { bl } from './facility.js';
 import {
   ADJ, city, gen, fac, citiesOf, gensIn, gensOf, atPeace, chance, pick, clamp, log, changeRel, randInt,
   power, bordering, gainExp, facName,
@@ -192,6 +193,8 @@ export function schemeChance(s, fid, g, t) {
   }
   if (g.trait === '鬼謀') p += 15;
   if (g.office === '軍師') p += 10;
+  const tc = t.kind === 'rumor' ? city(s, t.id) : t.kind === 'fake' ? null : city(s, gen(s, t.id).city);
+  p -= 12 * bl(tc, 'beacon');
   return clamp(Math.round(p), 3, 90);
 }
 

@@ -4,6 +4,7 @@ import { TRAITS } from './data.js';
 import { rand, chance, clamp, gen, city, defendersIn, pick } from './rules.js';
 import { annotateBonds, BOND_ATK, FOE_ATK } from './intrigue.js';
 import { ELITES, FORMS, elitesOf } from './elite.js';
+import { bl } from './facility.js';
 export { ELITES, FORMS };
 
 export const COLS = 16, ROWS = 11;
@@ -119,7 +120,7 @@ function createField(s, plan) {
     field: true, water: !!plan.water, cityId: null, cityName: plan.name || '野外', atk: plan.faction, def: plan.defFaction,
     tiles: map.tiles, keep: null, turn: 1, side: 'A', units: [], log: [], maxTurns: 12,
     gateHp: {}, gateMax: 1, over: false, winner: null, capturedA: [], capturedD: [],
-    winter: s.season === 3, startA: 0, startD: 0, seq: 0, form: { A: plan.form || 'none', D: plan.defForm || 'none' },
+    winter: s.season === 3, startA: 0, startD: 0, seq: 0, form: { A: plan.form || 'none', D: plan.defForm || 'none' }, forge: { A: plan.forge || 0, D: plan.defForge || 0 }, tower: 0,
   };
   const slotsA = [[1, 5], [1, 3], [1, 7], [0, 4], [0, 6]], slotsD = [[14, 5], [14, 3], [14, 7], [15, 4], [15, 6]];
   const place = (side, units, slots) => units.forEach((u, i) => {
@@ -147,6 +148,7 @@ export function createTactical(s, plan) {
     tiles: map.tiles, keep: map.keep, turn: 1, side: 'A', units: [], log: [], maxTurns: MAX_TURNS,
     gateHp: {}, gateMax: 0, over: false, winner: null, capturedA: [], capturedD: [],
     winter: s.season === 3, startA: 0, startD: 0, seq: 0, form: { A: plan.form || 'none', D: 'none' },
+    forge: { A: plan.forge || 0, D: bl(c, 'forge') }, tower: bl(c, 'tower'),
   };
   b.gateMax = Math.round(800 + c.wall * 3);
   for (const g of map.gates) b.gateHp[key(g.q, g.r)] = b.gateMax;
@@ -311,6 +313,8 @@ export function previewDamage(b, u, t, from = u) {
   if (e.conf) d *= 1.2;
   if (u.bondUp) d *= BOND_ATK;
   if (u.office === '將軍') d *= 1.08;
+  if (b.forge) d *= 1 + 0.05 * (b.forge[u.side] || 0);
+  if (b.tower && e.side === 'D') d *= 1 - 0.06 * b.tower;
   if (u.foes && e.genId && u.foes.includes(e.genId)) d *= FOE_ATK;
   if (u.fat) d *= 1 - u.fat / 250;
   if (e.fat) d *= 1 + e.fat / 400;
