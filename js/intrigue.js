@@ -111,6 +111,7 @@ export function loyaltyTick(s) {
         if (g.pers === '貴名') d += ruler.cha >= 80 ? 1 : ruler.cha < 60 ? -1 : 0;
         if (g.pers === '野心' && Math.max(g.str, g.int, g.pol) >= 85) d -= 1;
         if (f.hunger > 0) d -= 1;
+        if (g.office) d += 1;
         if (g.pers === '忠義') d = Math.max(d, 0) + 1;
       }
       const floor = g.pers === '野心' ? LOYAL.ambFloor : g.pers === '貴利' ? LOYAL.greedFloor : LOYAL.floor;
@@ -190,6 +191,7 @@ export function schemeChance(s, fid, g, t) {
     if (withRuler(s, v)) p *= 0.3;
   }
   if (g.trait === '鬼謀') p += 15;
+  if (g.office === '軍師') p += 10;
   return clamp(Math.round(p), 3, 90);
 }
 

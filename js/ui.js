@@ -15,6 +15,7 @@ import * as ST from './story.js';
 import * as SC from './scenario.js';
 import * as AU from './audio.js';
 import * as IN from './intrigue.js';
+import * as CT from './court.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
 
 let S = null;
@@ -888,6 +889,8 @@ function renderPanel() {
       <button class="btn" data-pa="scheme" ${dis}>計略<small>令 1・金 100+</small></button>
       <button class="btn" data-pa="reward">賞賜<small>金 100</small></button>
     </div>`;
+    html += `<div class="row deleg"><span class="muted">委任</span><span class="seg">${[['', '不委任'], ...Object.entries(CT.POLICIES).map(([k, v]) => [k, v.name])].map(([k, n]) => `<button class="btn small ${(c.policy || '') === k ? 'sel' : ''}" data-pa="pol:${k}" title="${k ? CT.POLICIES[k].desc : '全部親自下令'}">${n}</button>`).join('')}</span></div>
+      ${c.policy ? `<div class="muted">月底時城中仍待命的武將會依「${CT.POLICIES[c.policy].name}」自動執行內政（不耗軍令，金保留 ${CT.DELEGATE_RESERVE}）。</div>` : ''}`;
     if (S.orders <= 0) html += `<div class="note">本月軍令已用完，請按「結束本月」。</div>`;
   } else {
     const peace = c.owner && R.atPeace(S, S.player, c.owner);
@@ -933,7 +936,9 @@ function overviewHtml() {
     <span>爵位</span><span>${esc(R.rankTitle(S, S.player))}${S.emperor === S.player ? '・奉天子' : ''}</span><span></span></div>
     ${foes.length ? `<div class="sec" style="color:var(--cinnabar)">⚠ 來犯敵軍</div><div class="glist">${foes.map(armyRow).join('')}</div>` : ''}
     ${ars.length ? `<div class="sec">出陣部隊</div><div class="glist">${ars.map(armyRow).join('')}</div>` : ''}
-    <div class="sec">我方據點</div><div class="glist">${cs.map(c => `<div class="grow" data-cc="${c.id}"><b>${c.name}</b><span class="muted">${KIND_TAG(c)}</span>
+    <div class="sec">我方據點</div>
+    <div class="row"><span class="muted">委任</span><button class="btn small" data-pa="polall:bal">全部委任（均衡）</button><button class="btn small" data-pa="polall:">全部解除</button><span class="muted">${cs.filter(c => c.policy).length} / ${cs.length} 城委任中</span></div>
+    <div class="glist">${cs.map(c => `<div class="grow" data-cc="${c.id}"><b>${c.name}</b><span class="muted">${KIND_TAG(c)}${c.policy ? `・委任${CT.POLICIES[c.policy].name}` : ''}</span>
       <span>兵 ${fmt(c.troops)}</span><span class="done">${R.gensIn(S, c.id, S.player).filter(g => !g.acted).length} 人待命</span></div>`).join('')}</div>
     <div class="sec">時令</div><div class="stats">
       <span>季節</span><span>${['春', '夏', '秋', '冬'][S.season]}${S.season === 3 ? '・行軍減速兩成' : ''}</span><span></span>
@@ -1000,7 +1005,13 @@ function needOrder() {
 
 function panelAction(a) {
   if (selArmy) { armyAction(a, AR.armyOf(S, selArmy)); return; }
+  if (a.startsWith('polall:')) {
+    const k = a.slice(7) || null;
+    for (const c of R.citiesOf(S, S.player)) c.policy = k;
+    toast(k ? `所有城池改為委任「${CT.POLICIES[k].name}」` : '已解除所有委任'); renderAll(); return;
+  }
   const c = R.city(S, sel);
+  if (a.startsWith('pol:')) { c.policy = a.slice(4) || null; renderPanel(); return; }
   if (a === 'muster') { if (needOrder()) openMuster(c.id, null); return; }
   if (a === 'attackthis') {
     if (!needOrder()) return;
@@ -1376,6 +1387,7 @@ async function endTurn() {
   $('btn-end').disabled = true;
   document.body.classList.add('marching');
   const marker = S.log[0];
+  CT.delegateMonth(S, S.player);
   const order = Object.keys(S.factions).filter(id => id !== S.player).sort(() => R.rand(S) - 0.5);
   for (const fid of order) {
     if (!R.fac(S, fid).alive || S.over) continue;
@@ -1607,8 +1619,9 @@ function gameOver() {
 function openGenerals() {
   const gens = R.gensOf(S, S.player).sort((a, b) => b.str + b.int - a.str - a.int);
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>我方武將（${gens.length}）</h3>
+    <div class="note">官職：${CT.officeSummary(S, S.player).map(o => `<b>${o.k}</b> ${o.hs.map(g => esc(g.name)).join('、') || '—'}（${o.hs.length}/${o.n}）`).join('　')}<br><span class="muted">點武將可任免官職；名額隨爵位增加。${Object.entries(CT.OFFICES).map(([k, o]) => `${k}：${o.desc}`).join('；')}。</span></div>
     <div class="glist">${gens.map(g => `<div class="grow" data-a="g" data-g="${g.id}">${portraitImg(g)}<div><div class="nm">${esc(g.name)}</div>
-      <div class="st"><span>勇${g.str}</span><span>謀${g.int}</span><span>治${g.pol}</span><span>德${g.cha}</span>${g.grown ? `<span class="up">▲${g.grown}</span>` : ''}</div></div>
+      <div class="st"><span>勇${g.str}</span><span>謀${g.int}</span><span>治${g.pol}</span><span>德${g.cha}</span>${g.grown ? `<span class="up">▲${g.grown}</span>` : ''}${g.office ? `<span class="bond">${g.office}</span>` : ''}</div></div>
       <div class="muted">${genWhere(g)}<br>忠${g.loyalty}</div><span class="done">${genState(g)}</span></div>`).join('')}</div>`,
   (a, el) => { if (a === 'g') openGeneral(+el.dataset.g, true); });
 }
@@ -1623,8 +1636,18 @@ function openGeneral(id, back) {
     <span>治</span>${bar(g.pol, 100)}<span>${g.pol}</span><span>德</span>${bar(g.cha, 100, 'gold')}<span>${g.cha}</span></div>
     <div class="note"><b>天賦・${g.trait}</b>：${TRAITS[g.trait].desc}<br><b>性格・${g.pers}</b>：${PERSONALITIES[g.pers]}</div>
     ${(() => { const bs = IN.bondsOf(S, g).filter(b => b.g.status !== 'dead' || IN.goodBond(b.k)); return bs.length ? `<div class="note"><b>人物關係</b>：${bs.map(b => `<span class="bond ${b.k === '宿敵' ? 'foe' : ''}">${b.k}・${esc(b.g.name)}${b.g.status === 'dead' ? '（已故）' : ''}</span>`).join(' ')}<br><span class="muted">與交好者同隊出陣攻擊 +10%，對上宿敵攻擊 +15%；招降、登用時交情也有影響。</span></div>` : ''; })()}
+    ${g.faction === S.player && !isRuler && g.status === 'active' ? `<div class="note"><b>官職</b>：${g.office ? `${g.office}（${CT.OFFICES[g.office].desc}）` : '無'}
+      <div class="row" style="margin:4px 0 0">${Object.keys(CT.OFFICES).map(k => { const n = CT.officeSlots(S, S.player, k), h = CT.holders(S, S.player, k).length; return `<button class="btn small ${g.office === k ? 'sel' : ''}" data-a="office" data-k="${k}" ${g.office === k || h < n ? '' : 'disabled'}>${k} ${h}/${n}</button>`; }).join('')}${g.office ? '<button class="btn small" data-a="office" data-k="">解任</button>' : ''}</div></div>` : g.office ? `<div class="note"><b>官職</b>：${g.office}</div>` : ''}
     <div class="grow-note">功績 ${g.exp || 0}・已成長 ${g.grown || 0}／${R.GROW.cap}${(g.grown || 0) < R.GROW.cap ? `　下一級：${['str', 'int', 'pol', 'cha'].map(k => `${{ str: '勇', int: '謀', pol: '治', cha: '德' }[k]} ${(g.xp && g.xp[k]) || 0}/${R.growNeed(g[k])}`).join('　')}` : '（已達成長上限）'}<br>內政與作戰都會累積功績：開墾經商長治、徵兵長德與勇、作戰與單挑長勇、計策長謀。</div>`,
-  a => { if (a === 'back') openGenerals(); });
+  (a, el) => {
+    if (a === 'back') openGenerals();
+    if (a === 'office') {
+      const k = el.dataset.k || null;
+      const r = CT.appoint(S, S.player, g.id, k === g.office ? null : k);
+      toast(r.msg); if (r.ok) R.log(S, r.msg);
+      openGeneral(id, back); renderAll();
+    }
+  });
 }
 
 // ---------- 外交 ----------
@@ -1645,15 +1668,26 @@ function openDiplomacy() {
           <button class="btn small" data-a="truce" data-f="${f.id}" ${dis || (rel < 0 || R.atPeace(S, S.player, f.id) ? 'disabled' : '')}>停戰 ${rel >= 0 ? R.truceChance(S, S.player, f.id) + '%' : ''}</button>
           <button class="btn small" data-a="ally" data-f="${f.id}" ${dis || (rel < 50 || me.alliance[f.id] ? 'disabled' : '')}>結盟 ${rel >= 50 ? R.allyChance(S, S.player, f.id) + '%' : ''}</button>
           ${me.alliance[f.id] ? `<button class="btn small red" data-a="break" data-f="${f.id}">斷盟</button>` : ''}
+          ${S.emperor === S.player && CT.edictReady(S, S.player) ? `${CT.edictChance(S, S.player, 'truce', f.id) ? `<button class="btn small" data-a="edict" data-k="truce" data-f="${f.id}" ${dis}>罷兵詔 ${CT.edictChance(S, S.player, 'truce', f.id)}%</button>` : ''}${CT.edictChance(S, S.player, 'outlaw', f.id) ? `<button class="btn small red" data-a="edict" data-k="outlaw" data-f="${f.id}" ${dis}>討伐詔</button>` : ''}` : ''}
+          ${CT.outlawed(S, f.id) ? '<b class="muted">朝敵</b>' : ''}
           ${IN.submitChance(S, S.player, f.id) ? `<button class="btn small gold" data-a="submit" data-f="${f.id}" ${dis}>勸降 ${IN.submitChance(S, S.player, f.id)}%</button>` : ''}
         </div></div>`;
     }).join('')}
+    ${S.emperor === S.player ? `<div class="note"><b>天子詔令</b>（每 ${CT.EDICT_GAP} 個月一道，軍令 1）${CT.edictReady(S, S.player) ? '' : `：下一道詔令要等到 ${truceEnd((S.edictTurn || 0) + CT.EDICT_GAP)}`}<br>
+      <span class="muted">${Object.values(CT.EDICTS).map(e => `${e.name}（金 ${e.gold}）：${e.desc}`).join('<br>')}</span>
+      ${CT.grantable(S, S.player) ? `<div class="row" style="margin:4px 0 0"><button class="btn small gold" data-a="edict" data-k="grant" ${S.orders <= 0 || !CT.edictReady(S, S.player) ? 'disabled' : ''}>請封爵位</button></div>` : ''}</div>` : ''}
     ${coal ? `<div class="note"><b>合縱聯軍</b>：${esc(R.fac(S, coal).name)}勢力過大，可號召諸侯共同討伐（金 300，軍令 1）。<br>
       <button class="btn red small" data-a="coal" ${S.orders <= 0 ? 'disabled' : ''}>發起聯軍</button></div>` : ''}`,
   (a, el) => {
     if (a === 'coal') {
       const r = R.callCoalition(S, S.player);
       toast(r.msg, 3500); if (r.ok) { S.orders--; R.log(S, r.msg); }
+      renderAll(); openDiplomacy(); return;
+    }
+    if (a === 'edict') {
+      if (S.orders <= 0) { toast('軍令不足'); return; }
+      const r = CT.doEdict(S, S.player, el.dataset.k, el.dataset.f);
+      toast(r.msg, 4000); if (r.ok) { S.orders--; AU.sfx('gong'); }
       renderAll(); openDiplomacy(); return;
     }
     const f = el.dataset.f; if (!f) return;
@@ -1810,6 +1844,9 @@ function openHelp() {
     <h4>計略</h4><p>城池面板的<b>計略</b>（軍令 1）由城中待命武將對兩站內的敵方施計，成功率主要比雙方謀略：<b>流言</b>降低敵城民心並使守軍逃散；<b>離間</b>降低敵將忠誠；<b>挖角</b>以重金延攬敵將（對方忠誠越低越容易，忠義之士幾乎不動）；<b>偽報</b>讓敵軍部隊下個月按兵不動。電腦勢力也會對你施計。</p>
     <h4>勸告降伏</h4><p>外交中，接壤且只剩 4 城以下、實力與我方懸殊的勢力會出現<b>勸降</b>按鈕；成功則城池、武將、部隊與金糧一併歸附。電腦大國也會這樣併吞小國。</p>
     <h4>人物關係</h4><p>結義（劉關張）、夫婦、知己、親族、宿敵。與交好者同隊出陣攻擊 +10%，對上宿敵 +15%；俘虜或在野人才與我方有交情時較易招降登用，若交好者在敵方則較難。並肩打贏 6 場的武將會結為知己。</p>
+    <h4>委任</h4><p>城池面板可設<b>委任</b>方針（均衡、重農商、徵兵、守備）。月底時，該城仍待命的武將會依方針自動執行內政，不耗軍令、照常花金（至少保留 300 金）。總覽可一鍵全部委任或解除。</p>
+    <h4>官職</h4><p>在武將詳情任免官職：<b>軍師</b>（計略與計策 +10%）、<b>將軍</b>（出陣攻擊 +8%）、<b>從事</b>（本人內政效果 +20%）、<b>侍中</b>（全勢力登用招降 +10%）。名額隨爵位增加，奉天子者將軍多一席。任官忠誠 +10，在任期間忠誠每季 +1。</p>
+    <h4>天子詔令</h4><p>奉迎天子的勢力每 3 個月可下一道詔令（外交面板）：<b>請封爵位</b>（4 城封公、8 城封王）、<b>勅令罷兵</b>（命某勢力停戰一年）、<b>討伐詔書</b>（宣布朝敵一年：諸侯關係 -15、民心 -5，各方更願意攻打它）。</p>
     <h4>聲音與安裝</h4><p>選單可調整音效與配樂音量（設為 0 即關閉）。手機瀏覽器選「加入主畫面」即可像 App 一樣全螢幕開啟，玩過一次之後沒有網路也能玩。</p>
     <h4>單挑</h4><p>與相鄰敵將單挑。攻剋奇、奇剋守、守剋攻，智謀高出 5 以上，能看穿對手最可能的下一招；相近時只能略知一二。猛將好攻、謀士好奇、謹慎者好守，天賦也有影響。敗者部隊大亂，甚至可能被生擒。</p>
     <p><b>氣力</b>：守 +40、以攻取勝 +35，該合落敗則不得氣（守被奇破也一樣）。氣力集滿 100 可使出<b>重擊</b>：必中、傷害約兩倍，並耗盡氣力。敵將氣滿時也會重擊。</p>

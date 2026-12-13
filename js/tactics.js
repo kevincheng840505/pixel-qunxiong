@@ -200,7 +200,7 @@ function applyFatigue(b, plan) {
 function addUnit(b, side, g, troops, type, q, r) {
   b.units.push({
     id: ++b.seq, side, genId: g ? g.id : null, name: g ? g.name : '守備隊',
-    str: g ? g.str : 45, int: g ? g.int : 30, cha: g ? g.cha : 40, trait: g ? g.trait : null,
+    str: g ? g.str : 45, int: g ? g.int : 30, cha: g ? g.cha : 40, trait: g ? g.trait : null, office: g ? g.office || null : null,
     troops: Math.round(troops), max: Math.round(troops), type, q, r,
     energy: 40 + (g ? Math.round(g.int / 4) : 0), conf: 0, moved: false, acted: false, dead: false, steps: 0, fs: 0, fi: 0,
   });
@@ -301,6 +301,7 @@ export function previewDamage(b, u, t, from = u) {
   d *= 1 + flank * 0.1;
   if (e.conf) d *= 1.2;
   if (u.bondUp) d *= BOND_ATK;
+  if (u.office === '將軍') d *= 1.08;
   if (u.foes && e.genId && u.foes.includes(e.genId)) d *= FOE_ATK;
   if (u.fat) d *= 1 - u.fat / 250;
   if (e.fat) d *= 1 + e.fat / 400;
@@ -374,6 +375,7 @@ export function tacticChance(b, u, kind, t) {
   const tt = tileAt(b, t.q, t.r).t;
   if (kind === 'fire') { if (tt === 'forest') p += 20; if (tt === 'river') p -= 40; if (['wall', 'gate', 'inner', 'keep'].includes(tt)) p -= 20; if (b.winter) p += 10; }
   if (u.trait === '鬼謀') p += 15;
+  if (u.office === '軍師') p += 10;
   return clamp(Math.round(p), 5, 95);
 }
 

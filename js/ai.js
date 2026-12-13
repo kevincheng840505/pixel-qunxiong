@@ -10,6 +10,7 @@ import { muster, reroute, findPath, FOOD_RATE, armiesOf, transfer, transferRoute
 import { armyTroops } from './rules.js';
 import { routeOf } from './terrain.js';
 import { aiIntrigue, aiSubmit, aiRewards } from './intrigue.js';
+import { aiOffices, aiEdicts, outlawed } from './court.js';
 
 const THRESH = { 擴張: 0.95, 穩健: 1.15, 投機: 1.0, 守成: 1.4 };
 
@@ -67,6 +68,7 @@ export function planTurn(s, fid) {
       let need = defenseStrength(s, t) * th;
       if (s.coalition && s.coalition.target === t.owner) need *= 0.85;
       if (anti && t.owner === dom) need *= DOM.needMul;
+      if (outlawed(s, t.owner)) need *= 0.85;
       if (!t.owner) need *= 1.1;
       if (t.owner === s.player) { if (s.turn < 6) continue; if (!(anti && dom === s.player)) need *= 1.15; }
       if (s.season === 3) need *= 1.2;
@@ -198,6 +200,8 @@ export function aiMilitary(s, fid) {
   const out = [];
   if (fid !== s.player) {
     aiRewards(s, fid);
+    aiOffices(s, fid);
+    aiEdicts(s, fid);
     aiSubmit(s, fid);
     if (!fac(s, fid).alive) return out;
   }

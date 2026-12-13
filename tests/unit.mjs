@@ -242,6 +242,42 @@ test('計略：流言、離間、挖角、偽報都能成功並有效果；勸�
   }
 });
 
+test('委任：待命武將依方針自動內政，保留金；官職名額與效果；天子詔令', async () => {
+  const CT = await import('../js/court.js');
+  const s = newScenarioGame('200', 'cao', 4);
+  const f = R.fac(s, 'cao'); f.gold = 5000;
+  for (const c of R.citiesOf(s, 'cao')) { c.policy = 'dev'; c.order = 80; }
+  const idle = R.gensOf(s, 'cao').filter(g => !g.acted && !g.travel).length;
+  const n = CT.delegateMonth(s, 'cao');
+  assert.ok(n > 0 && n <= idle);
+  f.gold = CT.DELEGATE_RESERVE + 10;
+  for (const g of s.generals) g.acted = false;
+  CT.delegateMonth(s, 'cao');
+  assert.ok(f.gold >= CT.DELEGATE_RESERVE - 0);
+  // 官職
+  f.rank = 0;
+  const gs = R.gensOf(s, 'cao').filter(g => g.id !== f.ruler);
+  assert.ok(CT.appoint(s, 'cao', gs[0].id, '軍師').ok);
+  assert.ok(!CT.appoint(s, 'cao', gs[1].id, '軍師').ok, '軍師只有一席');
+  assert.ok(!CT.appoint(s, 'cao', gs[1].id, '侍中').ok, '州牧沒有侍中');
+  const g = gs[2]; g.office = null;
+  const c = R.city(s, g.city); c.farm = 0; g.acted = false; c.owner = 'cao';
+  const base = +R.actionPreview(s, c.id, g, 'farm').slice(1);
+  assert.ok(CT.appoint(s, 'cao', g.id, '從事').ok);
+  assert.ok(+R.actionPreview(s, c.id, g, 'farm').slice(1) > base);
+  // 易主卸任
+  g.faction = 'sun'; CT.officeTick(s); assert.equal(g.office, null);
+  // 天子詔令
+  s.emperor = 'cao'; f.gold = 9999; s.edictTurn = -99;
+  const foe = Object.values(s.factions).find(o => o.alive && o.id !== 'cao' && !R.atPeace(s, 'cao', o.id) && (o.rank || 0) < 3);
+  const r = CT.doEdict(s, 'cao', 'outlaw', foe.id);
+  assert.ok(r.ok && CT.outlawed(s, foe.id));
+  assert.ok(!CT.doEdict(s, 'cao', 'truce', foe.id).ok, '冷卻中');
+  s.edictTurn = -99; f.rank = 0;
+  const cityN = CT.cityN(s, 'cao');
+  if (cityN >= 4) { assert.ok(CT.doEdict(s, 'cao', 'grant').ok); assert.equal(f.rank, 1); }
+});
+
 let bad = 0;
 for (const [name, fn] of tests) { try { await fn(); console.log('通過', name); } catch (e) { bad++; console.log('失敗', name, '\n', e.stack); } }
 console.log(`${tests.length - bad} / ${tests.length} 通過`);

@@ -2,6 +2,7 @@
 import { FACTIONS, EXTRA_FACTIONS, CITIES, EDGES, GENERALS, SIZE_INFO, RULERS, INIT_RELATIONS, SEASONS } from './data.js';
 import { ORDERS, FAMINE, famineAt, DOMINANCE, EVENT } from './balance.js';
 import { loyaltyTick, bondRecruitMod, bondBattle } from './intrigue.js';
+import { officeTick, hasOffice } from './court.js';
 
 // ---------- 隨機數（可重現） ----------
 export function rand(state) {
@@ -139,14 +140,15 @@ export const ACTIONS = {
   search:  { name: '訪賢', gold: 0,   desc: '在城中尋找在野人才' },
 };
 
-function devAmount(g) { return Math.round(40 + g.pol * 0.8); }
+const offMul = g => (g.office === '從事' ? 1.2 : 1);
+function devAmount(g) { return Math.round((40 + g.pol * 0.8) * offMul(g)); }
 // 預估某武將執行內政的效果（給介面顯示，不改變狀態）
 export function actionPreview(s, cid, g, act) {
   const c = city(s, cid), cap = capOf(c);
   switch (act) {
     case 'farm': case 'market': case 'wall': return `+${Math.max(0, Math.min(cap - c[act], devAmount(g)))}`;
     case 'draft': return `兵 +${Math.max(0, Math.min(troopCapOf(c) - c.troops, Math.round(500 + g.cha * 6 + c.order * 3)))}`;
-    case 'govern': return `民心 +${Math.max(0, Math.min(100 - c.order, Math.round((5 + g.pol / 12) * (g.trait === '仁德' ? 1.5 : 1))))}`;
+    case 'govern': return `民心 +${Math.max(0, Math.min(100 - c.order, Math.round((5 + g.pol / 12) * (g.trait === '仁德' ? 1.5 : 1) * offMul(g))))}`;
     default: return '';
   }
 }
@@ -179,7 +181,7 @@ export function doCityAction(s, fid, cid, gid, act) {
       break;
     }
     case 'govern': {
-      const add = Math.round((5 + g.pol / 12) * (g.trait === '仁德' ? 1.5 : 1));
+      const add = Math.round((5 + g.pol / 12) * (g.trait === '仁德' ? 1.5 : 1) * offMul(g));
       c.order = clamp(c.order + add, 0, 100);
       msg = `${g.name}在${c.name}施政，民心 +${add}`;
       break;
@@ -243,6 +245,7 @@ export function recruitChance(s, fid, recruiter, target) {
   if (target.pers === '貴利') p += fac(s, fid).gold > 1000 ? 10 : -5;
   if (target.pers === '野心') p += 5;
   p += bondRecruitMod(s, fid, target);
+  if (hasOffice(s, fid, '侍中')) p += 10;
   return clamp(Math.round(p), 5, 95);
 }
 
@@ -576,6 +579,7 @@ export function persuadeChance(s, fid, g) {
   if (g.pers === '貴名') p += (ruler.cha - 70) * 0.5;
   if (!g.faction || !fac(s, g.faction).alive) p += 25;
   p += bondRecruitMod(s, fid, g);
+  if (hasOffice(s, fid, '侍中')) p += 10;
   return clamp(Math.round(p), 3, 95);
 }
 
@@ -707,6 +711,7 @@ export function advanceMonth(s) {
     if (f.relations[k] > 0) f.relations[k] -= 1; else if (f.relations[k] < 0) f.relations[k] += 1;
   }
   loyaltyTick(s);
+  officeTick(s);
   aiEvents(s);
   updateCoalition(s);
   s.orders = calcOrders(s, s.player);
