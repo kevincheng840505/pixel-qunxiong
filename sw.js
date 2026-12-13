@@ -1,7 +1,39 @@
 // 離線快取：程式與頁面「先連網、失敗才用快取」，確保一上線就拿到最新版；
 // 圖片「先用快取、背景更新」，第二次開啟不必重新下載大地圖與畫像。
-const CACHE = 'sgz-v1';
-const CORE = ['./', 'index.html', 'css/style.css', 'js/main.js', 'manifest.webmanifest', 'img/icon/icon-192.png'];
+const CACHE = 'sgz-v2';
+// 啟動所需的整個模組圖都要預先快取，第一次上線後就能離線開啟（新增 js 檔時記得加進來，tests/unit.mjs 會檢查）
+const CORE = ['./', 'index.html', 'css/style.css', 'manifest.webmanifest', 'img/icon/icon-192.png',
+  'js/achieve.js',
+  'js/ai.js',
+  'js/army.js',
+  'js/art.js',
+  'js/audio.js',
+  'js/balance.js',
+  'js/battle.js',
+  'js/battleui.js',
+  'js/court.js',
+  'js/data.js',
+  'js/debate.js',
+  'js/elite.js',
+  'js/facility.js',
+  'js/geo.js',
+  'js/hero.js',
+  'js/inkart.js',
+  'js/inkmap.js',
+  'js/intrigue.js',
+  'js/main.js',
+  'js/portrait.js',
+  'js/portraitlist.js',
+  'js/region.js',
+  'js/rules.js',
+  'js/save.js',
+  'js/scenario.js',
+  'js/story.js',
+  'js/tactics.js',
+  'js/terrain.js',
+  'js/terramap.js',
+  'js/ui.js',
+];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));

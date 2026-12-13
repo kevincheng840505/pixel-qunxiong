@@ -6,7 +6,8 @@ const LS = { sfx: 'pxqx.sfx', bgm: 'pxqx.bgm' };
 const num = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : d; };
 const vol = { sfx: num(localStorage.getItem(LS.sfx), 0.7), bgm: num(localStorage.getItem(LS.bgm), 0.4) };
 
-let ctx = null, master, sfxBus, bgmBus, verb, noiseBuf;
+let ctx = null, master, sfxBus, bgmBus, verbS, verbB, noiseBuf;
+const verbOf = bus => (bus === bgmBus ? verbB : verbS);
 let mode = null, want = null, timer = null, next = 0, step = 0, phrase = [], last = 7;
 
 function ensure() {
@@ -20,11 +21,11 @@ function ensure() {
   sfxBus = ctx.createGain(); sfxBus.gain.value = vol.sfx; sfxBus.connect(master);
   bgmBus = ctx.createGain(); bgmBus.gain.value = vol.bgm; bgmBus.connect(master);
   // 殘響：以衰減雜訊當脈衝響應，讓撥弦與鼓聲有空間感
-  verb = ctx.createConvolver();
   const len = ctx.sampleRate * 2.4, ir = ctx.createBuffer(2, len, ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
-  verb.buffer = ir;
-  const wet = ctx.createGain(); wet.gain.value = 0.28; verb.connect(wet); wet.connect(master);
+  // 音效與配樂各有一組殘響，殘響也經過各自的音量控制
+  const mkVerb = bus => { const v = ctx.createConvolver(); v.buffer = ir; const w = ctx.createGain(); w.gain.value = 0.28; v.connect(w); w.connect(bus); return v; };
+  verbS = mkVerb(sfxBus); verbB = mkVerb(bgmBus);
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const nd = noiseBuf.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
   return ctx;
@@ -64,7 +65,7 @@ function tone(bus, t, freq, { type = 'sine', a = 0.005, peak = 0.2, d = 0.4, to 
   o.type = type; o.frequency.setValueAtTime(freq, t);
   if (to) o.frequency.exponentialRampToValueAtTime(to, t + a + d);
   env(g, t, a, peak, d);
-  o.connect(g); g.connect(bus); if (wet) g.connect(verb);
+  o.connect(g); g.connect(bus); if (wet) g.connect(verbOf(bus));
   o.start(t); o.stop(t + a + d + 0.05);
 }
 function noise(bus, t, { a = 0.002, peak = 0.2, d = 0.1, type = 'bandpass', f = 2000, f2 = null, q = 1, wet = false } = {}) {
@@ -73,7 +74,7 @@ function noise(bus, t, { a = 0.002, peak = 0.2, d = 0.1, type = 'bandpass', f = 
   flt.type = type; flt.frequency.setValueAtTime(f, t); flt.Q.value = q;
   if (f2) flt.frequency.exponentialRampToValueAtTime(f2, t + a + d);
   env(g, t, a, peak, d);
-  src.connect(flt); flt.connect(g); g.connect(bus); if (wet) g.connect(verb);
+  src.connect(flt); flt.connect(g); g.connect(bus); if (wet) g.connect(verbOf(bus));
   src.start(t, Math.random() * 0.5); src.stop(t + a + d + 0.05);
 }
 // 撥弦：基音加少量泛音、快起慢收；偶爾滑音（吟猱）
@@ -102,7 +103,7 @@ const SFX = {
       f.type = 'lowpass'; f.frequency.value = 1100;
       g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(p, t + 0.18);
       g.gain.setValueAtTime(p, t + 0.8); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.3);
-      o.connect(f); f.connect(g); g.connect(sfxBus); g.connect(verb); o.start(t); o.stop(t + 1.4);
+      o.connect(f); f.connect(g); g.connect(sfxBus); g.connect(verbS); o.start(t); o.stop(t + 1.4);
     }
   },
   clash: t => {

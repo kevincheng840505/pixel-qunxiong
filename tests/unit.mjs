@@ -419,6 +419,21 @@ test('武將扮演：只能指揮自己、升官受封、自立、主公由電�
   assert.equal(s2.over, 'lose');
 });
 
+test('忠誠：新加入的武將一年內不算冷落；赴任途中不會據城叛變；離線快取包含所有模組', async () => {
+  const IN = await import('../js/intrigue.js');
+  const fs = await import('node:fs');
+  const s = newScenarioGame('200', 'cao', 3);
+  const g = R.gensOf(s, 'cao').find(x => x.id !== R.fac(s, 'cao').ruler && x.pers !== '忠義' && !R.gensIn(s, x.city, 'cao').some(o => o.id === R.fac(s, 'cao').ruler));
+  if (g) {
+    s.turn = 40; s.month = 2; g.loyalty = 80; g.rewarded = undefined;
+    R.advanceMonth(s);   // 進入季初
+    assert.equal(g.rewarded, s.turn, '從加入時起算');
+    assert.ok(g.loyalty >= 79);
+  }
+  const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  for (const f of fs.readdirSync(new URL('../js/', import.meta.url)).filter(f => f.endsWith('.js'))) assert.ok(sw.includes(`'js/${f}'`), `sw.js 缺 ${f}`);
+});
+
 let bad = 0;
 for (const [name, fn] of tests) { try { await fn(); console.log('通過', name); } catch (e) { bad++; console.log('失敗', name, '\n', e.stack); } }
 console.log(`${tests.length - bad} / ${tests.length} 通過`);

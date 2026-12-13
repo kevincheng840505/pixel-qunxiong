@@ -103,12 +103,14 @@ export function loyaltyTick(s) {
     if (g.status !== 'active' || !g.faction || g.army) continue;
     const f = fac(s, g.faction);
     if (!f.alive || f.ruler === g.id) continue;
+    // 冷落計時：剛加入（或改投）的武將從此刻起算，享有一年寬限
+    if (g.rewarded == null || g.rwFac !== g.faction) { g.rewarded = s.turn; g.rwFac = g.faction; }
     if (quarter) {
       const ruler = gen(s, f.ruler);
       let d = 0;
       if (withRuler(s, g)) d = 1;
       else {
-        if (s.turn - (g.rewarded ?? -LOYAL.neglect) > LOYAL.neglect) d -= g.pers === '貴利' ? 2 : 1;
+        if (s.turn - g.rewarded > LOYAL.neglect) d -= g.pers === '貴利' ? 2 : 1;
         if (g.pers === '貴名') d += ruler.cha >= 80 ? 1 : ruler.cha < 60 ? -1 : 0;
         if (g.pers === '野心' && Math.max(g.str, g.int, g.pol) >= 85) d -= 1;
         if (f.hunger > 0) d -= 1;
@@ -120,7 +122,7 @@ export function loyaltyTick(s) {
       else g.loyalty = Math.min(100, g.loyalty + d);
     }
     if (g.pers === '忠義' || withRuler(s, g)) continue;
-    if (g.pers === '野心' && g.loyalty < LOYAL.rebelBelow && chance(s, LOYAL.rebelPct) && rebel(s, g)) continue;
+    if (g.pers === '野心' && !g.travel && g.loyalty < LOYAL.rebelBelow && chance(s, LOYAL.rebelPct) && rebel(s, g)) continue;
     if (g.loyalty < LOYAL.leaveBelow && chance(s, LOYAL.leavePct)) {
       g.faction = null; g.status = 'free';
       if (f.id === s.player) log(s, `${g.name}對你心生不滿，離開了。`, 'warn');
@@ -132,7 +134,8 @@ export function loyaltyTick(s) {
 function rebel(s, g) {
   const f = fac(s, g.faction), c = city(s, g.city);
   if (!c || c.owner !== f.id || gen(s, f.ruler).city === c.id || citiesOf(s, f.id).length < 2) return false;
-  const here = gensIn(s, c.id, f.id);
+  if (g.travel) return false;
+  const here = gensIn(s, c.id, f.id).filter(o => !o.travel);
   if (here.some(o => o !== g && o.str + o.int > g.str + g.int)) return false;
   const to = [...new Set(ADJ[c.id].map(id => city(s, id).owner))].filter(o => o && o !== f.id && fac(s, o).alive && !atPeace(s, o, f.id))
     .sort((a, b) => power(s, b) - power(s, a))[0];
