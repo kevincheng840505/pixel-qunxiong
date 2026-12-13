@@ -78,6 +78,8 @@ export const city = (s, id) => s.cities[id - 1];
 export const fac = (s, id) => s.factions[id];
 export const citiesOf = (s, fid) => s.cities.filter(c => c.owner === fid);
 export const gensIn = (s, cid, fid) => s.generals.filter(g => g.city === cid && g.status === 'active' && g.faction === fid);
+// 守城、野戰的武將：赴任途中（g.travel）尚未抵達者不算
+export const defendersIn = (s, cid, fid) => gensIn(s, cid, fid).filter(g => !g.travel);
 export const gensOf = (s, fid) => s.generals.filter(g => g.status === 'active' && g.faction === fid);
 export const seasonName = s => `${s.year} 年 ${s.month + 1} 月`;
 export const totalTroops = (s, fid) => citiesOf(s, fid).reduce((a, c) => a + c.troops, 0) + (s.armies || []).filter(a => a.faction === fid).reduce((x, a) => x + armyTroops(a), 0);
@@ -358,7 +360,8 @@ export function applyBattle(s, plan, res) {
   for (const u of plan.units) { const g = gen(s, u.genId); g.acted = true; g.exp += 2; }
   if (res.winner === 'A') {
     dst.troops = res.survA;
-    // 守將處置
+    // 守將處置（赴任途中者折返）
+    recallTravelers(s, dst.id);
     const defGens = def ? gensIn(s, dst.id, def) : [];
     const escapes = def ? ADJ[dst.id].filter(id => city(s, id).owner === def) : [];
     for (const g of defGens) {
@@ -627,8 +630,33 @@ export function endMonthEconomy(s) {
 }
 export const endSeasonEconomy = endMonthEconomy;
 
+// 據點易主前：還在赴任途中的武將折返出發地（出發地也丟了就去任一己方據點），不會被俘
+export function recallTravelers(s, cid) {
+  for (const g of s.generals) {
+    const t = g.travel;
+    if (!t || g.city !== cid || g.status !== 'active') continue;
+    g.travel = null;
+    const back = city(s, t.from).owner === g.faction ? t.from : (citiesOf(s, g.faction).find(c => c.id !== cid) || {}).id;
+    if (back) g.city = back;
+  }
+}
+
+// 月初：赴任中的武將（army.js transfer）倒數，抵達前不能行動
+export function travelTick(s) {
+  for (const g of s.generals) {
+    const t = g.travel;
+    if (!t) continue;
+    if (g.status === 'active' && g.city === t.to && city(s, t.to).owner !== g.faction) { recallTravelers(s, t.to); continue; }
+    if (g.status !== 'active' || g.army || g.city !== t.to) { g.travel = null; continue; }
+    if (--t.left > 0) { g.acted = true; continue; }
+    g.travel = null;
+    if (g.faction === s.player && t.long) log(s, `${g.name}抵達${city(s, t.to).name}。`);
+  }
+}
+
 export function advanceMonth(s) {
   for (const g of s.generals) g.acted = false;
+  travelTick(s);
   s.turn++;
   s.month = (s.month + 1) % 12;
   if (s.month === 0) { s.year++; lifeTick(s); }

@@ -1,7 +1,7 @@
 // 戰術戰場：六角格攻城戰。規則層，不碰畫面。
 // 座標為 odd-r 位移（尖頂六角），q = 欄、r = 列。
 import { TRAITS } from './data.js';
-import { rand, chance, clamp, gen, city, gensIn, pick } from './rules.js';
+import { rand, chance, clamp, gen, city, defendersIn, pick } from './rules.js';
 
 export const COLS = 16, ROWS = 11;
 export const MAX_TURNS = 20;
@@ -155,7 +155,7 @@ export function createTactical(s, plan) {
     addUnit(b, 'A', g, u.troops, u.type, q, r);
   });
   // 守方
-  const gens = c.owner ? gensIn(s, c.id, c.owner).sort((a, b2) => (b2.str + b2.int) - (a.str + a.int)).slice(0, 5) : [];
+  const gens = c.owner ? defendersIn(s, c.id, c.owner).sort((a, b2) => (b2.str + b2.int) - (a.str + a.int)).slice(0, 5) : [];
   const n = gens.length || (c.troops > 0 ? Math.min(3, Math.max(1, Math.round(c.troops / 2500))) : 0);
   if (n && c.troops > 0) {
     const gatePos = map.gates;
