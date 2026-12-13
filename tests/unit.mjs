@@ -301,6 +301,46 @@ test('舌戰：剋招扣對方論點、謀略高者勝率高、看穿提示；�
   assert.ok(['S', 'A', 'B', 'C'].includes(r.grade) && r.score > 0);
 });
 
+test('特殊兵種、陣形與異民族', async () => {
+  const EL = await import('../js/elite.js');
+  const T = await import('../js/tactics.js');
+  const s = newScenarioGame('200', 'cao', 2);
+  // 曹操據許昌：可用虎豹騎（爵位不足則不可）
+  R.fac(s, 'cao').rank = 0;
+  assert.ok(!EL.elitesOf(s, 'cao').includes('hubao'));
+  R.fac(s, 'cao').rank = 1;
+  if (R.citiesOf(s, 'cao').some(c => c.name === '許昌')) assert.ok(EL.elitesOf(s, 'cao').includes('hubao'));
+  // 戰場：特殊兵種與陣形影響傷害
+  const cao = R.gensOf(s, 'cao')[1], foe = R.gensOf(s, 'sun')[0];
+  const mk = (elite, form, defForm) => {
+    const b = T.createTactical(s, { field: true, faction: 'cao', defFaction: 'sun', terrain: 'P', seed: 3, units: [{ genId: cao.id, troops: 5000, type: 'cav', elite }], defUnits: [{ genId: foe.id, troops: 5000, type: 'spear' }], form, defForm });
+    const [u, e] = b.units; return T.previewDamage(b, u, { kind: 'unit', unit: e });
+  };
+  const base = mk(null, 'none', 'none');
+  assert.ok(mk('hubao', 'none', 'none') > base * 1.2);
+  assert.ok(mk(null, 'yulin', 'none') > base);
+  assert.ok(mk(null, 'none', 'fang') < base);
+  // 藤甲兵怕火：火計傷害兩倍（直接比 hurt 前的公式）
+  assert.equal(EL.ELITES.tengjia.fireWeak, true);
+  // 陣形需要主將謀略
+  const dumb = R.gensOf(s, 'cao').find(g => g.int < 50);
+  if (dumb) assert.deepEqual(EL.formsFor([{ genId: dumb.id }], s), ['none', 'fang']);
+  // 異民族：關係差會寇邊、懷柔提升關係、交好後解鎖兵種
+  const owner = Object.values(s.factions).find(f => f.alive && EL.tribesNear(s, f.id).length);
+  if (owner) {
+    const t = EL.tribesNear(s, owner.id)[0];
+    owner.gold = 99999;
+    for (let i = 0; i < 10; i++) EL.tribeGift(s, owner.id, t);
+    assert.ok(EL.tribeRel(s, t, owner.id) >= EL.TRIBE_FRIEND);
+    const k = Object.keys(EL.ELITES).find(x => EL.ELITES[x].tribe === t);
+    assert.ok(EL.elitesOf(s, owner.id).includes(k));
+  }
+  const s2 = newScenarioGame('200', 'cao', 9);
+  let raids = 0;
+  for (let i = 0; i < 120; i++) { const n = s2.log.length; EL.tribeTick(s2); s2.turn++; raids += s2.log.length - n; }
+  assert.ok(raids > 0, '十年內會有寇邊');
+});
+
 let bad = 0;
 for (const [name, fn] of tests) { try { await fn(); console.log('通過', name); } catch (e) { bad++; console.log('失敗', name, '\n', e.stack); } }
 console.log(`${tests.length - bad} / ${tests.length} 通過`);

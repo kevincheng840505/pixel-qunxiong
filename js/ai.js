@@ -11,6 +11,7 @@ import { armyTroops } from './rules.js';
 import { routeOf } from './terrain.js';
 import { aiIntrigue, aiSubmit, aiRewards } from './intrigue.js';
 import { aiOffices, aiEdicts, outlawed } from './court.js';
+import { aiElite, aiForm, aiTribes } from './elite.js';
 
 const THRESH = { 擴張: 0.95, 穩健: 1.15, 投機: 1.0, 守成: 1.4 };
 
@@ -202,13 +203,15 @@ export function aiMilitary(s, fid) {
     aiRewards(s, fid);
     aiOffices(s, fid);
     aiEdicts(s, fid);
+    aiTribes(s, fid);
     aiSubmit(s, fid);
     if (!fac(s, fid).alive) return out;
   }
   for (const p of planTurn(s, fid)) {
     const tot = p.units.reduce((a, u) => a + u.troops, 0);
     for (const u of p.units) gen(s, u.genId).acted = false;
-    const r = muster(s, fid, p.from, p.units, Math.round(tot * FOOD_RATE * 4), p.to);
+    aiElite(s, fid, p.units);
+    const r = muster(s, fid, p.from, p.units, Math.round(tot * FOOD_RATE * 4), p.to, 'normal', aiForm(s, p.units));
     if (r.ok) out.push(r.army);
   }
   if (fid !== s.player) aiIntrigue(s, fid);

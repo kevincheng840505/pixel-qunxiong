@@ -18,6 +18,7 @@ import * as IN from './intrigue.js';
 import * as CT from './court.js';
 import * as DB from './debate.js';
 import * as AC from './achieve.js';
+import * as EL from './elite.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
 
 let S = null;
@@ -989,7 +990,7 @@ function armyHtml(a) {
   }
   html += `<div class="sec">武將</div><div class="glist">${a.units.map(u => {
     const g = R.gen(S, u.genId);
-    return `<div class="grow" data-g="${g.id}">${portraitImg(g)}<div><div class="nm">${esc(g.name)}</div><div class="st"><span>勇${g.str}</span><span>謀${g.int}</span></div></div><span class="muted">${T.TYPES[u.type].name}</span><b>${fmt(u.troops)}</b></div>`;
+    return `<div class="grow" data-g="${g.id}">${portraitImg(g)}<div><div class="nm">${esc(g.name)}</div><div class="st"><span>勇${g.str}</span><span>謀${g.int}</span></div></div><span class="muted">${u.elite ? EL.ELITES[u.elite].name : T.TYPES[u.type].name}</span><b>${fmt(u.troops)}</b></div>`;
   }).join('')}</div>`;
   return html;
 }
@@ -1216,7 +1217,8 @@ function openMuster(from, dest) {
   const avail = R.gensIn(S, from, S.player).filter(g => !g.acted);
   if (!avail.length) { toast(`${src.name}沒有待命的武將`); return; }
   if (src.troops < 100) { toast(`${src.name}兵力不足`); return; }
-  const st = { dest, cfg: new Map(), food: 0, foodManual: false, mode: 'normal' };
+  const st = { dest, cfg: new Map(), food: 0, foodManual: false, mode: 'normal', form: null };
+  const elites = EL.elitesOf(S, S.player);
   const total = () => [...st.cfg.values()].reduce((a, v) => a + v.troops, 0);
   const path = () => (st.dest ? AR.findPath(S, S.player, from, st.dest) : null);
   const unitsNow = () => [...st.cfg.entries()].map(([genId, v]) => ({ genId, ...v }));
@@ -1226,7 +1228,7 @@ function openMuster(from, dest) {
   const rebalance = () => {
     const n = st.cfg.size; if (!n) return;
     const per = Math.floor(src.troops * 0.8 / n / 100) * 100;
-    for (const v of st.cfg.values()) v.troops = per;
+    for (const v of st.cfg.values()) v.troops = v.elite ? Math.min(per, EL.ELITE_MAX) : per;
   };
   const add = g => { st.cfg.set(g.id, { type: B.prefType(S, g), troops: 0 }); rebalance(); };
   avail.sort((a, b) => b.str - a.str).slice(0, Math.min(3, avail.length)).forEach(add);
@@ -1246,6 +1248,7 @@ function openMuster(from, dest) {
       <div class="row">${destHtml}<button class="btn small" data-a="dest">${st.dest ? '更改' : '在地圖上選擇'}</button></div>
       ${st.dest ? terrainBar(from, path()) : ''}
       <div class="row"><span>行軍方式</span><span class="seg">${Object.entries(AR.MODES).map(([k, md]) => `<button class="btn small ${st.mode === k ? 'sel' : ''}" data-a="mode" data-v="${k}">${md.name}</button>`).join('')}</span></div>
+      ${(() => { const ok = EL.formsFor(unitsNow(), S); if (!st.form || !ok.includes(st.form)) st.form = ok.includes('yulin') ? 'yulin' : 'none'; return `<div class="row"><span>陣形</span><span class="seg">${Object.entries(EL.FORMS).map(([k, fm]) => `<button class="btn small ${st.form === k ? 'sel' : ''}" data-a="form" data-v="${k}" ${ok.includes(k) ? '' : 'disabled'} title="${fm.desc}${fm.int ? `（主將謀 ${fm.int} 以上）` : ''}">${fm.name}</button>`).join('')}</span></div><div class="muted">${EL.FORMS[st.form].desc}${st.form === 'none' ? '' : '。'}主將謀略越高可用的陣形越多。</div>`; })()}
       <div class="muted">${AR.MODES[st.mode].desc}。日行約 ${Math.round(AR.basePace(unitsNow().filter(u => u.troops > 0)) * AR.MODES[st.mode].mul)} 里（平地；衝車、輜重最慢，全騎兵最快；兩萬人以上縱隊拉長變慢）。</div>
       <div class="muted">抵達敵方或中立據點時攻城；路上遇到敵軍會打野戰。目的地是己方據點則抵達後入城。</div>
       <div class="sec">② 武將與兵力（最多 5 位）</div>
@@ -1254,8 +1257,10 @@ function openMuster(from, dest) {
         if (!c) return `<div class="grow" data-a="add" data-g="${g.id}">${portraitImg(g, 32)}<b>${esc(g.name)}</b><span>勇${g.str} 謀${g.int}</span><span class="muted">${g.trait}</span><span class="done">＋ 加入</span></div>`;
         return `<div class="unitcfg">${portraitImg(g, 40)}<div>
           <div class="row" style="margin:0"><b>${esc(g.name)}</b><span class="muted">勇${g.str} 謀${g.int} ${g.trait}</span><button class="btn small" data-a="rm" data-g="${g.id}">移除</button></div>
-          <div class="row" style="margin:2px 0"><span class="seg">${Object.entries(T.TYPES).map(([k, ty]) => `<button class="btn ${c.type === k ? 'sel' : ''}" data-a="type" data-g="${g.id}" data-v="${k}">${ty.name}</button>`).join('')}</span></div>
-          <div class="row" style="margin:0"><input type="range" min="0" max="${src.troops}" step="100" value="${c.troops}" data-i="tr${g.id}" style="flex:1"><b id="tr${g.id}">${fmt(c.troops)}</b></div>
+          <div class="row" style="margin:2px 0"><span class="seg">${Object.entries(T.TYPES).map(([k, ty]) => `<button class="btn ${c.type === k && !c.elite ? 'sel' : ''}" data-a="type" data-g="${g.id}" data-v="${k}">${ty.name}</button>`).join('')}</span>
+            ${elites.length ? `<span class="seg">${elites.map(k => { const e = EL.ELITES[k], other = [...st.cfg.entries()].some(([id, v]) => id !== g.id && v.elite); return `<button class="btn small elite ${c.elite === k ? 'sel' : ''}" data-a="elite" data-g="${g.id}" data-v="${k}" ${other ? 'disabled' : ''} title="${e.desc}">${e.name}</button>`; }).join('')}</span>` : ''}</div>
+          ${c.elite ? `<div class="muted">${EL.ELITES[c.elite].name}：${EL.ELITES[c.elite].desc}（每支部隊限一隊，上限 ${fmt(EL.ELITE_MAX)} 人）</div>` : ''}
+          <div class="row" style="margin:0"><input type="range" min="0" max="${c.elite ? Math.min(src.troops, EL.ELITE_MAX) : src.troops}" step="100" value="${c.troops}" data-i="tr${g.id}" style="flex:1"><b id="tr${g.id}">${fmt(c.troops)}</b></div>
         </div></div>`;
       }).join('')}</div>
       <div class="sec">③ 糧草與出發</div>
@@ -1268,7 +1273,9 @@ function openMuster(from, dest) {
       const gid = +el.dataset.g;
       if (a === 'add') { if (st.cfg.size >= 5) { toast('最多 5 位武將'); return; } add(R.gen(S, gid)); autoFood(); draw(); }
       else if (a === 'rm') { st.cfg.delete(gid); rebalance(); autoFood(); draw(); }
-      else if (a === 'type') { st.cfg.get(gid).type = el.dataset.v; autoFood(); draw(); }
+      else if (a === 'type') { const c = st.cfg.get(gid); c.type = el.dataset.v; c.elite = null; autoFood(); draw(); }
+      else if (a === 'elite') { const c = st.cfg.get(gid), k = el.dataset.v; c.elite = c.elite === k ? null : k; if (c.elite) { c.type = EL.ELITES[k].base; c.troops = Math.min(c.troops, EL.ELITE_MAX); } autoFood(); draw(); }
+      else if (a === 'form') { st.form = el.dataset.v; draw(); }
       else if (a === 'mode') { st.mode = el.dataset.v; autoFood(); draw(); }
       else if (a === 'dest') {
         if (isNarrow()) closeModal();
@@ -1287,7 +1294,7 @@ function openMuster(from, dest) {
         if (!needOrder()) return;
         const units = [...st.cfg.entries()].filter(([, v]) => v.troops > 0).map(([genId, v]) => ({ genId, ...v }));
         if (!units.length || total() < 100) { toast('請分配兵力'); return; }
-        const r = AR.muster(S, S.player, from, units, st.food, st.dest, st.mode);
+        const r = AR.muster(S, S.player, from, units, st.food, st.dest, st.mode, EL.formsFor(units, S).includes(st.form) ? st.form : 'none');
         if (!r.ok) { toast(r.msg); return; }
         S.orders--;
         closeModal(); toast(r.msg, 3500); R.log(S, r.msg);
@@ -1360,7 +1367,7 @@ async function handleCaptives(ids) {
 }
 
 // ---------- 行軍中的戰鬥 ----------
-const unitsDesc = units => units.map(u => `${esc(R.gen(S, u.genId).name)}（${T.TYPES[u.type].name} ${fmt(u.troops)}）`).join('、');
+const unitsDesc = units => units.map(u => `${esc(R.gen(S, u.genId).name)}（${u.elite ? EL.ELITES[u.elite].name : T.TYPES[u.type].name} ${fmt(u.troops)}）`).join('、');
 
 function addFx(x, y, kind) { fx.push({ x, y, kind, t0: performance.now() }); }
 async function battleHook(kind, plan, ctx) {
@@ -1728,6 +1735,13 @@ function openDiplomacy() {
           ${IN.submitChance(S, S.player, f.id) ? `<button class="btn small gold" data-a="submit" data-f="${f.id}" ${dis}>勸降 ${IN.submitChance(S, S.player, f.id)}%</button>` : ''}
         </div></div>`;
     }).join('')}
+    ${(() => { const ts = EL.tribesNear(S, S.player); return ts.length ? `<div class="sec">異民族</div>${ts.map(t => { const T_ = EL.TRIBES[t], rel = EL.tribeRel(S, t, S.player), cq = EL.conquerChance(S, S.player, t), el = Object.values(EL.ELITES).filter(e => e.tribe === t).map(e => e.name).join('、');
+      return `<div class="note"><div class="row" style="margin:0"><b>${T_.name}</b><span class="muted">鄰接 ${EL.tribeCities(S, t).filter(c => c.owner === S.player).map(c => c.name).join('、')}</span><b style="margin-left:auto">${rel < EL.TRIBE_RAID_BELOW ? '會寇邊' : rel >= EL.TRIBE_FRIEND ? '友好' : '觀望'}</b></div>
+        <div class="row" style="margin:4px 0 0"><span>關係 ${rel}</span><div style="flex:1">${bar(rel + 100, 200, rel >= 0 ? '' : 'red')}</div></div>
+        <div class="muted">關係低於 ${EL.TRIBE_RAID_BELOW} 會寇掠邊城；${EL.TRIBE_FRIEND} 以上可使用${el}；${EL.TRIBE.lendRel} 以上每年可借兵。</div>
+        <div class="row" style="margin:2px 0 0"><button class="btn small" data-a="tgift" data-t="${t}" ${S.orders <= 0 ? 'disabled' : ''}>懷柔（金 ${EL.TRIBE.giftGold}）</button>
+          <button class="btn small red" data-a="tconq" data-t="${t}" ${S.orders <= 0 || !cq.p ? 'disabled' : ''}>征討 ${cq.p ? cq.p + '%' : `（需 ${fmt(EL.TRIBE.conquerTroops)} 兵）`}</button>
+          ${EL.canLend(S, S.player, t) ? `<button class="btn small gold" data-a="tlend" data-t="${t}" ${S.orders <= 0 ? 'disabled' : ''}>借兵</button>` : ''}</div></div>`; }).join('')}` : ''; })()}
     ${S.emperor === S.player ? `<div class="note"><b>天子詔令</b>（每 ${CT.EDICT_GAP} 個月一道，軍令 1）${CT.edictReady(S, S.player) ? '' : `：下一道詔令要等到 ${truceEnd((S.edictTurn || 0) + CT.EDICT_GAP)}`}<br>
       <span class="muted">${Object.values(CT.EDICTS).map(e => `${e.name}（金 ${e.gold}）：${e.desc}`).join('<br>')}</span>
       ${CT.grantable(S, S.player) ? `<div class="row" style="margin:4px 0 0"><button class="btn small gold" data-a="edict" data-k="grant" ${S.orders <= 0 || !CT.edictReady(S, S.player) ? 'disabled' : ''}>請封爵位</button></div>` : ''}</div>` : ''}
@@ -1737,6 +1751,13 @@ function openDiplomacy() {
     if (a === 'coal') {
       const r = R.callCoalition(S, S.player);
       toast(r.msg, 3500); if (r.ok) { S.orders--; R.log(S, r.msg); }
+      renderAll(); openDiplomacy(); return;
+    }
+    if (a === 'tgift' || a === 'tconq' || a === 'tlend') {
+      if (S.orders <= 0) { toast('軍令不足'); return; }
+      const t = el.dataset.t;
+      const r = a === 'tgift' ? EL.tribeGift(S, S.player, t) : a === 'tconq' ? EL.tribeConquer(S, S.player, t) : EL.tribeLend(S, S.player, t);
+      toast(r.msg, 4000); if (r.ok) { S.orders--; R.log(S, r.msg, a === 'tconq' && !r.win ? 'warn' : ''); if (a === 'tconq') AU.sfx(r.win ? 'win' : 'lose'); }
       renderAll(); openDiplomacy(); return;
     }
     if (a === 'edict') {
@@ -1916,6 +1937,8 @@ function openHelp() {
     <h4>天子詔令</h4><p>奉迎天子的勢力每 3 個月可下一道詔令（外交面板）：<b>請封爵位</b>（4 城封公、8 城封王）、<b>勅令罷兵</b>（命某勢力停戰一年）、<b>討伐詔書</b>（宣布朝敵一年：諸侯關係 -15、民心 -5，各方更願意攻打它）。</p>
     <h4>舌戰</h4><p>以謀略與德望交鋒的論辯，五合定勝負：<b>引經剋譬喻、譬喻剋詰問、詰問剋引經</b>。謀略高出 5 以上可看穿對方下一步。處置俘虜時可選「舌戰勸降」（辯勝必降、辯輸只好釋放）；外交中可遣使舌戰（辯勝關係 +20）。</p>
     <h4>成就與評價</h4><p>標題畫面的「成就」記錄跨局解鎖的成就；一局結束時依統一用時、版圖、武將與戰績給出 S～D 評價。</p>
+    <h4>特殊兵種與陣形</h4><p>擁有發源城（如北海、平原的青州兵，下邳的陷陣營，許昌的虎豹騎，成都的元戎弩兵）或與異民族交好，即可在出陣時把一位武將的兵種換成<b>特殊兵種</b>（每支部隊限一隊、上限 6,000 人）。出陣時可選<b>陣形</b>：方圓（守）、魚鱗（攻）、鶴翼（包夾）、鋒矢（突進）、雁行（弓兵），主將謀略越高能用的越多。</p>
+    <h4>異民族</h4><p>烏桓、鮮卑、羌、山越、南蠻分布在邊陲。關係差時會寇掠鄰近城池；在外交面板可<b>懷柔</b>（送金）、<b>征討</b>（接壤城需 12,000 兵以上，成功則三年不寇邊）、關係好時<b>借兵</b>，並可使用烏桓突騎、鮮卑騎、西涼鐵騎、山越兵、藤甲兵、無當飛軍等特殊兵種。</p>
     <h4>聲音與安裝</h4><p>選單可調整音效與配樂音量（設為 0 即關閉）。手機瀏覽器選「加入主畫面」即可像 App 一樣全螢幕開啟，玩過一次之後沒有網路也能玩。</p>
     <h4>單挑</h4><p>與相鄰敵將單挑。攻剋奇、奇剋守、守剋攻，智謀高出 5 以上，能看穿對手最可能的下一招；相近時只能略知一二。猛將好攻、謀士好奇、謹慎者好守，天賦也有影響。敗者部隊大亂，甚至可能被生擒。</p>
     <p><b>氣力</b>：守 +40、以攻取勝 +35，該合落敗則不得氣（守被奇破也一樣）。氣力集滿 100 可使出<b>重擊</b>：必中、傷害約兩倍，並耗盡氣力。敵將氣滿時也會重擊。</p>

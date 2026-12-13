@@ -159,7 +159,7 @@ export function armyXY(s, a) {
 }
 
 // 出陣：units [{ genId, troops, type }]
-export function muster(s, fid, from, units, food, dest, mode = 'normal') {
+export function muster(s, fid, from, units, food, dest, mode = 'normal', form = 'none') {
   const c = city(s, from), f = fac(s, fid);
   if (c.owner !== fid) return { ok: false, msg: '只能從己方據點出陣' };
   if (!units.length) return { ok: false, msg: '請選擇武將' };
@@ -170,7 +170,7 @@ export function muster(s, fid, from, units, food, dest, mode = 'normal') {
   for (const u of units) { const g = gen(s, u.genId); if (g.city !== from || g.faction !== fid || g.status !== 'active' || g.acted) return { ok: false, msg: `${g.name}無法出陣` }; }
   const path = dest === from ? [] : findPath(s, fid, from, dest);
   if (path == null) return { ok: false, msg: '無法抵達該地' };
-  const a = { id: ++s.armySeq, faction: fid, units: units.map(u => ({ genId: u.genId, troops: Math.round(u.troops), type: u.type })), food: Math.round(food), at: from, edge: null, path, dest, origin: from, last: from, mode, fat: 0, today: null };
+  const a = { id: ++s.armySeq, faction: fid, units: units.map(u => ({ genId: u.genId, troops: Math.round(u.troops), type: u.type, ...(u.elite ? { elite: u.elite } : {}) })), food: Math.round(food), at: from, edge: null, path, dest, origin: from, last: from, mode, form, fat: 0, today: null };
   c.troops -= total; f.food -= Math.round(food);
   for (const u of units) { const g = gen(s, u.genId); g.city = null; g.army = a.id; g.acted = true; }
   s.armies.push(a);
@@ -380,7 +380,7 @@ async function arrive(s, a, node, hooks, ev) {
     if (old) checkElimination(s, old, a.faction);
     return;
   }
-  const plan = { faction: a.faction, from: a.origin, to: node, units: a.units.map(u => ({ ...u })), armyId: a.id, fat: a.fat || 0 };
+  const plan = { faction: a.faction, from: a.origin, to: node, units: a.units.map(u => ({ ...u })), armyId: a.id, fat: a.fat || 0, form: a.form || 'none' };
   const res = await hooks.battle('siege', plan, { army: a, node });
   const caps = resolveSiege(s, a, node, res, ev);
   if (hooks.captives && caps.length) await hooks.captives(caps);
@@ -533,7 +533,7 @@ async function encounters(s, hooks, ev) {
     const c = city(s, att.last);
     const plan = {
       field: true, faction: att.faction, defFaction: dfn.faction, units: att.units.map(u => ({ ...u })), defUnits: dfn.units.map(u => ({ ...u })),
-      terrain: c.terrain, water: pa.water || pd.water, seed: att.id * 31 + dfn.id, name: `${c.name}附近`, fat: att.fat || 0, defFat: dfn.fat || 0, day: s.day,
+      terrain: c.terrain, water: pa.water || pd.water, seed: att.id * 31 + dfn.id, name: `${c.name}附近`, fat: att.fat || 0, defFat: dfn.fat || 0, day: s.day, form: att.form || 'none', defForm: dfn.form || 'none',
     };
     const res = await hooks.battle('field', plan, { a: att, d: dfn });
     const caps = resolveField(s, att, dfn, res, ev);

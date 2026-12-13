@@ -105,7 +105,7 @@ function render() {
     const mine = u.side === V.mySide;
     html += `<div class="uinfo ${mine ? '' : 'enemy'}">
       ${g ? E.portraitImg(g, 52) : `<div class="noface">${ty.glyph}</div>`}
-      <div class="ud"><div class="un"><b>${E.esc(u.name)}</b><span class="seal sm">${ty.glyph}</span><span class="muted">${ty.name}・${tt.name}${u.trait ? '・' + E.esc(u.trait) : ''}</span></div>
+      <div class="ud"><div class="un"><b>${E.esc(u.name)}</b><span class="seal sm">${ty.glyph}</span><span class="muted">${u.elite && T.ELITES[u.elite] ? T.ELITES[u.elite].name : ty.name}・${tt.name}${u.trait ? '・' + E.esc(u.trait) : ''}${u.form && u.form !== 'none' && T.FORMS[u.form] ? '・' + T.FORMS[u.form].name + '陣' : ''}</span></div>
       <div class="ubars"><span>兵</span>${E.bar(u.troops, u.max, 'red')}<em>${E.fmt(u.troops)}</em>
       <span>氣</span>${E.bar(u.energy, 100, 'blue')}<em>${u.energy}</em></div>
       <div class="muted">勇 ${u.str}・謀 ${u.int}・移動 ${ty.mv}${ty.range > 1 ? '・射程 ' + ty.range : ''}${u.conf ? '・<b style="color:#b48ae6">混亂中</b>' : ''}</div></div></div>`;

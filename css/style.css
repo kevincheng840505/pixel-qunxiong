@@ -742,3 +742,5 @@ body.picking #maptabs, body.picking #coach { display: none; }
 .rating { display: flex; gap: 14px; align-items: center; margin: 8px 0; }
 .rating .grade { font: bold 56px/1 var(--display, serif); width: 76px; text-align: center; color: var(--acc-hi, #8fb8f0); }
 .rating .grade.g-S { color: #f0c860; } .rating .grade.g-D { color: var(--tx3); }
+.btn.elite { border-color: #b08a3c; color: #f0d48a; }
+.btn.elite.sel { background: linear-gradient(#6a5220, #4a3a16); }

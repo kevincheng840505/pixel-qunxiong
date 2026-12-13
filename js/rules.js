@@ -3,6 +3,7 @@ import { FACTIONS, EXTRA_FACTIONS, CITIES, EDGES, GENERALS, SIZE_INFO, RULERS, I
 import { ORDERS, FAMINE, famineAt, DOMINANCE, EVENT } from './balance.js';
 import { loyaltyTick, bondRecruitMod, bondBattle } from './intrigue.js';
 import { officeTick, hasOffice } from './court.js';
+import { tribeTick } from './elite.js';
 
 // ---------- 隨機數（可重現） ----------
 export function rand(state) {
@@ -712,6 +713,7 @@ export function advanceMonth(s) {
   }
   loyaltyTick(s);
   officeTick(s);
+  tribeTick(s);
   aiEvents(s);
   updateCoalition(s);
   s.orders = calcOrders(s, s.player);
