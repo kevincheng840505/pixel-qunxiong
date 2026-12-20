@@ -33,7 +33,7 @@ export const edgeOf = (a, b) => EDGE[a + '-' + b];
 
 // ---------- 建立新局 ----------
 // 存檔格式版本：改動狀態結構時加一，並在 save.js 的 MIGRATIONS 補上對應的遷移
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 export const ADULT = 15;   // 武將登場年齡
 
 export function newGame(playerFaction, seed = Date.now() >>> 0, opt = {}) {
@@ -45,6 +45,7 @@ export function newGame(playerFaction, seed = Date.now() >>> 0, opt = {}) {
     opt: { story: opt.story || 'yanyi', life: opt.life || 'hist' },
     emperor: 'dong',
     story: { done: {}, flags: {}, rec: [] },
+    chal: null,   // 每週挑戰（challenge.js）
   };
   for (const f of [...FACTIONS, ...EXTRA_FACTIONS]) {
     state.factions[f.id] = {

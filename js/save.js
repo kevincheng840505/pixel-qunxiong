@@ -2,6 +2,7 @@
 import { CITIES, GENERALS, FACTIONS, EXTRA_FACTIONS } from './data.js';
 import * as R from './rules.js';
 import { STORY } from './story.js';
+import { sanitizeChal } from './challenge.js';
 
 export const SAVE_VERSION = R.SAVE_VERSION;
 export const SLOTS = ['auto', 1, 2, 3];
@@ -57,6 +58,11 @@ export const MIGRATIONS = {
   6: s => {
     for (const f of Object.values(s.factions)) { f.hunger = f.hunger || 0; f.pact = f.pact || {}; }
     s.version = 7;
+  },
+  // v7 → v8：每週挑戰（舊存檔一律沒有進行中的挑戰）
+  7: s => {
+    s.chal = null;
+    s.version = 8;
   },
 };
 
@@ -164,6 +170,7 @@ function normalize(s) {
   s.story.done = s.story.done || {}; s.story.flags = s.story.flags || {}; s.story.rec = s.story.rec || [];
   s.month = Number.isInteger(s.month) ? s.month : (s.season || 0) * 3;
   s.season = Math.floor(s.month / 3);
+  s.chal = sanitizeChal(s.chal);
 }
 
 // 檢查載入的資料不會讓遊戲當掉，並濾掉能被當成 HTML 的字元（匯入的檔案可能來自別人）

@@ -1,10 +1,11 @@
 // 存檔檢查。用法：node tests/save.mjs
-// tests/saves/ 是各舊版程式實際產生的存檔（v1、v4、v5、v6；v2、v3 沒有公開過）。
+// tests/saves/ 是各舊版程式實際產生的存檔（v1、v4、v5、v6、v7；v2、v3 沒有公開過）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as R from '../js/rules.js';
 import * as T from '../js/tactics.js';
 import * as SV from '../js/save.js';
+import * as CH from '../js/challenge.js';
 import { aiMilitary, planTurn } from '../js/ai.js';
 import { marchMonth } from '../js/army.js';
 import { storyMonth, aiCaptive } from '../js/story.js';
@@ -37,16 +38,32 @@ async function play(s, months, each) {
   }
 }
 
-for (const v of [1, 4, 5, 6]) test(`遷移：v${v} 存檔升到目前版本，保留進度並能續玩兩年`, async () => {
+for (const v of [1, 4, 5, 6, 7]) test(`遷移：v${v} 存檔升到目前版本，保留進度並能續玩兩年`, async () => {
   const o = old(v).state, s = SV.migrate(o);
   assert.equal(s.version, SV.SAVE_VERSION);
   assert.equal(s.cities.length, CITIES.length); assert.equal(s.generals.length, GENERALS.length);
   assert.equal(s.year, o.year); assert.equal(s.player, o.player);
-  for (const c of o.cities) { const n = s.cities.find(x => x.name === c.name); assert.equal(n.owner, c.owner); assert.equal(n.troops, c.troops); }
+  for (const c of o.cities) { const n = c.name ? s.cities.find(x => x.name === c.name) : s.cities[c.id - 1]; /* 瘦身過的存檔沒有城名 */ assert.equal(n.owner, c.owner); assert.equal(n.troops, c.troops); }
   for (const id in o.factions) { assert.equal(s.factions[id].gold, o.factions[id].gold); assert.equal(s.factions[id].alive, o.factions[id].alive); }
   for (const g of o.generals) if (g.status === 'active') assert.equal(s.generals[g.id - 1].faction, g.faction, g.name);
   for (const f of Object.values(s.factions)) { if (f.alive) assert.equal(R.gen(s, f.ruler).status, 'active'); }
+  assert.equal(s.chal, null, '舊存檔沒有進行中的每週挑戰');
   await play(s, 24);
+});
+
+test('每週挑戰（v8）：進行中的挑戰隨存檔保存；壞掉的挑戰資料讀成沒有挑戰', () => {
+  const s = newScenarioGame('207', 'liu', 3);
+  CH.startChallenge(s, CH.chalById('jingnan'), '2026-W51');
+  const a = reload(s);
+  assert.deepEqual(a.chal, { id: 'jingnan', week: '2026-W51', start: s.turn, until: s.turn + 36, done: false, failed: false });
+  for (const bad of [{ id: 'nope', start: 0, until: 5 }, { id: 'jingnan', start: 'x', until: 5 }, { id: 'jingnan', start: 9, until: 3 }, 'str', 5]) {
+    const raw = JSON.parse(JSON.stringify(SV.pack(s))).state; raw.chal = bad;
+    assert.equal(SV.migrate(raw).chal, null, JSON.stringify(bad));
+  }
+  const raw = JSON.parse(JSON.stringify(SV.pack(s))).state; raw.chal.week = '<img>';
+  assert.equal(SV.migrate(raw).chal.week, '');
+  const v7 = old(7).state; v7.chal = { id: 'jingnan', start: 0, until: 9 };   // v7 不可能有挑戰，遷移時清掉
+  assert.equal(SV.migrate(v7).chal, null);
 });
 
 test('讀取後存檔再讀取，內容不變；每個劇本打過三年仍可讀', async () => {

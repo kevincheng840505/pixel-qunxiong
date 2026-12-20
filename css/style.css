@@ -631,6 +631,44 @@ body.marching #panel { opacity: .75; }
 }
 .toast.news { border-left-color: var(--warn); }
 
+/* 每週挑戰 */
+.menu .btn.weekly { display: flex; flex-direction: column; align-items: center; line-height: 1.25; border-color: var(--acc); }
+.menu .btn.weekly small { font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--tx2); margin-top: 2px; }
+.chal-card { display: flex; gap: 12px; align-items: center; padding: 10px; text-align: left; line-height: 1.6; }
+.chal-card img { flex: none; border-radius: 6px; }
+.title-chip { display: inline-block; margin: 2px 4px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line2); color: var(--tx3); font-size: 13px; }
+.title-chip.on, .chal-card .title-chip { border-color: var(--warn); color: #ffd98a; background: rgba(214,160,60,.12); }
+.titles { display: flex; flex-wrap: wrap; gap: 2px; }
+.chal-chip { margin-left: 6px; padding: 2px 8px; min-height: 28px; border-radius: 12px; border: 1px solid var(--warn); background: rgba(214,160,60,.12); color: #ffd98a; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.chal-chip.on { background: var(--ok); border-color: var(--ok); color: #fff; }
+@media (pointer: coarse) { .chal-chip { min-height: 44px; padding: 2px 10px; } }
+@media (max-width: 520px) { .chal-chip { margin-left: 3px; padding: 2px 6px; } .chal-chip .lg { display: none; } }
+
+/* 分享戰報 */
+.report-img { display: block; width: 100%; max-width: 432px; height: auto; margin: 6px auto 10px; border-radius: 10px; border: 1px solid var(--line2); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.share-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 4px 0 8px; }
+.share-btns .btn { margin: 0; min-height: 44px; padding: 6px 4px; white-space: nowrap; }
+.share-text { width: 100%; box-sizing: border-box; resize: none; background: var(--bg1); color: var(--tx); border: 1px solid var(--line2); border-radius: 6px; padding: 8px; font: 13px/1.5 var(--font); user-select: text; -webkit-user-select: text; }
+.modal-box .foot .btn { min-height: 44px; }
+@media (max-width: 520px) { .share-btns { grid-template-columns: repeat(2, 1fr); } .report-img { max-width: 100%; } }
+
+/* 新手教學：標題提示與地圖上的步驟卡（沿用 #coach） */
+.tut-offer { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: -8px auto 14px; padding: 10px 12px; max-width: 360px; border-left: 3px solid var(--acc); }
+.tut-offer.hidden { display: none; }
+.tut-offer b { color: #fff; font-size: 16px; }
+.tut-offer span { color: var(--tx2); font-size: 13px; }
+.tut-btns { display: flex; gap: 6px; }
+.tut-btns .btn, #coach.tut .btn { min-height: 44px; min-width: 44px; }
+#coach.tut { width: min(380px, calc(100% - 110px)); }
+#coach.tut .ch .btn { margin: 0; font-size: 12px; }
+.tut-hint { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); color: var(--tx); line-height: 1.5; display: flex; gap: 6px; align-items: center; justify-content: space-between; }
+.tut-hint .btn { flex: none; margin: 0; }
+@media not all and (orientation: landscape) and (min-width: 700px) {
+  #coach.tut { width: auto; }
+  /* 手機：只顯示目前這一步，避免遮住地圖 */
+  #coach.tut .cs:not(.now) { display: none; }
+}
+
 /* 選目的地時：隱藏分頁與引導，提示列放在最上方 */
 body.picking #maptabs, body.picking #coach { display: none; }
 @media (max-width: 600px) {

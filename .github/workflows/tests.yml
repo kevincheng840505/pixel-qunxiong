@@ -21,5 +21,7 @@ jobs:
         run: node tests/save.mjs
       - name: 單挑
         run: node tests/duel.mjs
+      - name: 教學、挑戰與戰報
+        run: node tests/commercial.mjs
       - name: 無畫面模擬（2 局 × 36 個月）
         run: node tests/sim.mjs 2 36

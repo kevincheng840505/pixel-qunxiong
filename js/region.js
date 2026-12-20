@@ -21,6 +21,8 @@ export function zhouOfCity(c) {
   for (const n of CITIES) if (ZOF[n.name]) { const d = (n.x - c.x) ** 2 + (n.y - c.y) ** 2; if (d < bd) { bd = d; bz = ZOF[n.name]; } }
   return bz;
 }
+// 州內所有「城」（不含關卡、港口）：s 為遊戲狀態
+export const zhouCities = (s, z) => s.cities.filter(c => c.kind === 'city' && zhouOfCity(c) === z);
 // 邏輯座標所在的州（以最近據點劃分，邊界略加起伏）；海上回傳 null
 export function zhouAt(x, y) {
   if (x < 0 || y < 0 || x > MAP_W || y > MAP_H || isSea(x, y)) return null;
