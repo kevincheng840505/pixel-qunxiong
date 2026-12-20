@@ -22,6 +22,7 @@ import * as EL from './elite.js';
 import * as FC from './facility.js';
 import * as HE from './hero.js';
 import * as TU from './tutorial.js';
+import * as WK from './challenge.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
 
 let S = null;
@@ -114,10 +115,13 @@ $('screen-title').addEventListener('click', e => {
   if (a === 'help') openHelp();
   if (a === 'ach') openAch();
   if (a === 'tut') startTutorial();
+  if (a === 'weekly') openWeekly();
   if (a === 'tutskip') { TU.setTutStatus('dismissed'); renderTitleExtras(); toast('之後可在「玩法說明」重新開始新手教學'); }
 });
 // 標題畫面的附加區塊：第一次來的玩家才看得到教學提示
 function renderTitleExtras() {
+  const wc = WK.weeklyChallenge(), wb = $('btn-weekly');
+  if (wb) wb.innerHTML = `每週挑戰${WK.weekDone(wc.week) ? ' ✓' : ''}<small>${esc(wc.name)}</small>`;
   const el = $('tut-offer');
   if (!el) return;
   el.classList.toggle('hidden', !TU.shouldOfferTutorial());
@@ -257,6 +261,55 @@ $('coach').addEventListener('click', e => {
   if (e.target.closest('[data-coach=x]')) { coach.off = true; SV.store('pxqx.coach', 'done'); renderCoach(); }
 });
 
+// ---------- 每週挑戰 ----------
+function chalCard(c, s0) {
+  const sc = SC.scenarioById(c.scn), ruler = R.gen(s0, s0.factions[c.fid].ruler);
+  return `<div class="chal-card pixbox">${portraitImg(ruler, 56)}<div><b>${esc(c.name)}</b>
+    <div class="muted">劇本：${sc.year} 年・${esc(sc.title)}・君主 ${esc(ruler.name)}</div>
+    <div>期限 ${c.months} 個月・完成獲得稱號<span class="title-chip">${esc(c.title)}</span></div></div></div>`;
+}
+function openWeekly() {
+  const wc = WK.weeklyChallenge(), done = WK.weekDone(wc.week), titles = WK.earnedTitles();
+  const s0 = SC.newScenarioGame(wc.scn, wc.fid, 1);
+  openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>本週挑戰・${esc(wc.week)}</h3>
+    ${chalCard(wc, s0)}
+    <div class="note">${done ? '✓ 本週已完成挑戰！可以再挑戰一次刷新紀錄。' : '所有玩家本週拿到同一題、同一個開局。'}期限內達成目標即獲得稱號，結局時可分享戰報。每週一（台灣時間）換題。</div>
+    <div class="foot"><button class="btn red big" data-a="start">開始挑戰</button></div>
+    <div class="sec">我的稱號（${titles.length} / ${WK.CHALLENGES.length}）</div>
+    <div class="titles">${WK.CHALLENGES.map(c => { const got = titles.find(x => x.id === c.id); return `<span class="title-chip ${got ? 'on' : ''}" title="${esc(c.name)}">${got ? '' : '🔒 '}${esc(c.title)}</span>`; }).join('')}</div>`,
+  a => { if (a === 'start') { closeModal(); startChallengeGame(wc); } });
+}
+function startChallengeGame(wc) {
+  S = SC.newScenarioGame(wc.scn, wc.fid, WK.weekSeed(wc.week), { ...getOpt(), role: 'ruler' });
+  WK.startChallenge(S, wc, wc.week);
+  sel = R.citiesOf(S, S.player)[0].id;
+  startGame(true);
+  toast(`每週挑戰：${wc.name}`, 7000, 'news');
+}
+function openChalInfo() {
+  const ch = S.chal, c = ch && WK.chalById(ch.id); if (!c) return;
+  const state = ch.done ? '<b>✓ 已達成</b>' : ch.failed ? '<b>未能在期限內達成</b>' : `剩 <b>${WK.monthsLeft(S)}</b> 個月`;
+  openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>每週挑戰・${esc(ch.week)}</h3>
+    ${chalCard(c, S)}<div class="note">進度：${esc(WK.progressText(S, c))}<br>${state}</div>`);
+}
+// 每月結算、劇情後、終局時檢查；quiet 時（終局）只記錄不跳窗
+async function chalCheck(quiet) {
+  const r = WK.evalChallenge(S); if (!r) return;
+  const c = WK.chalById(S.chal.id);
+  if (r === 'done') {
+    const aw = WK.awardChallenge(c.id, S.chal.week);
+    R.log(S, `每週挑戰達成：${c.name}，獲得稱號「${c.title}」。`, 'good');
+    if (quiet) return;
+    AU.sfx('win');
+    await choose('挑戰達成！', `<p>${esc(c.name)}——達成！</p><div class="note">獲得稱號<span class="title-chip on">${esc(c.title)}</span>${aw.fresh ? '' : '（已擁有）'}</div>`, [{ label: '繼續遊戲', cls: 'red' }]);
+  } else {
+    R.log(S, `每週挑戰未達成：${c.name}。`, 'warn');
+    if (quiet) return;
+    await choose('挑戰未達成', `<p>期限已到，${esc(c.name)}沒有完成。</p><div class="note">進度：${esc(WK.progressText(S, c))}<br>這一局仍可繼續玩下去，下週還有新的挑戰。</div>`, [{ label: '繼續遊戲', cls: 'red' }]);
+  }
+  renderAll();
+}
+
 // ---------- 新手教學：190 年小勢力開局，逐步提示到拿下一個州 ----------
 let tut = null;
 async function startTutorial() {
@@ -314,7 +367,8 @@ function renderAll() {
 function renderTop() {
   const f = R.fac(S, S.player);
   $('tb-date').textContent = R.seasonName(S);
-  $('tb-fac').innerHTML = facTag(S.player) + (S.hero ? `<span class="hero-chip">${esc(HE.heroGen(S).name)}・${HE.heroRank(S).name}</span>` : `<span class="muted">${R.citiesOf(S, S.player).length} 據點</span>`);
+  $('tb-fac').innerHTML = facTag(S.player) + (S.hero ? `<span class="hero-chip">${esc(HE.heroGen(S).name)}・${HE.heroRank(S).name}</span>` : `<span class="muted">${R.citiesOf(S, S.player).length} 據點</span>`)
+    + (S.chal ? `<button class="chal-chip ${S.chal.done ? 'on' : ''}" data-chal="1" aria-label="每週挑戰進度">⚑<span class="lg"> </span>${S.chal.done ? '達成' : S.chal.failed ? '未達' : `<span class="lg">剩</span>${WK.monthsLeft(S)}<span class="lg">月</span>`}</button>` : '');
   tweenNum($('tb-gold'), f.gold);
   tweenNum($('tb-food'), f.food);
   $('tb-orders').textContent = `${S.orders}`;
@@ -1584,6 +1638,7 @@ $('bottombar').addEventListener('click', e => {
   if (a === 'story') openChronicle();
 });
 $('btn-menu').addEventListener('click', () => { if (!busy) openMenu(); });
+$('tb-fac').addEventListener('click', e => { if (e.target.closest('[data-chal]') && !busy) openChalInfo(); });
 
 async function endTurn() {
   if (pickMode) { pickMode = null; drawMap(); }
@@ -1626,6 +1681,7 @@ async function endTurn() {
   document.body.classList.remove('marching');
   if (!S.over) { R.endMonthEconomy(S); R.advanceMonth(S); AU.sfx('gong'); }
   renderAll();
+  await chalCheck(!!S.over);
   if (S.over) { busy = false; $('btn-end').disabled = false; gameOver(); return; }
   // 月報
   const news = [];
@@ -1639,6 +1695,7 @@ async function endTurn() {
   // 歷史劇情
   await runStory(ST.storyMonth(S));
   renderAll();
+  await chalCheck(!!S.over);
   if (S.over) { busy = false; $('btn-end').disabled = false; gameOver(); return; }
   // 事件
   const ev = R.rollEvent(S);
@@ -1828,6 +1885,7 @@ function gameOver() {
   const win = S.over === 'win';
   localStorage.removeItem('pxqx.auto');
   AU.music(null); AU.sfx(win ? 'win' : 'lose');
+  if (S.chal && WK.evalChallenge(S) === 'done') WK.awardChallenge(S.chal.id, S.chal.week);
   const fresh = AC.checkAch(S), rt = AC.rating(S);
   const tbl = `<div class="rating"><div class="grade g-${rt.grade}">${rt.grade}</div><table class="dtable">
     <tr><td>${win ? '統一用時' : '征戰年數'}</td><td>${rt.years} 年</td></tr><tr><td>最大版圖</td><td>${rt.maxCities} 個據點</td></tr><tr><td>麾下武將</td><td>${rt.gens} 人</td></tr>
@@ -2099,6 +2157,7 @@ function openHelp() {
     <h4>官職</h4><p>在武將詳情任免官職：<b>軍師</b>（計略與計策 +10%）、<b>將軍</b>（出陣攻擊 +8%）、<b>從事</b>（本人內政效果 +20%）、<b>侍中</b>（全勢力登用招降 +10%）。名額隨爵位增加，奉天子者將軍多一席。任官忠誠 +10，在任期間忠誠每季 +1。</p>
     <h4>天子詔令</h4><p>奉迎天子的勢力每 3 個月可下一道詔令（外交面板）：<b>請封爵位</b>（4 城封公、8 城封王）、<b>勅令罷兵</b>（命某勢力停戰一年）、<b>討伐詔書</b>（宣布朝敵一年：諸侯關係 -15、民心 -5，各方更願意攻打它）。</p>
     <h4>舌戰</h4><p>以謀略與德望交鋒的論辯，五合定勝負：<b>引經剋譬喻、譬喻剋詰問、詰問剋引經</b>。謀略高出 5 以上可看穿對方下一步。處置俘虜時可選「舌戰勸降」（辯勝必降、辯輸只好釋放）；外交中可遣使舌戰（辯勝關係 +20）。</p>
+    <h4>每週挑戰</h4><p>標題畫面的「每週挑戰」每週一（台灣時間）換一題，例如「用曹操在 24 個月內消滅袁紹」；所有玩家同一週拿到同一題、同一個開局。期限內達成即獲得稱號（記在這台裝置的瀏覽器中），進度顯示在上方的 ⚑。</p>
     <h4>成就與評價</h4><p>標題畫面的「成就」記錄跨局解鎖的成就；一局結束時依統一用時、版圖、武將與戰績給出 S～D 評價。</p>
     <h4>特殊兵種與陣形</h4><p>擁有發源城（如北海、平原的青州兵，下邳的陷陣營，許昌的虎豹騎，成都的元戎弩兵）或與異民族交好，即可在出陣時把一位武將的兵種換成<b>特殊兵種</b>（每支部隊限一隊、上限 6,000 人）。出陣時可選<b>陣形</b>：方圓（守）、魚鱗（攻）、鶴翼（包夾）、鋒矢（突進）、雁行（弓兵），主將謀略越高能用的越多。</p>
     <h4>異民族</h4><p>烏桓、鮮卑、羌、山越、南蠻分布在邊陲。關係差時會寇掠鄰近城池；在外交面板可<b>懷柔</b>（送金）、<b>征討</b>（接壤城需 12,000 兵以上，成功則三年不寇邊）、關係好時<b>借兵</b>，並可使用烏桓突騎、鮮卑騎、西涼鐵騎、山越兵、藤甲兵、無當飛軍等特殊兵種。</p>

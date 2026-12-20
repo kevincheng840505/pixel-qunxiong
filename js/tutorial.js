@@ -2,7 +2,7 @@
 // 進度只放在記憶體；「看過／略過」記在 localStorage（pq_tutorial_v1），不寫進遊戲存檔。不碰畫面。
 import * as R from './rules.js';
 import { newScenarioGame } from './scenario.js';
-import { zhouOfCity } from './region.js';
+import { zhouOfCity, zhouCities } from './region.js';
 import { cityId } from './data.js';
 
 export const TUT_KEY = 'pq_tutorial_v1';
@@ -32,8 +32,7 @@ export function shouldOfferTutorial() {
   try { return !OLD_KEYS.some(k => st.getItem(k)); } catch { return false; }
 }
 
-// 州內所有「城」（不含關卡、港口）
-export const zhouCities = (s, z) => s.cities.filter(c => c.kind === 'city' && zhouOfCity(c) === z);
+export { zhouCities };
 
 // 建立教學局：一般的 190 年開局，把目標城的守軍調弱，確保第一戰打得贏
 export function newTutorialGame(fid, seed, opt = {}) {

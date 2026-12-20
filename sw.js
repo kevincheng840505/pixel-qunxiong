@@ -11,6 +11,7 @@ const CORE = ['./', 'index.html', 'css/style.css', 'manifest.webmanifest', 'img/
   'js/balance.js',
   'js/battle.js',
   'js/battleui.js',
+  'js/challenge.js',
   'js/court.js',
   'js/data.js',
   'js/debate.js',
