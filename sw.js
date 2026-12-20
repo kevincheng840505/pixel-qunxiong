@@ -31,6 +31,7 @@ const CORE = ['./', 'index.html', 'css/style.css', 'manifest.webmanifest', 'img/
   'js/story.js',
   'js/tactics.js',
   'js/terrain.js',
+  'js/tutorial.js',
   'js/terramap.js',
   'js/ui.js',
 ];

@@ -21,6 +21,7 @@ import * as AC from './achieve.js';
 import * as EL from './elite.js';
 import * as FC from './facility.js';
 import * as HE from './hero.js';
+import * as TU from './tutorial.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
 
 let S = null;
@@ -99,6 +100,8 @@ export function initTitle() {
   cancelAnimationFrame(titleAnim);
   titleAnim = requestAnimationFrame(animTitle);
   $('btn-continue').disabled = !localStorage.getItem('pxqx.auto');
+  tut = null;
+  renderTitleExtras();
   show('screen-title');
   AU.music('title');
 }
@@ -110,7 +113,17 @@ $('screen-title').addEventListener('click', e => {
   if (a === 'load') openLoadMenu();
   if (a === 'help') openHelp();
   if (a === 'ach') openAch();
+  if (a === 'tut') startTutorial();
+  if (a === 'tutskip') { TU.setTutStatus('dismissed'); renderTitleExtras(); toast('之後可在「玩法說明」重新開始新手教學'); }
 });
+// 標題畫面的附加區塊：第一次來的玩家才看得到教學提示
+function renderTitleExtras() {
+  const el = $('tut-offer');
+  if (!el) return;
+  el.classList.toggle('hidden', !TU.shouldOfferTutorial());
+  el.innerHTML = `<b>第一次玩三國傳？</b><span>三分鐘新手教學：選一位君主、打一場仗、拿下一個州。</span>
+    <div class="tut-btns"><button class="btn red" data-act="tut">開始教學</button><button class="btn" data-act="tutskip">略過</button></div>`;
+}
 function openAch() {
   const got = AC.loadAch(), n = AC.ACH.filter(a => got[a.id]).length;
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>成就（${n} / ${AC.ACH.length}）</h3>
@@ -218,6 +231,8 @@ function startGame(intro) {
 let coach = null;
 function renderCoach() {
   const el = $('coach');
+  el.classList.remove('tut');
+  if (S && tut) { renderTut(el); return; }
   if (!S || !coach || coach.off) { el.classList.add('hidden'); return; }
   if (S.turn > coach.turn) { coach.off = true; SV.store('pxqx.coach', 'done'); el.classList.add('hidden'); return; }
   const mine = sel && R.city(S, sel).owner === S.player;
@@ -233,8 +248,62 @@ function renderCoach() {
   el.classList.remove('hidden');
 }
 $('coach').addEventListener('click', e => {
+  if (tut) {
+    if (e.target.closest('[data-coach=skip]')) { TU.setTutStatus('dismissed'); tut = null; renderCoach(); toast('已略過教學，這一局可以繼續玩下去；「玩法說明」裡可重新開始教學', 5000); }
+    const f = e.target.closest('[data-coach=focus]');
+    if (f) { const c = R.city(S, +f.dataset.c); flyTo(c.x, c.y, Math.max(V.z, zMin() * 2.2)); }
+    return;
+  }
   if (e.target.closest('[data-coach=x]')) { coach.off = true; SV.store('pxqx.coach', 'done'); renderCoach(); }
 });
+
+// ---------- 新手教學：190 年小勢力開局，逐步提示到拿下一個州 ----------
+let tut = null;
+async function startTutorial() {
+  if ($('screen-game').classList.contains('active') && S && !S.over) {
+    const k = await choose('開始新手教學？', '<p>目前這一局尚未存檔的進度會遺失（自動存檔保留到上個月）。</p>', [{ label: '開始教學', cls: 'red' }], { closable: true });
+    if (k !== 0) return;
+  }
+  const tmp = SC.newScenarioGame(TU.TUT_SCENARIO, TU.TUT_FACTIONS[0].fid, 1);
+  const k = await choose('新手教學・選擇君主', `<p>西元 190 年，天下大亂。選一位只有一座城的君主，跟著提示打下第一場勝仗。</p>
+    <div class="glist">${TU.TUT_FACTIONS.map(f => { const g = R.gen(tmp, tmp.factions[f.fid].ruler); return `<div class="grow">${portraitImg({ ...g, faction: f.fid })}<div><div class="nm">${esc(g.name)}</div><div class="muted">${esc(f.blurb)}</div></div></div>`; }).join('')}</div>
+    <p class="muted">隨時可按教學視窗的「略過」離開，這一局仍可繼續玩。</p>`,
+  TU.TUT_FACTIONS.map((f, i) => ({ label: R.gen(tmp, tmp.factions[f.fid].ruler).name, cls: i ? '' : 'red' })), { closable: true });
+  if (k < 0) return;
+  const r = TU.newTutorialGame(TU.TUT_FACTIONS[k].fid, undefined, getOpt());
+  S = r.s; sel = null;
+  startGame(true);
+  tut = r.tut; tut.finished = false;
+  coach.off = true;
+  renderAll();
+}
+function renderTut(el) {
+  const st = TU.tutorialSteps(S, tut, { sel });
+  if (st.done) {
+    el.innerHTML = `<div class="ch"><b>新手教學・完成！</b></div><div class="cs now"><i>✓</i><span>${esc(tut.zhou)}已在你手中</span></div>`;
+    el.classList.add('tut'); el.classList.remove('hidden');
+    if (!busy) finishTutorial();
+    return;
+  }
+  const cur = st.steps[st.cur];
+  el.innerHTML = `<div class="ch"><b>新手教學 ${st.cur}/${st.steps.length - 1}</b><button class="btn small" data-coach="skip">略過教學</button></div>
+    ${st.steps.map((x, i) => `<div class="cs ${x.done ? 'ok' : i === st.cur ? 'now' : ''}"><i>${x.done ? '✓' : i}</i><span>${esc(x.text)}</span></div>`).join('')}
+    <div class="tut-hint">${esc(cur.hint)}${cur.focus ? `<button class="btn small" data-coach="focus" data-c="${cur.focus}">查看位置</button>` : ''}</div>`;
+  el.classList.add('tut'); el.classList.remove('hidden');
+}
+function finishTutorial() {
+  if (!tut || tut.finished) return;
+  tut.finished = true;
+  TU.setTutStatus('done');
+  const t = tut, c = R.city(S, t.target);
+  AU.sfx('win');
+  choose('教學完成！', `<p>你攻下了<b>${esc(c.name)}</b>，${esc(t.zhou)}盡歸${esc(R.fac(S, S.player).name)}。這就是逐鹿天下的第一步！</p>
+    <div class="note">接下來：用「內政」累積錢糧兵力，「出陣」攻取更多城池，「外交」結盟或勸降。消滅所有勢力即可一統天下。<br>標題畫面還有<b>每週挑戰</b>，完成可獲得稱號。</div>`,
+  [{ label: '繼續這一局', cls: 'red' }, { label: '回到標題' }]).then(k => {
+    tut = null; renderCoach();
+    if (k === 1) initTitle();
+  });
+}
 
 // ---------- 主畫面 ----------
 function renderAll() {
@@ -1458,6 +1527,7 @@ async function battleHook(kind, plan, ctx) {
   { const p = node || AR.armyXY(S, ctx.a); addFx(p.x, p.y, kind); hist(S.turn).b++; }
   const def = kind === 'siege' ? node.owner : plan.defFaction;
   const side = atk === S.player ? 'A' : def === S.player ? 'D' : null;
+  if (tut && kind === 'siege' && side === 'A' && plan.to === tut.target) tut.ok.battle = true;
   if (!side || (S.hero && !HE.heroInBattle(S, kind, plan))) return T.autoBattle(S, T.createTactical(S, plan));
   // 鏡頭移到戰場
   if (node) { sel = node.id; selArmy = null; centerOn(node.x, node.y); }
@@ -1919,7 +1989,7 @@ function openQuota(slot, auto) {
 }
 
 function enterState(state, msg) {
-  S = state; sel = null; closeModal(); startGame(false); toast(msg);
+  S = state; sel = null; tut = null; closeModal(); startGame(false); toast(msg);
 }
 function loadSlot(slot) {
   const d = SV.readSlot(slot);
@@ -1990,6 +2060,7 @@ function openMenu() {
 
 function openHelp() {
   openModal(`<button class="btn small close-x" data-a="close">✕</button><div class="help"><h3>玩法說明</h3>
+    <div class="row"><button class="btn red" data-a="tut">${TU.tutStatus() === 'done' ? '重玩' : '開始'}新手教學（約三分鐘）</button></div>
     <p>扮演一方君主，經營城池、招攬武將、合縱連橫，消滅所有其他勢力即可統一天下。</p>
     <h4>地圖</h4><p>天下有 44 座<b>城池</b>、9 處<b>關卡</b>、10 座<b>港口</b>，以道路（虛線）和水路（藍點線）相連。拖曳移動地圖，滾輪或雙指縮放，右下角按鈕也可縮放。
     關卡位於險要處，城防高、不能開墾經商；港口之間可走水路，速度較快。</p>
@@ -2041,7 +2112,8 @@ function openHelp() {
     <h4>爵位與國號</h4><p>勢力有爵位：州牧、公（7 座城池）、王（12 座城池，或由劇情進位，每月軍令 +1）、皇帝（由劇情稱帝，軍令 +2）。曹操進位魏王、劉備稱帝、孫權稱帝等劇情會給勢力國號，名稱顯示為「魏・曹丕」。</p>
     <h4>外交與合縱聯軍</h4><p>贈禮提高關係，關係夠高可停戰、結盟。當某勢力佔有約 4 成城池，其他諸侯會組成<b>合縱聯軍</b>共同討伐。
     弱小時你也可以主動號召聯軍。</p>
-    <h4>存檔</h4><p>每月結束自動存檔，資料保存在瀏覽器中。</p></div>`);
+    <h4>存檔</h4><p>每月結束自動存檔，資料保存在瀏覽器中。</p></div>`,
+  a => { if (a === 'tut') { closeModal(); startTutorial(); } });
 }
 
 // 測試用：網址加上 ?debug 時開放內部狀態
