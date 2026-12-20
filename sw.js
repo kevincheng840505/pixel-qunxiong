@@ -26,6 +26,7 @@ const CORE = ['./', 'index.html', 'css/style.css', 'manifest.webmanifest', 'img/
   'js/portrait.js',
   'js/portraitlist.js',
   'js/region.js',
+  'js/report.js',
   'js/rules.js',
   'js/save.js',
   'js/scenario.js',

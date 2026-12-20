@@ -23,6 +23,7 @@ import * as FC from './facility.js';
 import * as HE from './hero.js';
 import * as TU from './tutorial.js';
 import * as WK from './challenge.js';
+import * as RP from './report.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
 
 let S = null;
@@ -301,7 +302,8 @@ async function chalCheck(quiet) {
     R.log(S, `每週挑戰達成：${c.name}，獲得稱號「${c.title}」。`, 'good');
     if (quiet) return;
     AU.sfx('win');
-    await choose('挑戰達成！', `<p>${esc(c.name)}——達成！</p><div class="note">獲得稱號<span class="title-chip on">${esc(c.title)}</span>${aw.fresh ? '' : '（已擁有）'}</div>`, [{ label: '繼續遊戲', cls: 'red' }]);
+    const k = await choose('挑戰達成！', `<p>${esc(c.name)}——達成！</p><div class="note">獲得稱號<span class="title-chip on">${esc(c.title)}</span>${aw.fresh ? '' : '（已擁有）'}</div>`, [{ label: '分享戰報', cls: 'red' }, { label: '繼續遊戲' }]);
+    if (k === 0) await openReport('chal');
   } else {
     R.log(S, `每週挑戰未達成：${c.name}。`, 'warn');
     if (quiet) return;
@@ -1893,7 +1895,84 @@ function gameOver() {
     ${fresh.length ? `<div class="note">🏆 本局新成就：${fresh.map(a => a.name).join('、')}</div>` : ''}`;
   choose(win ? '天下一統！' : S.hero ? '壯志未酬' : '勢力覆滅', (win
     ? `<p>${R.seasonName(S)}，${esc(R.fac(S, S.player).name)}平定群雄，一統天下！</p>`
-    : S.hero ? `<p>${R.seasonName(S)}，${esc(HE.heroGen(S).name)}的征途到此為止……</p>` : `<p>${R.seasonName(S)}，你的勢力失去了最後一座城池……</p>`) + tbl, [{ label: '回到標題', cls: 'red' }]).then(() => initTitle());
+    : S.hero ? `<p>${R.seasonName(S)}，${esc(HE.heroGen(S).name)}的征途到此為止……</p>` : `<p>${R.seasonName(S)}，你的勢力失去了最後一座城池……</p>`) + tbl,
+  [{ label: '分享戰報', cls: 'red' }, { label: '回到標題' }]).then(async k => {
+    if (k === 0) await openReport(win ? 'win' : 'lose', { over: true });
+    initTitle();
+  });
+}
+
+// ---------- 分享戰報 ----------
+// 圖卡畫在 canvas 上，可下載 PNG；文字可複製、用系統分享（navigator.share）或開 Threads 發文
+const loadImg = src => new Promise(res => {
+  if (!src) { res(null); return; }
+  const im = new Image(); const to = setTimeout(() => res(null), 4000);
+  im.onload = () => { clearTimeout(to); res(im); }; im.onerror = () => { clearTimeout(to); res(null); };
+  im.src = src;
+});
+async function copyText(text) {
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch { /* 改用舊方法 */ }
+  try {
+    const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy'); ta.remove(); return ok;
+  } catch { return false; }
+}
+// outcome：win／lose／settle／chal；回傳 Promise，關閉戰報時 resolve('close'|'end')
+async function openReport(outcome, { over = false } = {}) {
+  const d = RP.reportData(S, outcome, { title: (WK.earnedTitles()[0] || {}).title || '' });
+  const text = RP.shareText(d), textNoUrl = RP.shareText(d, false);
+  const cv = document.createElement('canvas'); cv.width = RP.CARD_W; cv.height = RP.CARD_H;
+  const pf = g => A.portrait(g, S.player);
+  const [ruler, ...top] = await Promise.all([d.rulerId ? loadImg(pf(R.gen(S, d.hero ? S.hero.gid : d.rulerId))) : null, ...d.top.map(g => loadImg(pf(R.gen(S, g.id))))]);
+  try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch { /* 字型 */ }
+  RP.drawReport(cv.getContext('2d'), d, { ruler, top });
+  const png = cv.toDataURL('image/png');
+  const blob = await new Promise(r => { try { cv.toBlob(b => r(b), 'image/png'); } catch { r(null); } });
+  const fname = RP.reportFileName(d);
+  return new Promise(resolve => {
+    const done = v => { closeModal(); resolve(v); };
+    openModal(`${over ? '' : '<button class="btn small close-x" data-a="close">✕</button>'}<h3>戰報・${esc(d.outcomeText)}</h3>
+      <img class="report-img" src="${png}" alt="戰報圖卡：${esc(d.faction)} ${esc(d.outcomeText)}">
+      <div class="share-btns">
+        <button class="btn red" data-a="share">分享</button>
+        <button class="btn" data-a="dl">下載圖片</button>
+        <button class="btn" data-a="copy">複製文字</button>
+        <button class="btn" data-a="threads">發到 Threads</button>
+      </div>
+      <textarea class="share-text" readonly rows="6" aria-label="分享文字">${esc(text)}</textarea>
+      <div class="muted">手機也可以長按圖卡儲存。發到 Threads 會先複製文字，圖片請另外附上。</div>
+      <div class="foot">${over ? '<button class="btn red" data-a="end">回到標題</button>'
+        : outcome === 'settle' ? '<button class="btn red" data-a="back">繼續遊戲</button><button class="btn danger" data-a="end">結束本局</button>' : '<button class="btn red" data-a="back">繼續遊戲</button>'}</div>`,
+    async a => {
+      if (a === 'back') done('close');
+      if (a === 'end') {
+        if (!over) { const k = await choose('結束本局？', '<p>回到標題畫面。自動存檔保留到上個月，之後仍可「繼續遊戲」。</p>', [{ label: '結束本局', cls: 'danger' }], { closable: true }); if (k !== 0) { resolve('close'); return; } initTitle(); }
+        done('end');
+      }
+      if (a === 'dl') {
+        const href = blob ? URL.createObjectURL(blob) : png;
+        const el = document.createElement('a'); el.href = href; el.download = fname;
+        document.body.appendChild(el); el.click(); el.remove();
+        if (blob) setTimeout(() => URL.revokeObjectURL(href), 10000);
+        toast('已下載戰報圖片');
+      }
+      if (a === 'copy') toast(await copyText(text) ? '已複製戰報文字（含遊戲網址）' : '無法自動複製，請長按下方文字複製', 4000);
+      if (a === 'threads') {
+        // 先開視窗（避免被擋），再複製文字
+        window.open(`https://www.threads.net/intent/post?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+        if (await copyText(text)) toast('已複製戰報文字；在 Threads 可再附上下載的圖卡', 4000);
+      }
+      if (a === 'share') {
+        try {
+          const file = blob && typeof File === 'function' ? new File([blob], fname, { type: 'image/png' }) : null;
+          if (file && navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: '三國傳戰報', text }); return; }
+          if (navigator.share) { await navigator.share({ title: '三國傳戰報', text: textNoUrl, url: RP.GAME_URL }); return; }
+        } catch (e) { if (e && e.name === 'AbortError') return; }
+        toast(await copyText(text) ? '這個瀏覽器不支援系統分享，已改為複製文字' : '無法分享，請長按下方文字複製', 4500);
+      }
+    });
+  });
 }
 
 // ---------- 武將一覽 ----------
@@ -2101,10 +2180,12 @@ function openMenu() {
     <div class="sec">備份</div><div class="row"><button class="btn" data-a="export">匯出備份</button><button class="btn" data-a="import">匯入備份</button><span>JSON 檔，可換裝置或瀏覽器續玩</span></div>
     <div class="sec">聲音</div>
     <div class="row vol"><label>音效</label><input type="range" id="vol-sfx" min="0" max="100" value="${Math.round(AU.volume('sfx') * 100)}"><label>配樂</label><input type="range" id="vol-bgm" min="0" max="100" value="${Math.round(AU.volume('bgm') * 100)}"></div>
+    <div class="sec">戰報</div><div class="row"><button class="btn" data-a="report">結算戰報</button><span>整理目前戰況成圖卡，可下載、分享到 Threads</span></div>
     <div class="sec">其他</div><div class="row"><button class="btn" data-a="loadm">讀取存檔</button><button class="btn" data-a="help">玩法說明</button><button class="btn danger" data-a="title">回到標題</button></div>`,
   (a, el) => {
     if (a === 'save' && saveSlot(el.dataset.s)) openMenu();
     if (a === 'loadm') openLoadMenu();
+    if (a === 'report') { closeModal(); openReport('settle'); }
     if (a === 'export') exportSave(SV.pack(S));
     if (a === 'import') importSave();
     if (a === 'help') openHelp();
@@ -2158,6 +2239,7 @@ function openHelp() {
     <h4>天子詔令</h4><p>奉迎天子的勢力每 3 個月可下一道詔令（外交面板）：<b>請封爵位</b>（4 城封公、8 城封王）、<b>勅令罷兵</b>（命某勢力停戰一年）、<b>討伐詔書</b>（宣布朝敵一年：諸侯關係 -15、民心 -5，各方更願意攻打它）。</p>
     <h4>舌戰</h4><p>以謀略與德望交鋒的論辯，五合定勝負：<b>引經剋譬喻、譬喻剋詰問、詰問剋引經</b>。謀略高出 5 以上可看穿對方下一步。處置俘虜時可選「舌戰勸降」（辯勝必降、辯輸只好釋放）；外交中可遣使舌戰（辯勝關係 +20）。</p>
     <h4>每週挑戰</h4><p>標題畫面的「每週挑戰」每週一（台灣時間）換一題，例如「用曹操在 24 個月內消滅袁紹」；所有玩家同一週拿到同一題、同一個開局。期限內達成即獲得稱號（記在這台裝置的瀏覽器中），進度顯示在上方的 ⚑。</p>
+    <h4>分享戰報</h4><p>一統天下、勢力覆滅或每週挑戰達成時，可產生戰報圖卡（勢力、君主、歷時、城池、名將、評價與稱號）。也可隨時在選單按「結算戰報」。圖卡可下載成 PNG，文字可複製或用手機的系統分享；「發到 Threads」會開啟 Threads 發文並複製文字。</p>
     <h4>成就與評價</h4><p>標題畫面的「成就」記錄跨局解鎖的成就；一局結束時依統一用時、版圖、武將與戰績給出 S～D 評價。</p>
     <h4>特殊兵種與陣形</h4><p>擁有發源城（如北海、平原的青州兵，下邳的陷陣營，許昌的虎豹騎，成都的元戎弩兵）或與異民族交好，即可在出陣時把一位武將的兵種換成<b>特殊兵種</b>（每支部隊限一隊、上限 6,000 人）。出陣時可選<b>陣形</b>：方圓（守）、魚鱗（攻）、鶴翼（包夾）、鋒矢（突進）、雁行（弓兵），主將謀略越高能用的越多。</p>
     <h4>異民族</h4><p>烏桓、鮮卑、羌、山越、南蠻分布在邊陲。關係差時會寇掠鄰近城池；在外交面板可<b>懷柔</b>（送金）、<b>征討</b>（接壤城需 12,000 兵以上，成功則三年不寇邊）、關係好時<b>借兵</b>，並可使用烏桓突騎、鮮卑騎、西涼鐵騎、山越兵、藤甲兵、無當飛軍等特殊兵種。</p>

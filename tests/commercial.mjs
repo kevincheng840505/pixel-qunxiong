@@ -10,6 +10,8 @@ import * as CH from '../js/challenge.js';
 import * as SV from '../js/save.js';
 import { newScenarioGame, scenarioFactions, scenarioById } from '../js/scenario.js';
 import { ZHOU, zhouCities } from '../js/region.js';
+import * as RP from '../js/report.js';
+import * as HE from '../js/hero.js';
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -194,6 +196,70 @@ test('挑戰：實際推進到期限，每月檢查不出錯，存讀檔後挑�
   assert.ok(res === 'fail' || res === 'done' || s.over, '期限內一定有結果');
   if (process.env.VERBOSE) console.log('   ', res, s.turn - s.chal.start, '個月', CH.progressText(s, c));
   if (res === 'fail') assert.ok(s.turn >= s.chal.until || !R.fac(s, s.player).alive);
+});
+
+// ---------- 分享戰報 ----------
+// 記錄呼叫的假 2D context：確認畫圖程式在沒有畫像時也不會出錯，並收集畫出的文字
+function mockCtx() {
+  const texts = [];
+  const grad = { addColorStop() {} };
+  const ctx = new Proxy({ texts, measureText: s => ({ width: String(s).length * 30 }), fillText: (s) => texts.push(String(s)), createLinearGradient: () => grad, createRadialGradient: () => grad }, {
+    get: (o, k) => (k in o ? o[k] : () => {}), set: (o, k, v) => { o[k] = v; return true; },
+  });
+  return ctx;
+}
+test('戰報：統一、滅亡、結算都有勢力、君主、歷時、城池、名將、結局', async () => {
+  const s = newScenarioGame('200', 'cao', 7);
+  for (let i = 0; i < 14; i++) { await month(s); if (s.over) break; }
+  const d = RP.reportData(s, 'settle');
+  assert.equal(d.outcomeText, '階段結算');
+  assert.equal(d.faction, R.fac(s, 'cao').name); assert.equal(d.ruler, '曹操');
+  assert.equal(d.start, '200 年 2 月'); assert.equal(d.end, R.seasonName(s));
+  assert.equal(d.months, (s.year * 12 + s.month) - (200 * 12 + 1));
+  assert.equal(d.cities, R.citiesOf(s, 'cao').length);
+  assert.equal(d.top.length, 3);
+  const gens = R.gensOf(s, 'cao');
+  assert.ok(d.top.every((g, i) => i === 0 || (gens.find(x => x.id === d.top[i - 1].id).exp || 0) >= (gens.find(x => x.id === g.id).exp || 0)), '名將依功績排序');
+  assert.ok(['S', 'A', 'B', 'C', 'D'].includes(d.grade) && Number.isFinite(d.score));
+  s.over = 'win'; assert.equal(RP.reportData(s, 'win').outcomeText, '天下一統');
+  s.over = 'lose'; assert.equal(RP.reportData(s, 'lose').outcomeText, '勢力覆滅');
+  assert.equal(RP.durationText(5), '5 個月'); assert.equal(RP.durationText(24), '2 年'); assert.equal(RP.durationText(27), '2 年 3 個月');
+  // 滅亡後麾下沒有武將也能出戰報
+  const z = newScenarioGame('190', 'liu', 2);
+  for (const g of R.gensOf(z, 'liu')) { g.status = 'dead'; } for (const c of R.citiesOf(z, 'liu')) c.owner = null; z.factions.liu.alive = false; z.over = 'lose';
+  const dz = RP.reportData(z, 'lose');
+  assert.equal(dz.top.length, 0); assert.equal(dz.cities, 0); assert.equal(dz.ruler, '劉備');
+  const ctx = mockCtx(); RP.drawReport(ctx, dz, {}); assert.ok(ctx.texts.includes('勢力覆滅'));
+});
+
+test('戰報：分享文字為繁體中文，含結局、勢力、年月、城池、名將、挑戰稱號與遊戲網址', () => {
+  fakeStorage();
+  const s = newScenarioGame('207', 'liu', 3);
+  const c = CH.chalById('jingnan');
+  CH.startChallenge(s, c, '2026-W51');
+  for (const x of s.cities) if (c.goal.cities.includes(x.name)) x.owner = 'liu';
+  s.turn += 5; s.month = (s.month + 5) % 12;
+  assert.equal(CH.evalChallenge(s), 'done');
+  const d = RP.reportData(s, 'chal');
+  const txt = RP.shareText(d);
+  for (const part of ['三國傳', '挑戰達成', '劉備', '207 年', '三顧茅廬', '歷時 5 個月', `${d.cities} 座城池`, d.top[0].name, '荊南之主', c.name, RP.GAME_URL]) assert.ok(txt.includes(part), `分享文字缺「${part}」\n${txt}`);
+  assert.equal(RP.GAME_URL, 'https://kevincheng840505.github.io/pixel-qunxiong/');
+  assert.ok(!RP.shareText(d, false).includes(RP.GAME_URL), 'navigator.share 另外傳網址，文字裡不重複');
+  assert.ok(txt.length < 500, 'Threads 單篇 500 字以內');
+  assert.ok(!/[们这个来时对说]/.test(txt), '不混入簡體字');
+  assert.ok(/^三國傳戰報-.+\.png$/.test(RP.reportFileName(d)) && !/[\s/:*?"<>|]/.test(RP.reportFileName(d)));
+  const ctx = mockCtx(); RP.drawReport(ctx, d, { ruler: null, top: [] });
+  for (const part of ['挑戰達成', '劉備', d.top[0].name]) assert.ok(ctx.texts.some(x => x.includes(part)), `圖卡缺「${part}」`);
+  assert.ok(ctx.texts.some(x => x.includes('荊南之主')));
+  assert.ok(ctx.texts.some(x => x.includes('kevincheng840505.github.io/pixel-qunxiong')));
+  // 沒有挑戰時顯示目前稱號；武將扮演顯示主角
+  const s2 = newScenarioGame('200', 'cao', 3);
+  assert.ok(RP.shareText(RP.reportData(s2, 'settle', { title: '官渡奇勝' })).includes('稱號：官渡奇勝'));
+  const gid = R.gensOf(s2, 'cao').find(g => g.id !== s2.factions.cao.ruler).id;
+  HE.startHero(s2, gid);
+  const dh = RP.reportData(s2, 'lose');
+  assert.equal(dh.outcomeText, '壯志未酬'); assert.ok(RP.shareText(dh).includes(R.gen(s2, gid).name));
+  delete globalThis.localStorage;
 });
 
 let bad = 0;

@@ -644,6 +644,14 @@ body.marching #panel { opacity: .75; }
 @media (pointer: coarse) { .chal-chip { min-height: 44px; padding: 2px 10px; } }
 @media (max-width: 520px) { .chal-chip { margin-left: 3px; padding: 2px 6px; } .chal-chip .lg { display: none; } }
 
+/* 分享戰報 */
+.report-img { display: block; width: 100%; max-width: 432px; height: auto; margin: 6px auto 10px; border-radius: 10px; border: 1px solid var(--line2); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.share-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 4px 0 8px; }
+.share-btns .btn { margin: 0; min-height: 44px; padding: 6px 4px; white-space: nowrap; }
+.share-text { width: 100%; box-sizing: border-box; resize: none; background: var(--bg1); color: var(--tx); border: 1px solid var(--line2); border-radius: 6px; padding: 8px; font: 13px/1.5 var(--font); user-select: text; -webkit-user-select: text; }
+.modal-box .foot .btn { min-height: 44px; }
+@media (max-width: 520px) { .share-btns { grid-template-columns: repeat(2, 1fr); } .report-img { max-width: 100%; } }
+
 /* 新手教學：標題提示與地圖上的步驟卡（沿用 #coach） */
 .tut-offer { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: -8px auto 14px; padding: 10px 12px; max-width: 360px; border-left: 3px solid var(--acc); }
 .tut-offer.hidden { display: none; }
