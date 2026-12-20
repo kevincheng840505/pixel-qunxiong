@@ -33,6 +33,9 @@ test('教學：只對第一次來的玩家提示；略過或完成後不再提�
   fakeStorage();
   assert.equal(TU.shouldOfferTutorial(), true);
   for (const k of ['pxqx.auto', 'pxqx.2', 'pxqx.ach', 'pxqx.coach']) { fakeStorage({ [k]: '1' }); assert.equal(TU.shouldOfferTutorial(), false, `有 ${k} 的老玩家`); }
+  fakeStorage({ 'pxqx.auto': '1' }); TU.setTutStatus('started');
+  assert.equal(TU.shouldOfferTutorial(), true, '開始過但中途離開（已有自動存檔）仍提示');
+  TU.setTutStatus('done'); assert.equal(TU.shouldOfferTutorial(), false);
   const m = fakeStorage();
   TU.setTutStatus('dismissed');
   assert.equal(TU.tutStatus(), 'dismissed'); assert.equal(TU.shouldOfferTutorial(), false);

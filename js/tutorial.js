@@ -26,9 +26,12 @@ export function setTutStatus(status) {
   try { ls()?.setItem(TUT_KEY, JSON.stringify({ status, at: Date.now() })); } catch { /* 空間不足就算了 */ }
 }
 // 標題畫面要不要主動跳出教學提示
+// 開始過但沒完成（started）也繼續提示，直到完成（done）或按略過（dismissed）
 export function shouldOfferTutorial() {
   const st = ls(); if (!st) return false;
-  if (tutStatus()) return false;
+  const v = tutStatus();
+  if (v === 'started') return true;
+  if (v) return false;
   try { return !OLD_KEYS.some(k => st.getItem(k)); } catch { return false; }
 }
 

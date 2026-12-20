@@ -126,7 +126,7 @@ function renderTitleExtras() {
   const el = $('tut-offer');
   if (!el) return;
   el.classList.toggle('hidden', !TU.shouldOfferTutorial());
-  el.innerHTML = `<b>第一次玩三國傳？</b><span>三分鐘新手教學：選一位君主、打一場仗、拿下一個州。</span>
+  el.innerHTML = `<b>${TU.tutStatus() === 'started' ? '教學還沒完成' : '第一次玩三國傳？'}</b><span>三分鐘新手教學：選一位君主、打一場仗、拿下一個州。</span>
     <div class="tut-btns"><button class="btn red" data-act="tut">開始教學</button><button class="btn" data-act="tutskip">略過</button></div>`;
 }
 function openAch() {
@@ -325,6 +325,7 @@ async function startTutorial() {
     <p class="muted">隨時可按教學視窗的「略過」離開，這一局仍可繼續玩。</p>`,
   TU.TUT_FACTIONS.map((f, i) => ({ label: R.gen(tmp, tmp.factions[f.fid].ruler).name, cls: i ? '' : 'red' })), { closable: true });
   if (k < 0) return;
+  if (TU.tutStatus() !== 'done') TU.setTutStatus('started');   // 中途離開，下次回標題仍提示
   const r = TU.newTutorialGame(TU.TUT_FACTIONS[k].fid, undefined, getOpt());
   S = r.s; sel = null;
   startGame(true);
@@ -2238,7 +2239,7 @@ function openHelp() {
     <h4>官職</h4><p>在武將詳情任免官職：<b>軍師</b>（計略與計策 +10%）、<b>將軍</b>（出陣攻擊 +8%）、<b>從事</b>（本人內政效果 +20%）、<b>侍中</b>（全勢力登用招降 +10%）。名額隨爵位增加，奉天子者將軍多一席。任官忠誠 +10，在任期間忠誠每季 +1。</p>
     <h4>天子詔令</h4><p>奉迎天子的勢力每 3 個月可下一道詔令（外交面板）：<b>請封爵位</b>（4 城封公、8 城封王）、<b>勅令罷兵</b>（命某勢力停戰一年）、<b>討伐詔書</b>（宣布朝敵一年：諸侯關係 -15、民心 -5，各方更願意攻打它）。</p>
     <h4>舌戰</h4><p>以謀略與德望交鋒的論辯，五合定勝負：<b>引經剋譬喻、譬喻剋詰問、詰問剋引經</b>。謀略高出 5 以上可看穿對方下一步。處置俘虜時可選「舌戰勸降」（辯勝必降、辯輸只好釋放）；外交中可遣使舌戰（辯勝關係 +20）。</p>
-    <h4>每週挑戰</h4><p>標題畫面的「每週挑戰」每週一（台灣時間）換一題，例如「用曹操在 24 個月內消滅袁紹」；所有玩家同一週拿到同一題、同一個開局。期限內達成即獲得稱號（記在這台裝置的瀏覽器中），進度顯示在上方的 ⚑。</p>
+    <h4>每週挑戰</h4><p>標題畫面的「每週挑戰」每週一（台灣時間）換一題，例如「用曹操在 36 個月內攻下鄴城、消滅袁紹」；所有玩家同一週拿到同一題、同一個開局。期限內達成即獲得稱號（記在這台裝置的瀏覽器中），進度顯示在上方的 ⚑。</p>
     <h4>分享戰報</h4><p>一統天下、勢力覆滅或每週挑戰達成時，可產生戰報圖卡（勢力、君主、歷時、城池、名將、評價與稱號）。也可隨時在選單按「結算戰報」。圖卡可下載成 PNG，文字可複製或用手機的系統分享；「發到 Threads」會開啟 Threads 發文並複製文字。</p>
     <h4>成就與評價</h4><p>標題畫面的「成就」記錄跨局解鎖的成就；一局結束時依統一用時、版圖、武將與戰績給出 S～D 評價。</p>
     <h4>特殊兵種與陣形</h4><p>擁有發源城（如北海、平原的青州兵，下邳的陷陣營，許昌的虎豹騎，成都的元戎弩兵）或與異民族交好，即可在出陣時把一位武將的兵種換成<b>特殊兵種</b>（每支部隊限一隊、上限 6,000 人）。出陣時可選<b>陣形</b>：方圓（守）、魚鱗（攻）、鶴翼（包夾）、鋒矢（突進）、雁行（弓兵），主將謀略越高能用的越多。</p>
