@@ -324,7 +324,8 @@ async function startDuel(u) {
     floatAt(foe.q, foe.r, '怯戰', 'fail');
     afterAction(u); return;
   }
-  await cutin({ unit: u, foe, title: '單挑', sub: '陣前一決勝負', kind: 'duel', ms: 1200 });
+  V.anim = true; // 過場期間鎖住操作，避免同一回合再下指令或重複叫陣
+  try { await cutin({ unit: u, foe, title: '單挑', sub: '陣前一決勝負', kind: 'duel', ms: 1200 }); } finally { V.anim = false; }
   await playDuel(u, foe);
   afterAction(u);
 }
