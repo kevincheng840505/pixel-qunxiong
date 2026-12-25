@@ -40,7 +40,7 @@ export { zhouCities };
 // 建立教學局：一般的 190 年開局，把目標城的守軍調弱，確保第一戰打得贏
 export function newTutorialGame(fid, seed, opt = {}) {
   const def = TUT_FACTIONS.find(x => x.fid === fid) || TUT_FACTIONS[0];
-  const s = newScenarioGame(TUT_SCENARIO, def.fid, seed, { ...opt, role: 'ruler' });
+  const s = newScenarioGame(TUT_SCENARIO, def.fid, seed, { ...opt, role: 'ruler', diff: 'easy' });
   const home = R.city(s, cityId(def.home)), tgt = R.city(s, cityId(def.target));
   tgt.troops = Math.min(tgt.troops, def.troops); tgt.wall = Math.min(tgt.wall, def.wall);
   home.troops = Math.max(home.troops, HOME_TROOPS);

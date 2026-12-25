@@ -13,6 +13,8 @@ import { routeOf } from './terrain.js';
 import { aiIntrigue, aiSubmit, aiRewards } from './intrigue.js';
 import { aiOffices, aiEdicts, outlawed } from './court.js';
 import { aiElite, aiForm, aiTribes } from './elite.js';
+import { diffOf } from './difficulty.js';
+import { histPlan, histAttack } from './history.js';
 
 const THRESH = { 擴張: 0.95, 穩健: 1.15, 投機: 1.0, 守成: 1.4 };
 
@@ -55,7 +57,8 @@ export function planTurn(s, fid) {
   // （已有聯軍討伐它時不重複加成）
   const dom = dominant(s), anti = !!dom && dom !== fid && !(s.coalition && s.coalition.target === dom) && bordering(s, fid, dom);
 
-  // 1) 出征
+  // 1) 出征（演義模式下依史實方針調整目標）
+  const hp = histPlan(s, fid);
   const cand = [];
   for (const c of myCities) {
     const gens = gensIn(s, c.id, fid).filter(g => !g.acted);
@@ -72,10 +75,13 @@ export function planTurn(s, fid) {
       if (anti && t.owner === dom) need *= DOM.needMul;
       if (outlawed(s, t.owner)) need *= 0.85;
       if (!t.owner) need *= 1.1;
-      if (t.owner === s.player) { if (s.turn < 6) continue; if (!(anti && dom === s.player)) need *= 1.15; }
+      if (t.owner === s.player) { const d = diffOf(s); if (s.turn < d.grace) continue; if (!(anti && dom === s.player)) need *= 1.15; need *= d.thresh; }
       if (s.season === 3) need *= 1.2;
+      const hx = histAttack(s, fid, hp, myCities.length, t);
+      if (!hx) continue;
+      need *= hx.need;
       const avail = c.troops * (frontline(s, fid, c) && threat(s, fid, c) > c.troops * 0.5 ? 0.6 : 0.8);
-      if (avail > need) cand.push({ c, t, avail, score: avail / need + (t.owner ? 0 : 0.1) + (t.size === '大' ? 0.2 : 0) - rt.days / 60 + rand(s) * 0.3 + (anti ? antiBonus(s, fid, dom, t) : 0) });
+      if (avail > need) cand.push({ c, t, avail, score: avail / need + (t.owner ? 0 : 0.1) + (t.size === '大' ? 0.2 : 0) - rt.days / 60 + rand(s) * 0.3 + (anti ? antiBonus(s, fid, dom, t) : 0) + hx.score });
     }
   }
   cand.sort((a, b) => b.score - a.score);

@@ -6,6 +6,8 @@ import { officeTick, hasOffice } from './court.js';
 import { tribeTick } from './elite.js';
 import { BLD, bl, canBuild } from './facility.js';
 import { heroTick, HERO_RANKS } from './hero.js';
+import { diffOf, DIFF } from './difficulty.js';
+import { histTick, histKeep } from './history.js';
 
 // ---------- 隨機數（可重現） ----------
 export function rand(state) {
@@ -42,7 +44,7 @@ export function newGame(playerFaction, seed = Date.now() >>> 0, opt = {}) {
     player: playerFaction, orders: 0, log: [], over: null,
     factions: {}, cities: [], generals: [],
     coalition: { target: 'dong', untilTurn: 24, name: '討董聯軍' },
-    opt: { story: opt.story || 'yanyi', life: opt.life || 'hist' },
+    opt: { story: opt.story || 'yanyi', life: opt.life || 'hist', diff: DIFF[opt.diff] ? opt.diff : 'normal' },
     emperor: 'dong',
     story: { done: {}, flags: {}, rec: [] },
     chal: null,   // 每週挑戰（challenge.js）
@@ -107,7 +109,9 @@ export function calcOrders(s, fid, lord = false) {
   const ruler = gen(s, f.ruler);
   const rk = fac(s, fid).rank || 0;
   const n = cityCount(s, fid);
-  return Math.min(ORDERS.max, ORDERS.base + Math.floor((ruler ? ruler.cha : 50) / ORDERS.chaPer) + ORDERS.citySteps.filter(x => n >= x).length + (s.emperor === fid ? 1 : 0) + (rk >= 2 ? 1 : 0) + (rk >= 3 ? 1 : 0));
+  const base = Math.min(ORDERS.max, ORDERS.base + Math.floor((ruler ? ruler.cha : 50) / ORDERS.chaPer) + ORDERS.citySteps.filter(x => n >= x).length + (s.emperor === fid ? 1 : 0) + (rk >= 2 ? 1 : 0) + (rk >= 3 ? 1 : 0));
+  // 難度只調整玩家親自下令時的軍令
+  return fid === s.player && !lord ? Math.max(1, base + diffOf(s).orders) : base;
 }
 
 export function atPeace(s, a, b) {
@@ -475,7 +479,9 @@ export function checkElimination(s, fid, by) {
   if (citiesOf(s, fid).length) {
     // 君主被俘則由他人繼位
     const r = gen(s, f.ruler);
-    if (r.status !== 'active') succession(s, fid);
+    // 演義模式下被電腦俘虜的史實君主稍後會被放回（aiHandleCaptives），先不改立新君
+    const hold = r.status === 'captive' && r.captor && r.captor !== s.player && histKeep(s, fid);
+    if (r.status !== 'active' && !hold) succession(s, fid);
     else if (!r.army && city(s, r.city).owner !== fid) r.city = citiesOf(s, fid)[0].id;
     return;
   }
@@ -569,6 +575,10 @@ export function killGen(s, g, why) {
 }
 
 // 每年正月：成年登場、壽終病逝
+// 劇情登記的「尚不能壽終」判定（story.js 設定，避免規則層反過來依賴劇情）
+let lifeHold = () => false;
+export function setLifeHold(fn) { lifeHold = fn; }
+
 export function lifeTick(s) {
   const life = (s.opt && s.opt.life) || 'hist';
   for (const g of s.generals) {
@@ -588,7 +598,7 @@ export function lifeTick(s) {
     if (!['active', 'hidden', 'free'].includes(g.status)) continue;
     const d = g.died + (g.violent ? 15 : 0) + ext;
     const p = s.year < d - 1 ? 0 : s.year === d - 1 ? 15 : s.year === d ? 55 : s.year === d + 1 ? 80 : 100;
-    if (p && chance(s, p)) killGen(s, g, `${g.name}病逝，享年 ${s.year - g.born} 歲。`);
+    if (p && !lifeHold(s, g) && chance(s, p)) killGen(s, g, `${g.name}病逝，享年 ${s.year - g.born} 歲。`);
   }
 }
 
@@ -664,7 +674,9 @@ export function aiHandleCaptives(s, fid, ids) {
   for (const id of ids) {
     const g = gen(s, id);
     if (g.status !== 'captive') continue;
-    const r = handleCaptive(s, fid, id, 'persuade');
+    // 演義模式：俘獲史實上還要登場的君主（如曹操、劉備）時放回，不招降也不處斬
+    const keep = g.faction && fac(s, g.faction).alive && fac(s, g.faction).ruler === g.id && histKeep(s, g.faction);
+    const r = handleCaptive(s, fid, id, keep ? 'release' : 'persuade');
     out.push(r.msg);
   }
   return out;
@@ -691,6 +703,8 @@ export function endMonthEconomy(s) {
       if (s.month === 2 && c.kind === 'city') c.troops = Math.min(troopCapOf(c), c.troops + Math.round(c.order * 5));
     }
     gold -= gensOf(s, f.id).length * 4 / 3;
+    // 難度：電腦勢力的收入倍率（只放大正收入）
+    if (f.id !== s.player) { const m = diffOf(s).ai; if (gold > 0) gold *= m; food *= m; }
     f.gold = Math.max(0, Math.round(f.gold + gold));
     f.food = Math.round(f.food + food - upkeep);
     if (f.food < 0) {
@@ -749,6 +763,7 @@ export function advanceMonth(s) {
   academyTick(s);
   aiEvents(s);
   updateCoalition(s);
+  histTick(s);
   heroTick(s);
   s.orders = calcOrders(s, s.player);
   checkVictory(s);

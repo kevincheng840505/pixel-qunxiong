@@ -1250,6 +1250,11 @@ export const STORY = [
 const byId = Object.fromEntries(STORY.map(e => [e.id, e]));
 export const storyById = id => byId[id];
 
+// 演義模式：劇情裡照史實會死的人物（如劉表病逝、孫策遇刺），在該事件結束前不會先壽終，否則後段劇情接不上
+const FATE = {};
+for (const e of STORY) for (const ch of e.choices) if (ch.hist && e.y) for (const m of String(ch.run).matchAll(/h\.kill\('([^']+)'/g)) (FATE[m[1]] = FATE[m[1]] || []).push(e);
+R.setLifeHold((s, g) => s.opt.story === 'yanyi' && (FATE[g.name] || []).some(e => !s.story.done[e.id] && s.year <= e.y[1] + 1));
+
 function inWindow(s, ev) {
   if (!ev.y) return false;
   const t = s.year * 12 + s.month, ext = s.opt.story === 'yanyi' ? 2 : 0;

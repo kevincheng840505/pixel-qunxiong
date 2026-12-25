@@ -25,6 +25,7 @@ import * as TU from './tutorial.js';
 import * as WK from './challenge.js';
 import * as RP from './report.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
+import { DIFF, DIFF_KEYS, diffOf } from './difficulty.js';
 
 let S = null;
 let sel = null;
@@ -135,7 +136,7 @@ function openAch() {
     <div class="achs">${AC.ACH.map(a => `<div class="ach ${got[a.id] ? 'on' : ''}"><b>${got[a.id] ? '🏆' : '🔒'} ${a.name}</b><span>${a.desc}</span>${got[a.id] ? `<small>${esc(got[a.id])}</small>` : ''}</div>`).join('')}</div>`);
 }
 
-const OPT_DEF = { story: 'yanyi', life: 'hist', role: 'ruler' };
+const OPT_DEF = { story: 'yanyi', life: 'hist', role: 'ruler', diff: 'normal' };
 const getOpt = () => { try { return { ...OPT_DEF, ...JSON.parse(localStorage.getItem('pxqx.opt') || '{}') }; } catch { return { ...OPT_DEF }; } };
 function renderSelOpts() {
   const o = getOpt();
@@ -143,7 +144,8 @@ function renderSelOpts() {
   $('sel-opts').innerHTML = `<span>身分</span>${seg('role', [['ruler', '君主'], ['hero', '武將']])}
     <span>劇情</span>${seg('story', [['yanyi', '演義'], ['free', '假想'], ['off', '關閉']])}
     <span>壽命</span>${seg('life', [['hist', '史實'], ['long', '延長'], ['off', '不老']])}
-    <span class="muted">${o.story === 'yanyi' ? '天下大事盡量依《三國演義》發展' : o.story === 'free' ? '條件成立才發生，電腦常走出不同的歷史' : '不發生歷史劇情'}</span>`;
+    <span>難度</span>${seg('diff', DIFF_KEYS.map(k => [k, DIFF[k].name]))}
+    <span class="muted">${o.story === 'yanyi' ? '天下大事盡量依《三國演義》發展' : o.story === 'free' ? '條件成立才發生，電腦常走出不同的歷史' : '不發生歷史劇情'}；難度${DIFF[o.diff] ? DIFF[o.diff].name : '普通'}：${(DIFF[o.diff] || DIFF.normal).desc}</span>`;
 }
 $('sel-opts').addEventListener('click', e => {
   const b = e.target.closest('[data-o]'); if (!b) return;
@@ -281,7 +283,7 @@ function openWeekly() {
   a => { if (a === 'start') { closeModal(); startChallengeGame(wc); } });
 }
 function startChallengeGame(wc) {
-  S = SC.newScenarioGame(wc.scn, wc.fid, WK.weekSeed(wc.week), { ...getOpt(), role: 'ruler' });
+  S = SC.newScenarioGame(wc.scn, wc.fid, WK.weekSeed(wc.week), { ...getOpt(), role: 'ruler', diff: 'normal' });
   WK.startChallenge(S, wc, wc.week);
   sel = R.citiesOf(S, S.player)[0].id;
   startGame(true);

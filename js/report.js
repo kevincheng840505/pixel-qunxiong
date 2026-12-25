@@ -4,6 +4,7 @@ import * as R from './rules.js';
 import { scenarioById } from './scenario.js';
 import { ensureStats, rating } from './achieve.js';
 import { chalById } from './challenge.js';
+import { diffOf } from './difficulty.js';
 import { heroGen, heroRank } from './hero.js';
 import { facColor } from './art.js';
 
@@ -30,7 +31,7 @@ export function reportData(s, outcome, opt = {}) {
     outcome: kind, outcomeText: OUTCOMES[kind] || OUTCOMES.settle,
     fid: s.player, faction: f.name, ruler: ruler ? ruler.name : '', rulerId: ruler ? ruler.id : null,
     hero: s.hero ? { name: heroGen(s).name, rank: heroRank(s).name } : null,
-    scnYear: sc.year, scnTitle: sc.title,
+    scnYear: sc.year, scnTitle: sc.title, diff: diffOf(s).name,
     start: `${sc.year} 年 ${sc.month + 1} 月`, end: R.seasonName(s), months, duration: durationText(months),
     cities: R.citiesOf(s, s.player).length, maxCities: Math.max(st.maxCities || 0, R.citiesOf(s, s.player).length), total: s.cities.length,
     gens: gens.length, top,
@@ -48,7 +49,7 @@ export function shareText(d, withUrl = true) {
   const who = d.hero ? `${d.hero.name}（${d.hero.rank}，效力${d.faction}）` : d.faction.includes(d.ruler) ? d.faction : `${d.faction}（君主 ${d.ruler}）`;
   const lines = [
     `【三國傳・戰報】${d.outcomeText}！`,
-    `${who}，${d.scnYear} 年「${d.scnTitle}」開局`,
+    `${who}，${d.scnYear} 年「${d.scnTitle}」開局${d.diff && d.diff !== '普通' ? `（${d.diff}難度）` : ''}`,
     `歷時 ${d.duration}（${d.start} → ${d.end}），據有 ${d.cities} 座城池、麾下武將 ${d.gens} 人`,
   ];
   if (d.top.length) lines.push(`麾下名將：${d.top.map(g => g.name).join('、')}`);
@@ -93,7 +94,7 @@ export function drawReport(ctx, d, imgs = {}) {
   font(44, 900, SERIF); text('三國傳', 72, 112, 'left', '#ffffff');
   const tw = ctx.measureText('三國傳').width;
   font(30, 500); text('戰報', 72 + tw + 16, 110, 'left', '#a7adb6');
-  font(26, 500); text(`${d.scnYear} 年・${d.scnTitle}`, W - 72, 108, 'right', '#a7adb6');
+  font(26, 500); text(`${d.scnYear} 年・${d.scnTitle}${d.diff && d.diff !== '普通' ? `・${d.diff}` : ''}`, W - 72, 108, 'right', '#a7adb6');
   // 結局
   font(112, 900, SERIF);
   const oc = d.outcome === 'win' || d.outcome === 'chal' ? '#f0c15a' : d.outcome === 'settle' ? '#9cc3ff' : '#ff9b94';
