@@ -166,6 +166,7 @@ function normalize(s) {
   s.log = Array.isArray(s.log) ? s.log : [];
   s.bonds = s.bonds && typeof s.bonds === 'object' ? s.bonds : {};
   s.opt = { story: 'yanyi', life: 'hist', ...s.opt };
+  if (!['easy', 'normal', 'hard', 'extreme'].includes(s.opt.diff)) s.opt.diff = 'normal';
   s.story = { ...s.story };
   s.story.done = s.story.done || {}; s.story.flags = s.story.flags || {}; s.story.rec = s.story.rec || [];
   s.month = Number.isInteger(s.month) ? s.month : (s.season || 0) * 3;

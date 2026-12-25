@@ -3,6 +3,7 @@ import { citiesOf, gensOf, fac } from './rules.js';
 import { KNOWN_AT } from './intrigue.js';
 import { scenarioById } from './scenario.js';
 import { slotsOf, BLD_MAX } from './facility.js';
+import { diffOf } from './difficulty.js';
 
 const KEY = 'pxqx.ach';
 
@@ -66,7 +67,7 @@ export function rating(s) {
   const gens = gensOf(s, s.player).length;
   const win = s.over === 'win';
   let score = (win ? 6000 : 0) + st.maxCities * 60 + gens * 15 + (st.schemes + st.duels * 2 + st.debates * 2 + st.annex * 10 + st.upset * 5) * 10 - (win ? years * 80 : 0);
-  score = Math.max(0, Math.round(score));
+  score = Math.max(0, Math.round(score * diffOf(s).score));
   const grade = !win ? (st.maxCities >= 15 ? 'C' : 'D') : years <= 15 ? 'S' : years <= 25 ? 'A' : years <= 40 ? 'B' : 'C';
   return { score, grade, years, gens, maxCities: st.maxCities, st };
 }

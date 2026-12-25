@@ -2,6 +2,7 @@
 // 規則層，不碰畫面。
 import { GENERALS } from './data.js';
 import { bl } from './facility.js';
+import { histKeep } from './history.js';
 import {
   ADJ, city, gen, fac, citiesOf, gensIn, gensOf, atPeace, chance, pick, clamp, log, changeRel, randInt,
   power, bordering, gainExp, facName,
@@ -307,7 +308,7 @@ export function proposeSubmit(s, fid, target) {
 // 電腦大國偶爾勸小國歸附（不對玩家）
 export function aiSubmit(s, fid) {
   if (!chance(s, 15)) return null;
-  const opts = Object.values(s.factions).filter(o => o.alive && o.id !== fid && o.id !== s.player).map(o => ({ o, p: submitChance(s, fid, o.id) })).filter(x => x.p >= 10);
+  const opts = Object.values(s.factions).filter(o => o.alive && o.id !== fid && o.id !== s.player && !histKeep(s, o.id)).map(o => ({ o, p: submitChance(s, fid, o.id) })).filter(x => x.p >= 10);
   if (!opts.length) return null;
   const { o } = opts.sort((a, b) => b.p - a.p)[0];
   return proposeSubmit(s, fid, o.id);

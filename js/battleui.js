@@ -18,12 +18,12 @@ export function runTactical(env, plan, mySide) {
     const cv = $('bf');
     cv.width = I.BW * I.SCALE; cv.height = I.BH * I.SCALE;
     $('bfwrap').style.aspectRatio = `${I.BW} / ${I.BH}`;
-    $('bt-title').innerHTML = b.field ? `${b.water ? '水戰' : '野戰'}・${E.esc(E.facName(plan.faction))} 對 ${E.esc(E.facName(b.def))}・${E.esc(b.cityName)}` : `${E.esc(E.facName(plan.faction))} 攻 ${E.esc(E.facName(b.def))}・${E.esc(b.cityName)}`;
+    $('bt-title').innerHTML = b.field ? `${b.water ? `水戰・${b.wind.name}${b.wind.str > 1 ? '正急' : ''}` : b.ambush ? `伏擊・${b.kind}` : `野戰・${b.kind}`}・${E.esc(E.facName(plan.faction))} 對 ${E.esc(E.facName(b.def))}・${E.esc(b.cityName)}` : `${E.esc(E.facName(plan.faction))} 攻 ${E.esc(E.facName(b.def))}・${E.esc(b.cityName)}`;
     E.show('screen-battle');
     loop();
     render();
     if (b.over) { finish(); return; }
-    banner(b.field ? '兩軍交鋒' : mySide === 'A' ? '攻城開始' : '守城迎敵');
+    banner(b.field ? (b.ambush ? (mySide === 'A' ? '伏兵殺出' : '中了埋伏！') : b.water ? '江上鏖兵' : '兩軍交鋒') : mySide === 'A' ? '攻城開始' : '守城迎敵');
     if (b.side !== mySide) setTimeout(enemyPhase, 900);
     else setTimeout(() => scrollToUnits(), 50);
   });
@@ -101,7 +101,7 @@ function render() {
   let html = `<div class="bt-sum"><span>我軍 <b>${E.fmt(myT)}</b></span><span class="vsdot">對</span><span>敵軍 <b>${E.fmt(enT)}</b></span></div>`;
   if (u) {
     const g = u.genId ? E.R.gen(S, u.genId) : null;
-    const ty = T.TYPES[u.type], tt = T.TERRAIN[T.tileAt(b, u.q, u.r).t];
+    const ty = T.typeOf(b, u), tt = T.TERRAIN[T.tileAt(b, u.q, u.r).t];
     const mine = u.side === V.mySide;
     html += `<div class="uinfo ${mine ? '' : 'enemy'}">
       ${g ? E.portraitImg(g, 52) : `<div class="noface">${ty.glyph}</div>`}
