@@ -7,7 +7,7 @@ import {
 import { pickBuild } from './facility.js';
 import { DOMINANCE as DOM } from './balance.js';
 import { prefType } from './battle.js';
-import { muster, reroute, findPath, FOOD_RATE, armiesOf, transfer, transferRoute } from './army.js';
+import { muster, reroute, findPath, FOOD_RATE, armiesOf, transfer, transferRoute, intercept, ambush, leaderOf } from './army.js';
 import { armyTroops } from './rules.js';
 import { routeOf } from './terrain.js';
 import { aiIntrigue, aiSubmit, aiRewards } from './intrigue.js';
@@ -225,8 +225,9 @@ export function aiMilitary(s, fid) {
     const r = muster(s, fid, p.from, p.units, Math.round(tot * FOOD_RATE * 4), p.to, 'normal', aiForm(s, p.units));
     if (r.ok) out.push(r.army);
   }
-  if (lord) aiIntrigue(s, fid);
+  if (lord) { aiIntrigue(s, fid); const d = aiDefense(s, fid); if (d) out.push(d); }
   for (const a of armiesOf(s, fid)) {
+    if (a.icpt || a.ambush) continue;   // 迎擊、伏兵中的部隊自行處理
     const d = city(s, a.dest);
     // 目標已成友方或和平：改回最近己方城
     if (!a.edge && !a.path.length && city(s, a.at).owner !== fid) {
@@ -238,6 +239,38 @@ export function aiMilitary(s, fid) {
     }
   }
   return out;
+}
+
+// 迎擊與伏兵：敵軍來犯己方據點時，兵力足夠就出城迎擊；智將坐鎮時改設伏兵（每月至多一次，不耗軍令）
+function aiDefense(s, fid) {
+  const mine = new Set(citiesOf(s, fid).map(c => c.id));
+  const busy = new Set(armiesOf(s, fid).filter(a => a.icpt).map(a => a.icpt));
+  const lurk = new Set(armiesOf(s, fid).filter(a => a.ambush).map(a => a.at));
+  // 來犯己方據點的敵軍，以及要搶佔我方鄰近中立據點的敵軍（攔截）
+  const near = id => mine.has(id) || (!city(s, id).owner && ADJ[id].some(n => mine.has(n)));
+  const foes = s.armies.filter(a => a.faction !== fid && !atPeace(s, fid, a.faction) && !a.icpt && near(a.dest) && !busy.has(a.id))
+    .map(a => ({ a, n: armyTroops(a), c: city(s, a.dest) })).sort((x, y) => y.n - x.n);
+  for (const { a, n, c } of foes) {
+    if (lurk.has(c.id)) continue;
+    // 出兵處：被攻的城本身，或相鄰的己方據點（援軍）
+    const bases = [c, ...ADJ[c.id].map(id => city(s, id))].filter(x => x.owner === fid);
+    for (const b of bases) {
+      const spare = b === c ? b.troops * 0.7 : b.troops * 0.6;
+      if (spare < n * 0.6 || spare < 2500) continue;
+      const gens = gensIn(s, b.id, fid).filter(g => !g.acted && !g.travel && g.id !== fac(s, fid).ruler).sort((x, y) => y.str + y.int / 2 - (x.str + x.int / 2)).slice(0, 2);
+      if (!gens.length) continue;
+      const troops = Math.floor(Math.min(spare, n * 1.4));
+      const units = gens.map((g, i) => ({ genId: g.id, troops: Math.floor(troops / gens.length), type: prefType(s, g), lane: i }));
+      const food = Math.round(troops * FOOD_RATE * 2);
+      if (fac(s, fid).food < food) continue;
+      const smart = b === c && gens.some(g => g.int >= 75) && chance(s, 50);
+      const r = smart ? ambush(s, fid, c.id, units, food) : intercept(s, fid, b.id, units, food, a.id);
+      if (!r.ok) continue;
+      if (a.faction === s.player) s.log.unshift({ t: '', text: smart ? `${c.name}的守軍似乎有所動作……` : `${fac(s, fid).name}軍自${b.name}出城迎擊你的部隊！`, kind: 'warn' });
+      return r.army;
+    }
+  }
+  return null;
 }
 
 // 對玩家提出的外交回應：AI 在玩家贈禮後偶爾主動提議停戰

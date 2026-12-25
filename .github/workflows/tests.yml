@@ -23,5 +23,7 @@ jobs:
         run: node tests/duel.mjs
       - name: 教學、挑戰與戰報
         run: node tests/commercial.mjs
+      - name: 難度、史實引導、迎擊伏兵、水戰
+        run: node tests/v2.mjs
       - name: 無畫面模擬（2 局 × 36 個月）
         run: node tests/sim.mjs 2 36

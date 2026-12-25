@@ -178,6 +178,66 @@ export function muster(s, fid, from, units, food, dest, mode = 'normal', form = 
   return { ok: true, army: a, msg: `${leaderOf(s, a).name}率 ${total} 兵自${c.name}出陣，目標${city(s, dest).name}。` };
 }
 
+// ---------- 迎擊與伏兵 ----------
+// 迎擊：出城追上指定的敵軍部隊打野戰，不攻城；敵軍消失或追擊逾期（ICPT_DAYS）即回城
+export const ICPT_DAYS = 45;
+// 伏兵：埋伏在己方據點（城、關、港）外，敵軍行經附近時突襲，對方第一回合混亂；最多埋伏 AMBUSH_MONTHS 個月
+export const AMBUSH_MONTHS = 3;
+export const AMBUSH_RANGE = 6;
+
+// 迎擊的追擊點：與敵軍同一路段時迎面走下去；否則前往敵軍正要去的據點（若那正是我們所在處，改迎向它的來處）
+function chasePoint(s, a, t) {
+  if (t.edge && a.edge && a.edge.from === t.edge.to && a.edge.to === t.edge.from) return a.edge.to;
+  const here = a.edge ? a.edge.to : a.at;
+  if (t.edge) return t.edge.to === here ? t.edge.from : t.edge.to;
+  return t.at;
+}
+export function canIntercept(s, fid, from, target) {
+  const t = armyOf(s, target);
+  if (!t || !hostile(s, fid, t.faction)) return { ok: false, msg: '沒有可迎擊的敵軍' };
+  const aim = chasePoint(s, { at: from }, t);
+  if (aim === from) return { ok: true, aim };
+  const path = findPath(s, fid, from, aim);
+  if (path == null) return { ok: false, msg: '無路可迎擊這支敵軍' };
+  return { ok: true, aim, path };
+}
+export function intercept(s, fid, from, units, food, target, mode = 'normal', form = 'none') {
+  const c = canIntercept(s, fid, from, target);
+  if (!c.ok) return c;
+  const r = muster(s, fid, from, units, food, c.aim === from ? from : c.aim, mode, form);
+  if (!r.ok) return r;
+  const t = armyOf(s, target);
+  r.army.icpt = target; r.army.icptLeft = ICPT_DAYS;
+  r.msg = `${leaderOf(s, r.army).name}率軍自${city(s, from).name}出城，迎擊${fac(s, t.faction).name}軍${leaderOf(s, t).name}。`;
+  return r;
+}
+export function ambush(s, fid, from, units, food, mode = 'normal', form = 'none') {
+  const r = muster(s, fid, from, units, food, from, mode, form);
+  if (!r.ok) return r;
+  r.army.ambush = AMBUSH_MONTHS;
+  r.msg = `${leaderOf(s, r.army).name}率軍埋伏於${city(s, from).name}附近，等待敵軍經過（至多 ${AMBUSH_MONTHS} 個月）。`;
+  return r;
+}
+// 伏兵中的部隊（停在原地、尚未觸發）
+export const lurking = a => !!a.ambush && !a.edge && !a.path.length;
+
+// 每日：迎擊部隊追蹤目標；目標消失或逾期就回城
+function chaseTick(s, a) {
+  if (!a.icpt) return;
+  const t = armyOf(s, a.icpt);
+  a.icptLeft = (a.icptLeft || 0) - 1;
+  if (!t || !hostile(s, a.faction, t.faction) || a.icptLeft <= 0) { endChase(s, a); return; }
+  const aim = chasePoint(s, a, t);
+  if (aim !== a.dest) reroute(s, a, aim);
+}
+function endChase(s, a) {
+  a.icpt = null; a.icptLeft = 0;
+  const here = a.edge ? a.edge.to : a.at;
+  const home = city(s, a.origin).owner === a.faction ? a.origin : nearestOwn(s, a.faction, here);
+  if (home != null && home !== a.dest) reroute(s, a, home);
+  if (home != null && !a.edge && a.at === home) disband(s, a);
+}
+
 // ---------- 武將移動（調動） ----------
 // 武將輕騎赴任，不帶兵：只能前往己方據點，沿途須為己方或和平勢力的據點。
 // 路程以全騎兵日程估算，每 30 日（含）為一個月；赴任期間不能執行其他指令，抵達後下個月即可行動。
@@ -367,8 +427,9 @@ async function arrive(s, a, node, hooks, ev) {
     if (!a.path.length && c.owner === a.faction) { disband(s, a); ev.push({ kind: 'arrive', node }); }
     return;
   }
-  // 中立或敵方據點：停下攻城
+  // 中立或敵方據點：停下攻城（迎擊部隊不攻城，原地等待追擊）
   a.path = [];
+  if (a.icpt) return;
   const defenders = c.owner ? defendersIn(s, c.id, c.owner) : [];
   if (c.troops <= 0 && !defenders.length) {
     const old = c.owner;
@@ -495,6 +556,7 @@ export async function marchMonth(s, hooks) {
       const restDay = (a.hold > 0) || (MODES[a.mode || 'normal'].rest && day % 5 === 4 && (a.edge || a.path.length) && !(r && r.type === 'water'));
       todays.set(a, { rest: restDay, w, li: 0, hard: 0, t: r ? segAt(r, a.edge.prog).t : null, water: !!(r && r.type === 'water') || (!a.edge && a.path.length && routeOf(a.at, a.path[0]).type === 'water') });
     }
+    for (const a of [...s.armies]) if (a.icpt && s.armies.includes(a)) chaseTick(s, a);
     for (let k = 0; k < SUB; k++) {
       for (const a of [...s.armies]) {
         if (!s.armies.includes(a)) continue;
@@ -513,11 +575,23 @@ export async function marchMonth(s, hooks) {
   for (const a of [...s.armies]) {
     a.food = Math.round(a.food);
     if (a.hold > 0) a.hold--;
+    if (a.ambush && --a.ambush <= 0) { a.ambush = 0; if (!a.edge && city(s, a.at).owner === a.faction) { disband(s, a); continue; } }
     // 停在己方據點且已到達目的地者自動入城
-    if (!a.edge && !a.path.length && city(s, a.at).owner === a.faction && a.dest === a.at) disband(s, a);
+    if (!a.edge && !a.path.length && city(s, a.at).owner === a.faction && a.dest === a.at && !a.ambush) disband(s, a);
   }
   checkVictory(s);
   return ev;
+}
+
+// 相遇處的戰場地形：路段地形、附近有無渡河點
+export function fieldTerrain(s, A, D) {
+  const on = A.edge ? A : D.edge ? D : null;
+  if (!on) { const c = city(s, A.at); return c.terrain === 'M' ? 'M' : c.terrain === 'F' ? 'F' : c.terrain === 'R' ? 'R' : 'P'; }
+  const r = routeOf(on.edge.from, on.edge.to);
+  if (r.type === 'water') return 'P';
+  if (r.cross.some(c => Math.abs(c.at - on.edge.prog) < 3)) return 'R';
+  const t = segAt(r, on.edge.prog).t;
+  return t === 'mountain' || t === 'plank' ? 'G' : t === 'hill' ? 'H' : t === 'forest' ? 'F' : t === 'marsh' ? 'S' : 'P';
 }
 
 async function encounters(s, hooks, ev) {
@@ -526,19 +600,29 @@ async function encounters(s, hooks, ev) {
     if (!A || !D || !hostile(s, A.faction, D.faction)) continue;
     const pa = armyXY(s, A), pd = armyXY(s, D);
     const sameEdge = A.edge && D.edge && ((A.edge.from === D.edge.from && A.edge.to === D.edge.to) || (A.edge.from === D.edge.to && A.edge.to === D.edge.from));
-    const close = Math.hypot(pa.x - pd.x, pa.y - pd.y) < (sameEdge ? 4 : 2.5);
+    // 伏兵：埋伏者不動、對方正在行軍且經過附近
+    const amb = lurking(A) && (D.edge || D.path.length) ? A : lurking(D) && (A.edge || A.path.length) ? D : null;
+    // 伏兵以埋伏的據點為中心判定（棋子在地圖上的錯位不算）
+    const other = amb && (amb === A ? pd : pa), home = amb && city(s, amb.at);
+    const dd = amb ? Math.hypot(home.x - other.x, home.y - other.y) : Math.hypot(pa.x - pd.x, pa.y - pd.y);
+    const close = dd < (amb ? AMBUSH_RANGE : sameEdge ? 4 : 2.5);
     const atNode = !A.edge && !D.edge && A.at === D.at;
     if (!close && !atNode) continue;
-    // 正在移動者為攻方
-    const [att, dfn] = (D.path.length && !A.path.length) ? [D, A] : [A, D];
+    // 伏兵為攻方；其次是正在移動者
+    const [att, dfn] = amb ? [amb, amb === A ? D : A] : (D.path.length && !A.path.length) ? [D, A] : [A, D];
     const c = city(s, att.last);
+    const terrain = fieldTerrain(s, att, dfn), water = pa.water || pd.water;
+    const where = att.edge || dfn.edge ? (() => { const e = (att.edge || dfn.edge); return `${city(s, e.from).name}與${city(s, e.to).name}之間`; })() : `${c.name}附近`;
     const plan = {
       field: true, faction: att.faction, defFaction: dfn.faction, units: att.units.map(u => ({ ...u })), defUnits: dfn.units.map(u => ({ ...u })),
-      terrain: c.terrain, water: pa.water || pd.water, seed: att.id * 31 + dfn.id, name: `${c.name}附近`, fat: att.fat || 0, defFat: dfn.fat || 0, day: s.day, form: att.form || 'none', defForm: dfn.form || 'none', forge: att.forge || 0, defForge: dfn.forge || 0,
+      terrain, water, ambush: !!amb, seed: att.id * 31 + dfn.id, name: where, fat: att.fat || 0, defFat: dfn.fat || 0, day: s.day, form: att.form || 'none', defForm: dfn.form || 'none', forge: att.forge || 0, defForge: dfn.forge || 0,
     };
+    if (amb) { amb.ambush = 0; log(s, `${fac(s, amb.faction).name}軍${leaderOf(s, amb).name}在${where}設下伏兵，突襲${fac(s, dfn.faction).name}軍！`, amb.faction === s.player || dfn.faction === s.player ? 'big' : ''); }
     const res = await hooks.battle('field', plan, { a: att, d: dfn });
     const caps = resolveField(s, att, dfn, res, ev);
     if (hooks.captives && caps.length) await hooks.captives(caps);
+    // 迎擊得手或目標已潰：迎擊部隊回城
+    for (const x of [att, dfn]) if (s.armies.includes(x) && x.icpt && !armyOf(s, x.icpt)) endChase(s, x);
     return encounters(s, hooks, ev);
   }
 }

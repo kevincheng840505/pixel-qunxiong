@@ -357,6 +357,26 @@ export function imgOf(src, onload) {
 }
 
 const TYPE_GLYPH = { spear: '槍', cav: '騎', bow: '弓', siege: '車' };
+const SHIP_GLYPH = { spear: '艨', cav: '舸', bow: '樓', siege: '火' };
+
+// 水戰：棋子下方畫一艘木船（樓船加帆，火船載柴草）
+function drawHull(c, u, x, y, rad, fid) {
+  const w = rad * 1.35, h = rad * 0.5, yy = y + rad * 0.55;
+  c.fillStyle = 'rgba(8,14,22,.35)'; c.beginPath(); c.ellipse(x + 1, yy + h * 0.9, w * 1.05, h * 0.45, 0, 0, Math.PI * 2); c.fill();
+  if (u.type === 'bow') {   // 樓船：桅杆與帆
+    c.strokeStyle = '#3b2a1c'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(x - w * 0.55, yy); c.lineTo(x - w * 0.55, y - rad * 1.25); c.stroke();
+    c.fillStyle = 'rgba(214,200,168,.92)'; c.beginPath(); c.moveTo(x - w * 0.55, y - rad * 1.2); c.lineTo(x - w * 0.05, y - rad * 0.75); c.lineTo(x - w * 0.55, y - rad * 0.2); c.closePath(); c.fill();
+    c.fillStyle = facColor(fid); c.fillRect(x - w * 0.55 - 0.5, y - rad * 1.32, 5, 3);
+  }
+  const g = c.createLinearGradient(0, yy - h, 0, yy + h);
+  g.addColorStop(0, u.type === 'siege' ? '#7a4a22' : '#6a4a2e'); g.addColorStop(1, '#2c1d12');
+  c.fillStyle = g;
+  c.beginPath(); c.moveTo(x - w, yy - h * 0.4); c.lineTo(x + w, yy - h * 0.4); c.quadraticCurveTo(x + w * 0.9, yy + h, x + w * 0.55, yy + h); c.lineTo(x - w * 0.55, yy + h); c.quadraticCurveTo(x - w * 0.9, yy + h, x - w, yy - h * 0.4); c.closePath(); c.fill();
+  c.strokeStyle = 'rgba(230,200,150,.55)'; c.lineWidth = 0.7; c.beginPath(); c.moveTo(x - w * 0.92, yy - h * 0.2); c.lineTo(x + w * 0.92, yy - h * 0.2); c.stroke();
+  if (u.type === 'siege') {   // 火船：船頭柴草
+    c.fillStyle = '#c9a24a'; for (let i = 0; i < 4; i++) { c.beginPath(); c.ellipse(x + w * (0.35 + i * 0.13) - w * 0.2, yy - h * 0.55, 2.2, 1.4, 0.4, 0, Math.PI * 2); c.fill(); }
+  }
+}
 
 export function drawToken(c, u, fid, x, y, o = {}) {
   const rad = HR * 0.74;
@@ -367,6 +387,8 @@ export function drawToken(c, u, fid, x, y, o = {}) {
     c.strokeStyle = `rgba(242,218,142,${0.6 + 0.4 * Math.sin(o.t / 160)})`; c.lineWidth = 3;
     c.beginPath(); c.arc(x, y, rad + 4, 0, Math.PI * 2); c.stroke();
   }
+  if (o.ship) drawHull(c, u, x, y, rad, fid);
+  const GL = o.ship ? SHIP_GLYPH : TYPE_GLYPH;
   // 底盤
   const tg = c.createRadialGradient(x - rad * 0.3, y - rad * 0.4, 1, x, y, rad);
   tg.addColorStop(0, '#3a4656'); tg.addColorStop(1, '#151b23');
@@ -377,7 +399,7 @@ export function drawToken(c, u, fid, x, y, o = {}) {
     c.restore();
   } else {
     c.fillStyle = '#dfe6ef'; c.font = `900 ${rad}px "Noto Serif TC", serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText(TYPE_GLYPH[u.type], x, y + 1);
+    c.fillText(GL[u.type], x, y + 1);
   }
   // 勢力環
   c.strokeStyle = facColor(fid); c.lineWidth = 3;
@@ -393,7 +415,7 @@ export function drawToken(c, u, fid, x, y, o = {}) {
   c.fillRect(sx - 6, sy - 6, 12, 12);
   c.strokeStyle = '#f4e6c8'; c.lineWidth = 0.6; c.strokeRect(sx - 5, sy - 5, 10, 10);
   c.fillStyle = '#f8eed6'; c.font = '900 8.5px "Noto Serif TC", serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.fillText(TYPE_GLYPH[u.type], sx, sy + 0.5);
+  c.fillText(GL[u.type], sx, sy + 0.5);
   // 兵力條
   const bw = rad * 1.7, by = y - rad - 6;
   c.fillStyle = 'rgba(20,14,8,.75)'; c.fillRect(x - bw / 2 - 1, by - 1, bw + 2, 5);
@@ -439,7 +461,7 @@ export function drawTactical(ctx, b, v) {
   const units = b.units.filter(u => !u.dead).map(u => ({ u, p: v.pos[u.id] || hexCenter(u.q, u.r) })).sort((a, c) => a.p.y - c.p.y);
   for (const { u, p } of units) {
     const fid = u.side === 'A' ? b.atk : b.def;
-    drawToken(ctx, u, fid, p.x, p.y, { sel: v.sel === u.id, done: u.acted && u.side === v.side && !b.over, flash: v.flash.has(u.id), img: v.imgFor(u), t: v.t });
+    drawToken(ctx, u, fid, p.x, p.y, { ship: b.water && tileAt(b, u.q, u.r).t === 'river', sel: v.sel === u.id, done: u.acted && u.side === v.side && !b.over, flash: v.flash.has(u.id), img: v.imgFor(u), t: v.t });
   }
   for (const a of v.arrows) drawArrow(ctx, a);
 }

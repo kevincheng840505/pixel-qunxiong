@@ -898,6 +898,8 @@ let intelOpen = window.innerWidth >= 700;
 const ST_ORDER = { threat: 0, mine: 1, other: 2 };
 function armyStatus(a) {
   const dc = R.city(S, a.dest);
+  if (a.ambush && !a.path.length && !a.edge) return { k: 'idle', t: '伏兵' };
+  if (a.icpt) return { k: 'attack', t: '迎擊' };
   if (!a.path.length) return { k: 'idle', t: '駐留' };
   if (isThreat(a)) return { k: 'threat', t: '來犯' };
   if (a.edge && AR.armyXY(S, a).water) return { k: 'water', t: '渡江' };
@@ -1046,6 +1048,7 @@ function renderPanel() {
     const ok = { farm: c.kind === 'city', market: c.kind !== 'pass' };
     html += `<div class="actions">
       <button class="btn red" data-pa="muster" ${dis}>出陣<small>令 1</small></button>
+      <button class="btn" data-pa="ambush" ${dis} title="在城外埋伏，敵軍經過附近時突襲，對方第一回合混亂">伏兵<small>令 1</small></button>
       <button class="btn" data-pa="transfer" ${dis}>移動<small>令 1</small></button>
       ${['draft', 'farm', 'market', 'wall', 'govern', 'search'].map(a => { const A_ = R.ACTIONS[a]; return `<button class="btn" data-pa="${a}" ${dis || (ok[a] === false ? 'disabled' : '')}>${A_.name}<small>令 1${A_.gold ? `・金 ${A_.gold}` : ''}</small></button>`; }).join('')}
       <button class="btn" data-pa="scheme" ${dis}>計略<small>令 1・金 100+</small></button>
@@ -1143,6 +1146,9 @@ function armyHtml(a) {
     <span>天候</span><span>${wNow.icon} ${wNow.name}${td ? `・上月末${td.rest ? '休整' : `日行 ${td.li} 里`}${td.t ? `（${TERRAINS[td.t].name}）` : ''}` : ''}</span><span></span>
     ${mine ? `<span>糧草</span><span>${fmt(a.food)}（約 ${Math.floor(foodM)} 個月）</span><span></span>` : ''}</div>
     ${a.path.length ? terrainBar(a.edge ? a.edge.from : a.at, a.path) : ''}`;
+  if (a.icpt && (mine || a.faction === S.player)) { const t0 = AR.armyOf(S, a.icpt); html += `<div class="note">⚔ 迎擊中：追擊${t0 ? `${esc(facName(t0.faction))}軍${esc(AR.leaderOf(S, t0).name)}` : '敵軍'}，剩約 ${Math.max(0, Math.round(a.icptLeft || 0))} 日；追上就打野戰，不攻城。</div>`; }
+  if (a.ambush && (mine || a.faction === S.player)) html += `<div class="note">🌿 伏兵中：敵軍行經${esc(R.city(S, a.at).name)}附近時突襲（剩 ${a.ambush} 個月）。入城即解除。</div>`;
+  if (!mine && AR.hostile(S, S.player, a.faction) && !S.over) html += `<div class="actions"><button class="btn red" data-pa="icpt" ${S.orders <= 0 ? 'disabled' : ''}>迎擊<small>令 1</small></button></div><div class="muted">從附近的己方據點出兵追上它打野戰；追擊 ${AR.ICPT_DAYS} 日內未追上就回城。</div>`;
   if (mine) {
     const atOwn = !a.edge && R.city(S, a.at).owner === S.player;
     html += `<div class="actions">
@@ -1200,6 +1206,7 @@ function panelAction(a) {
   const c = R.city(S, sel);
   if (a.startsWith('pol:')) { c.policy = a.slice(4) || null; renderPanel(); return; }
   if (a === 'muster') { if (needOrder()) openMuster(c.id, null); return; }
+  if (a === 'ambush') { if (needOrder()) openMuster(c.id, c.id, { kind: 'ambush' }); return; }
   if (a === 'attackthis') {
     if (!needOrder()) return;
     const src = bestSource(c.id);
@@ -1238,6 +1245,14 @@ function reachableFrom(fromIds, fid = S.player) {
 
 function armyAction(act, a) {
   if (!a) return;
+  if (act === 'icpt') {
+    if (!needOrder()) return;
+    const set = new Set(R.citiesOf(S, S.player).filter(c => R.gensIn(S, c.id, S.player).some(g => !g.acted && !g.travel && HE.commandable(S, g)) && c.troops >= 100 && AR.canIntercept(S, S.player, c.id, a.id).ok).map(c => c.id));
+    if (!set.size) { toast('附近沒有可以出兵迎擊的據點'); return; }
+    const tid = a.id;
+    enterPick(`迎擊${AR.leaderOf(S, a).name}軍：選擇出兵的己方據點`, set, id => openMuster(id, null, { kind: 'icpt', target: tid }), () => renderAll());
+    return;
+  }
   if (act.startsWith('mode:')) { a.mode = act.slice(5); toast(`改為${AR.MODES[a.mode].name}`); renderAll(); return; }
   if (act === 'reroute') {
     const ends = a.edge ? [a.edge.from, a.edge.to] : [a.at];
@@ -1421,8 +1436,11 @@ function terrainBar(from, path) {
     ${rivers.length ? `<span>渡河：${rivers.map(r => `${r.river}${r.ford ? '（渡口）' : ''}`).join('、')}</span>` : ''}<span class="muted">共 ${fmt(tot)} 里</span></div>`;
 }
 
-function openMuster(from, dest) {
+function openMuster(from, dest, task = null) {
   const src = R.city(S, from);
+  const icpt = task && task.kind === 'icpt', amb = task && task.kind === 'ambush';
+  if (icpt) { const c = AR.canIntercept(S, S.player, from, task.target); if (!c.ok) { toast(c.msg); return; } dest = c.aim; }
+  if (amb) dest = from;
   const avail = R.gensIn(S, from, S.player).filter(g => !g.acted && HE.commandable(S, g));
   if (!avail.length) { toast(`${src.name}沒有待命的武將`); return; }
   const cap = Math.min(src.troops, HE.troopLimit(S, from));
@@ -1446,21 +1464,24 @@ function openMuster(from, dest) {
   const draw = () => {
     const t = R.city(S, st.dest || from);
     const m = months();
-    const destHtml = st.dest
+    const tgt = icpt && AR.armyOf(S, task.target);
+    const destHtml = icpt ? (tgt ? `<b>${esc(facName(tgt.faction))}軍・${esc(AR.leaderOf(S, tgt).name)}</b><span class="muted">兵 ${fmt(R.armyTroops(tgt))}・正往${R.city(S, tgt.dest).name}</span>` : '<span class="muted">敵軍已離去</span>')
+      : amb ? `<b>${src.name}附近</b><span class="muted">至多埋伏 ${AR.AMBUSH_MONTHS} 個月，敵軍經過時突襲</span>`
+      : st.dest
       ? `<b>${t.name}</b>${t.owner === S.player ? '' : facTag(t.owner)}<span class="muted">約 ${Math.max(1, Math.ceil(days()))} 日${t.owner && t.owner !== S.player ? `・守軍 ${fmt(t.troops)}・城防 ${t.wall}` : !t.owner ? `・守軍 ${fmt(t.troops)}` : ''}</span>`
       : '<span class="muted">尚未選擇</span>';
     const f = R.fac(S, S.player);
     const step = !st.dest ? 0 : total() < 100 ? 1 : 2;
-    const steps = ['選目的地', '配將與兵力', '確認出發'].map((t, i) => `<span class="${i < step ? 'ok' : i === step ? 'now' : ''}"><i>${i < step ? '✓' : i + 1}</i>${t}</span>`).join('<u></u>');
-    openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>出陣・${src.name}</h3>
+    const steps = [icpt ? '選目標' : amb ? '選埋伏處' : '選目的地', '配將與兵力', '確認出發'].map((t, i) => `<span class="${i < step ? 'ok' : i === step ? 'now' : ''}"><i>${i < step ? '✓' : i + 1}</i>${t}</span>`).join('<u></u>');
+    openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>${icpt ? '迎擊' : amb ? '伏兵' : '出陣'}・${src.name}</h3>
       <div class="steps">${steps}</div>
-      <div class="sec">① 目的地</div>
-      <div class="row">${destHtml}<button class="btn small" data-a="dest">${st.dest ? '更改' : '在地圖上選擇'}</button></div>
-      ${st.dest ? terrainBar(from, path()) : ''}
+      <div class="sec">① ${icpt ? '迎擊目標' : amb ? '埋伏處' : '目的地'}</div>
+      <div class="row">${destHtml}${icpt || amb ? '' : `<button class="btn small" data-a="dest">${st.dest ? '更改' : '在地圖上選擇'}</button>`}</div>
+      ${st.dest && !amb ? terrainBar(from, path()) : ''}
       <div class="row"><span>行軍方式</span><span class="seg">${Object.entries(AR.MODES).map(([k, md]) => `<button class="btn small ${st.mode === k ? 'sel' : ''}" data-a="mode" data-v="${k}">${md.name}</button>`).join('')}</span></div>
       ${(() => { const ok = EL.formsFor(unitsNow(), S); if (!st.form || !ok.includes(st.form)) st.form = ok.includes('yulin') ? 'yulin' : 'none'; return `<div class="row"><span>陣形</span><span class="seg">${Object.entries(EL.FORMS).map(([k, fm]) => `<button class="btn small ${st.form === k ? 'sel' : ''}" data-a="form" data-v="${k}" ${ok.includes(k) ? '' : 'disabled'} title="${fm.desc}${fm.int ? `（主將謀 ${fm.int} 以上）` : ''}">${fm.name}</button>`).join('')}</span></div><div class="muted">${EL.FORMS[st.form].desc}${st.form === 'none' ? '' : '。'}主將謀略越高可用的陣形越多。</div>`; })()}
       <div class="muted">${AR.MODES[st.mode].desc}。日行約 ${Math.round(AR.basePace(unitsNow().filter(u => u.troops > 0)) * AR.MODES[st.mode].mul)} 里（平地；衝車、輜重最慢，全騎兵最快；兩萬人以上縱隊拉長變慢）。</div>
-      <div class="muted">抵達敵方或中立據點時攻城；路上遇到敵軍會打野戰。目的地是己方據點則抵達後入城。</div>
+      <div class="muted">${icpt ? `迎擊部隊會追著目標走，追上就打野戰，不會攻城；${AR.ICPT_DAYS} 日內追不上或目標退走就回城。` : amb ? '伏兵留在城外不動；敵軍行經附近時由我方先手突襲，對方部分部隊第一回合陷入混亂。智謀高的主將較適合。' : '抵達敵方或中立據點時攻城；路上遇到敵軍會打野戰。目的地是己方據點則抵達後入城。'}</div>
       <div class="sec">② 武將與兵力（最多 5 位）</div>
       <div class="glist">${avail.map(g => {
         const c = st.cfg.get(g.id);
@@ -1478,7 +1499,7 @@ function openMuster(from, dest) {
         攜帶糧草 <b id="food">${fmt(st.food)}</b>（每月耗 <span id="fpm">${fmt(total() * AR.FOOD_RATE)}</span>，現有 ${fmt(f.food)}）
         <input type="range" min="0" max="${f.food}" step="10" value="${st.food}" data-i="food" style="width:100%">
         ${S.season === 3 ? '<br>⚠ 冬季北方與山區常下雪，行軍緩慢、易生凍傷' : S.month >= 4 && S.month <= 8 ? '<br>⚠ 夏秋之際南方有瘴癘' : ''}</div>
-      <div class="foot"><button class="btn red big" data-a="go" ${st.dest ? '' : 'disabled'}>出陣！（軍令 1）</button></div>`,
+      <div class="foot"><button class="btn red big" data-a="go" ${st.dest && (!icpt || tgt) ? '' : 'disabled'}>${icpt ? '出城迎擊！' : amb ? '埋伏！' : '出陣！'}（軍令 1）</button></div>`,
     (a, el) => {
       const gid = +el.dataset.g;
       if (a === 'add') { if (st.cfg.size >= 5) { toast('最多 5 位武將'); return; } add(R.gen(S, gid)); autoFood(); draw(); }
@@ -1504,7 +1525,10 @@ function openMuster(from, dest) {
         if (!needOrder()) return;
         const units = [...st.cfg.entries()].filter(([, v]) => v.troops > 0).map(([genId, v]) => ({ genId, ...v }));
         if (!units.length || total() < 100) { toast('請分配兵力'); return; }
-        const r = AR.muster(S, S.player, from, units, st.food, st.dest, st.mode, EL.formsFor(units, S).includes(st.form) ? st.form : 'none');
+        const fm = EL.formsFor(units, S).includes(st.form) ? st.form : 'none';
+        const r = icpt ? AR.intercept(S, S.player, from, units, st.food, task.target, st.mode, fm)
+          : amb ? AR.ambush(S, S.player, from, units, st.food, st.mode, fm)
+          : AR.muster(S, S.player, from, units, st.food, st.dest, st.mode, fm);
         if (!r.ok) { toast(r.msg); return; }
         S.orders--;
         closeModal(); toast(r.msg, 3500); R.log(S, r.msg);
@@ -2215,6 +2239,10 @@ function openHelp() {
     <li>敵我部隊在路上相遇會打<b>野戰</b>（水路上是水戰），沒有城牆，12 回合內分勝負。</li>
     <li>點地圖上的部隊旗幟可以改變目的地、停下或撤回。抵達己方據點會自動入城。</li>
     <li>部隊每月消耗糧草，糧盡士兵會逃散。冬季行軍較慢。</li></ul>
+    <h4>迎擊、攔截與伏兵</h4><ul><li><b>迎擊</b>：點地圖上的敵軍部隊按「迎擊」（1 軍令），選一座己方據點出兵。迎擊部隊會一路追著目標，追上就打野戰，不會攻城；45 日內追不上或目標退走就自動回城。電腦也會出城迎擊來犯的部隊，或攔截要搶佔它鄰近中立城的敵軍。</li>
+      <li><b>伏兵</b>：城池面板的「伏兵」（1 軍令）讓部隊埋伏在據點外，最多 3 個月；敵軍行經附近時由我方先手，伏兵從兩側與前方殺出，敵方部分部隊第一回合陷入混亂。智謀高的主將較適合。</li>
+      <li><b>野戰地形</b>：兩軍在哪裡相遇就在哪種地形開打：平原、丘陵、林地、沼澤、渡口，翻山時是兩側高山夾著的<b>山道</b>。</li>
+      <li><b>水戰</b>：在水路上相遇時改乘戰船：槍兵乘<b>艨艟</b>、騎兵乘輕快的<b>走舸</b>、弓兵乘居高射擊的<b>樓船</b>、衝車部隊改成<b>火船</b>（撞上敵船即放火）。每場水戰有風向，順風射擊與火攻較有利，船上起火會順風延燒到下風處。</li></ul>
     <h4>行軍的細節</h4><ul>
     <li><b>逐日行軍</b>：每月 30 天逐日計算。步兵常行日行 30 里；全騎兵 50 里；帶衝車 22 里；兩萬人以上縱隊拉長變慢。</li>
     <li><b>地形</b>：平原 ×1、丘陵 ×0.75、林地 ×0.7、沼澤 ×0.5、山地 ×0.45、棧道 ×0.3。官道 ×1.2，山徑 ×0.7。選取部隊時路線會依地形上色。</li>
@@ -2251,7 +2279,8 @@ function openHelp() {
     <h4>聲音與安裝</h4><p>選單可調整音效與配樂音量（設為 0 即關閉）。手機瀏覽器選「加入主畫面」即可像 App 一樣全螢幕開啟，玩過一次之後沒有網路也能玩。</p>
     <h4>單挑</h4><p>與相鄰敵將單挑。攻剋奇、奇剋守、守剋攻，智謀高出 5 以上，能看穿對手最可能的下一招；相近時只能略知一二。猛將好攻、謀士好奇、謹慎者好守，天賦也有影響。敗者部隊大亂，甚至可能被生擒。</p>
     <p><b>氣力</b>：守 +40、以攻取勝 +35，該合落敗則不得氣（守被奇破也一樣）。氣力集滿 100 可使出<b>重擊</b>：必中、傷害約兩倍，並耗盡氣力。敵將氣滿時也會重擊。</p>
-    <h4>歷史劇情與史冊</h4><p>開局可選劇情模式：<b>演義</b>（天下大事盡量照《三國演義》走）、<b>假想</b>（條件成立才發生）、<b>關閉</b>。劇情依年代、誰佔哪座城、哪些人物在場而觸發；你的勢力是主角時可以抉擇，標「史實」的選項是原著走向，其他選項會改寫歷史。有些劇情是單挑或擲骰，成功率看武將的勇、謀、德。按下方「史冊」可回顧已發生的劇情。</p>
+    <h4>難度</h4><p>開局可選<b>入門</b>（電腦收入 ×0.8、開局一年半內不主動攻打你、你每月軍令 +1）、<b>普通</b>、<b>困難</b>（電腦收入 ×1.2、更敢打你）、<b>修羅</b>（電腦收入 ×1.45、積極攻打你、你每月軍令 −1）。終局評分依難度加權（入門 ×0.6 到修羅 ×1.6），戰報會註明難度。每週挑戰固定為普通。</p>
+    <h4>歷史劇情與史冊</h4><p>開局可選劇情模式：<b>演義</b>（天下大事盡量照《三國演義》走：電腦勢力大致照史實的方向擴張與和戰，例如曹操先取兗州、與袁紹同盟到官渡；劉備寄人籬下時不坐大；孫策平江東。史實上撐到後段的君主被電腦俘虜會放回，劇情裡會死的人物在事件前不會先病逝。你的勢力不受這些限制）、<b>假想</b>（條件成立才發生）、<b>關閉</b>。劇情依年代、誰佔哪座城、哪些人物在場而觸發；你的勢力是主角時可以抉擇，標「史實」的選項是原著走向，其他選項會改寫歷史。有些劇情是單挑或擲骰，成功率看武將的勇、謀、德。按下方「史冊」可回顧已發生的劇情。</p>
     <h4>生卒與登場</h4><p>武將有生卒年：15 歲才登場（投奔親人所在勢力），到了史實卒年前後會病逝，君主死後由子嗣或重臣繼位。戰死、被殺的人物由劇情決定。開局可選壽命「史實／延長／不老」。持有天子的勢力每月多 1 點軍令。</p>
     <h4>爵位與國號</h4><p>勢力有爵位：州牧、公（7 座城池）、王（12 座城池，或由劇情進位，每月軍令 +1）、皇帝（由劇情稱帝，軍令 +2）。曹操進位魏王、劉備稱帝、孫權稱帝等劇情會給勢力國號，名稱顯示為「魏・曹丕」。</p>
     <h4>外交與合縱聯軍</h4><p>贈禮提高關係，關係夠高可停戰、結盟。當某勢力佔有約 4 成城池，其他諸侯會組成<b>合縱聯軍</b>共同討伐。
@@ -2262,7 +2291,7 @@ function openHelp() {
 
 // 測試用：網址加上 ?debug 時開放內部狀態
 if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, cityHit, handleCaptives, gameOver, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; },
-  get sel() { return sel; }, set sel(v) { sel = v; selArmy = null; renderAll(); }, pick: id => { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(id); } };
+  get sel() { return sel; }, set sel(v) { sel = v; selArmy = null; renderAll(); }, set selArmy(v) { selArmy = v; sel = null; renderAll(); }, openMuster, pick: id => { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(id); } };
 
 // 手機：點日期展開／收合本年時間軸
 $('tb-date').addEventListener('click', () => { document.body.classList.toggle('tl-on'); });

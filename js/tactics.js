@@ -17,6 +17,18 @@ export const TYPES = {
   siege: { name: '衝車', glyph: '車', mv: 3, atk: 0.45, def: 0.7, range: 1 },
 };
 const BEATS = { spear: 'cav', cav: 'bow', bow: 'spear' };
+// 水戰：同一兵種改乘戰船。艨艟衝撞、走舸輕快、樓船居高射擊、火船（衝車部隊改裝）撞上即放火
+export const SHIPS = {
+  spear: { name: '艨艟', glyph: '艨', mv: 4, atk: 1.1, def: 1.0, range: 1 },
+  cav:   { name: '走舸', glyph: '舸', mv: 5, atk: 0.95, def: 0.85, range: 1 },
+  bow:   { name: '樓船', glyph: '樓', mv: 3, atk: 0.9, def: 1.2, range: 2 },
+  siege: { name: '火船', glyph: '火', mv: 4, atk: 0.8, def: 0.6, range: 1 },
+};
+// 地形防禦係數：水戰時江面是常態，不另計
+export const tdef = (b, t) => (b && b.water && t === 'river' ? 1 : TERRAIN[t].def);
+export const typeOf = (b, u) => (b && b.water ? SHIPS : TYPES)[u.type];
+// 野戰地形（依兩軍相遇處的實際地形）：P 平原、H 丘陵、F 林地、M 山地、G 山道、S 沼澤、R 渡口
+export const FIELD_KIND = { P: '平原', H: '丘陵', F: '林地', M: '山地', G: '山道', S: '沼澤', R: '渡口' };
 
 export const TERRAIN = {
   plain:    { name: '平原', cost: 1, def: 1.0 },
@@ -92,17 +104,30 @@ export function buildMap(c) {
   return { tiles, gates: gates.map(r => ({ q: wallQ, r })), keep: { q: 14, r: keepR } };
 }
 
-// 野戰地圖：無城牆；水戰時中段為大江
+// 野戰地圖：無城牆，依相遇處的地形生成；水戰時整片江面，兩岸蘆葦灘地
 export function buildFieldMap(seed, terrain, water) {
   const tiles = [];
+  const gorge = terrain === 'G';
+  // 山道：南北兩側是山，中間一條蜿蜒谷道
+  let mid = 5;
+  const lane = [];
+  for (let q = 0; q < COLS; q++) { if (noise(seed, q, 31) > 0.7) mid = clamp(mid + (noise(seed, q, 32) > 0.5 ? 1 : -1), 4, 6); lane.push(mid); }
   for (let r = 0; r < ROWS; r++) for (let q = 0; q < COLS; q++) {
     const n = noise(seed, q, r), n2 = noise(seed + 7, q >> 1, r >> 1);
     let t = 'plain';
-    if (terrain === 'M') t = n2 > 0.55 ? (n > 0.82 ? 'mountain' : 'hill') : n > 0.8 ? 'forest' : 'plain';
+    if (water) {
+      t = q >= 2 && q <= 13 ? 'river' : n > 0.6 ? 'forest' : 'plain';
+      if (t === 'river' && q >= 5 && q <= 10 && noise(seed, q, r + 50) > 0.93) t = 'plain';   // 江心沙洲
+    } else if (gorge) {
+      const d = Math.abs(r - lane[q]);
+      t = d <= 1 ? (n > 0.85 ? 'forest' : 'plain') : d === 2 ? (n > 0.5 ? 'hill' : 'forest') : 'mountain';
+    } else if (terrain === 'M') t = n2 > 0.55 ? (n > 0.82 ? 'mountain' : 'hill') : n > 0.8 ? 'forest' : 'plain';
+    else if (terrain === 'H') t = n2 > 0.4 ? (n > 0.3 ? 'hill' : 'forest') : n > 0.85 ? 'hill' : 'plain';
     else if (terrain === 'F') t = n2 > 0.45 ? 'forest' : n > 0.88 ? 'hill' : 'plain';
+    else if (terrain === 'S') t = n2 > 0.5 && n > 0.35 ? 'river' : n > 0.7 ? 'forest' : 'plain';   // 沼澤：水窪與蘆葦叢
     else t = n > 0.9 ? 'forest' : n > 0.84 ? 'hill' : 'plain';
-    if (q <= 1 || q >= COLS - 2) t = t === 'mountain' ? 'plain' : t;
-    if (water && q >= 4 && q <= 11) t = noise(seed, q, r + 50) > 0.82 ? 'plain' : 'river';
+    if (!water && !gorge && (q <= 1 || q >= COLS - 2)) t = t === 'mountain' || t === 'river' ? 'plain' : t;
+    if (gorge && (q <= 1 || q >= COLS - 2) && Math.abs(r - lane[q]) <= 2) t = 'plain';
     tiles.push({ q, r, t, fire: 0 });
   }
   if (!water && terrain === 'R') {
@@ -111,29 +136,46 @@ export function buildFieldMap(seed, terrain, water) {
     const ford = 2 + Math.floor(noise(seed, 3, 3) * 7);
     for (let qq = 4; qq <= 11; qq++) if (tiles[ford * COLS + qq].t === 'river') tiles[ford * COLS + qq].t = 'plain';
   }
-  return { tiles };
+  return { tiles, lane: gorge ? lane : null };
 }
 
 function createField(s, plan) {
   const map = buildFieldMap(plan.seed || 1, plan.terrain || 'P', plan.water);
+  const wseed = noise(plan.seed || 1, 5, 9);
   const b = {
-    field: true, water: !!plan.water, cityId: null, cityName: plan.name || '野外', atk: plan.faction, def: plan.defFaction,
+    field: true, water: !!plan.water, kind: plan.water ? '江上' : FIELD_KIND[plan.terrain] || '平原', ambush: !!plan.ambush,
+    wind: plan.water ? { dir: wseed > 0.5 ? 1 : -1, str: 1 + Math.floor(noise(plan.seed || 1, 6, 9) * 2), name: wseed > 0.5 ? '西風' : '東風' } : null, cityId: null, cityName: plan.name || '野外', atk: plan.faction, def: plan.defFaction,
     tiles: map.tiles, keep: null, turn: 1, side: 'A', units: [], log: [], maxTurns: 12,
     gateHp: {}, gateMax: 1, over: false, winner: null, capturedA: [], capturedD: [],
     winter: s.season === 3, startA: 0, startD: 0, seq: 0, form: { A: plan.form || 'none', D: plan.defForm || 'none' }, forge: { A: plan.forge || 0, D: plan.defForge || 0 }, tower: 0,
   };
-  const slotsA = [[1, 5], [1, 3], [1, 7], [0, 4], [0, 6]], slotsD = [[14, 5], [14, 3], [14, 7], [15, 4], [15, 6]];
+  let slotsA = [[1, 5], [1, 3], [1, 7], [0, 4], [0, 6]], slotsD = [[14, 5], [14, 3], [14, 7], [15, 4], [15, 6]];
+  if (plan.water) { slotsA = [[3, 5], [3, 3], [3, 7], [2, 4], [2, 6]]; slotsD = [[12, 5], [12, 3], [12, 7], [13, 4], [13, 6]]; }
+  if (plan.ambush) {
+    // 伏兵：敵軍行至中段，伏兵自兩側與前方殺出
+    slotsD = [[9, 5], [10, 4], [10, 6], [9, 3], [9, 7]];
+    slotsA = [[6, 5], [9, 1], [9, 9], [6, 3], [6, 7]];
+    if (map.lane) { const L = map.lane; slotsD = [[9, L[9]], [10, L[10]], [10, L[10] - 1], [9, L[9] - 1], [9, L[9] + 1]]; slotsA = [[6, L[6]], [8, L[8] - 2], [8, L[8] + 2], [13, L[13]], [6, L[6] - 1]]; }
+  }
+  else if (map.lane) {
+    // 山道：沿谷道前後排開
+    const L = map.lane;
+    slotsA = [[1, L[1]], [1, L[1] - 1], [1, L[1] + 1], [0, L[0]], [2, L[2] + 1]];
+    slotsD = [[14, L[14]], [14, L[14] - 1], [14, L[14] + 1], [15, L[15]], [13, L[13] + 1]];
+  }
   const place = (side, units, slots) => units.forEach((u, i) => {
     const [q, r] = slots[i];
-    const t = tileAt(b, q, r); if (t.t === 'mountain' || t.t === 'river') t.t = 'plain';
+    const t = tileAt(b, q, r); if (t.t === 'mountain' || (t.t === 'river' && !plan.water)) t.t = 'plain';
     addUnit(b, side, u.genId ? gen(s, u.genId) : null, u.troops, u.type, q, r, u.elite);
   });
   place('A', plan.units, slotsA);
   place('D', plan.defUnits, slotsD);
   applyFatigue(b, plan);
+  // 伏兵：守方（被伏擊者）第一回合陷入混亂，士卒驚惶
+  if (plan.ambush) for (const u of b.units) if (u.side === 'D' && (u === b.units.find(x => x.side === 'D') || rand(s) < 0.5)) { u.conf = 2; u.energy = Math.max(0, u.energy - 15); }
   b.startA = b.units.filter(u => u.side === 'A').reduce((a, u) => a + u.troops, 0);
   b.startD = b.units.filter(u => u.side === 'D').reduce((a, u) => a + u.troops, 0);
-  b.log.push(`第 1 回合・${b.water ? '兩軍船隊在江上相遇' : '兩軍在野外遭遇'}`);
+  b.log.push(`第 1 回合・${plan.ambush ? '伏兵四起！敵軍猝不及防，陷入混亂' : b.water ? `兩軍船隊在江上相遇，${b.wind.name}${b.wind.str > 1 ? '正急' : '徐來'}` : `兩軍在${b.kind}遭遇`}`);
   return b;
 }
 
@@ -229,7 +271,8 @@ function passable(b, u, q, r) {
 function moveCost(b, u, q, r) {
   const t = tileAt(b, q, r);
   let c = TERRAIN[t.t].cost;
-  if (u.elite && ELITES[u.elite].woods && (t.t === 'forest' || t.t === 'hill')) c = 1;
+  if (b.water) c = t.t === 'river' ? 1 : t.t === 'plain' ? 2 : c;   // 戰船在江面行駛，登岸較慢
+  else if (u.elite && ELITES[u.elite].woods && (t.t === 'forest' || t.t === 'hill')) c = 1;
   else if (u.type === 'cav' && (t.t === 'forest' || t.t === 'hill')) c += 1;
   if (t.fire) c += 2;
   return c;
@@ -242,7 +285,7 @@ export function reachable(b, u) {
   const start = { q: u.q, r: u.r, cost: 0, prev: null };
   res.set(key(u.q, u.r), start);
   if (u.moved || u.conf) return res;
-  let mv = TYPES[u.type].mv - (b.winter && u.side === 'A' ? 1 : 0) + ((u.elite && ELITES[u.elite].mv) || 0) + ((FORMS[u.form] && FORMS[u.form].mv) || 0);
+  let mv = typeOf(b, u).mv - (b.winter && u.side === 'A' ? 1 : 0) + ((u.elite && ELITES[u.elite].mv) || 0) + ((FORMS[u.form] && FORMS[u.form].mv) || 0);
   const open = [start];
   while (open.length) {
     open.sort((a, c) => a.cost - c.cost);
@@ -267,7 +310,7 @@ export function reachable(b, u) {
 export function pathTo(node) { const p = []; for (let n = node; n; n = n.prev) p.unshift({ q: n.q, r: n.r }); return p; }
 
 function rangeOf(b, u) {
-  let r = TYPES[u.type].range;
+  let r = typeOf(b, u).range;
   if (u.type === 'bow' && ['wall', 'hill'].includes(tileAt(b, u.q, u.r).t)) r += 1;
   return r;
 }
@@ -286,7 +329,7 @@ export function attackTargets(b, u, from = u) {
 
 // ---------- 戰鬥計算 ----------
 export function previewDamage(b, u, t, from = u) {
-  const ty = TYPES[u.type];
+  const ty = typeOf(b, u);
   let d = u.troops * 0.085 * (0.55 + u.str / 110) * ty.atk;
   if (t.kind === 'gate') {
     d *= u.type === 'siege' ? 9 : 1;
@@ -299,7 +342,9 @@ export function previewDamage(b, u, t, from = u) {
   if (u.trait === '神射' && u.type === 'bow') d *= 1.15;
   if (u.trait === '水戰' && tileAt(b, from.q, from.r).t === 'river') d *= 1.3;
   const tt = tileAt(b, e.q, e.r).t;
-  d *= TERRAIN[tt].def / TYPES[e.type].def;
+  d *= tdef(b, tt) / typeOf(b, e).def;
+  // 水戰：順風射擊與火船較有利
+  if (b.wind && (e.q - from.q) * b.wind.dir > 0 && (dist(from, e) > 1 || u.type === 'siege')) d *= 1 + 0.08 * b.wind.str;
   if (e.trait === '鐵壁') d *= 0.9;
   if (e.trait === '善守' && e.side === 'D') d *= 0.85;
   // 夾擊：目標周圍每多一支我軍 +10%
@@ -364,6 +409,12 @@ export function doAttack(s, b, u, t) {
     hurt(b, e, d, ev);
     u.fs += e.dead ? 2 : 1;
     b.log.push(`${u.name}攻擊${e.name}，造成 ${Math.round(d)} 傷亡。`);
+    if (b.water && u.type === 'siege') {
+      const tt = tileAt(b, e.q, e.r);
+      tt.fire = Math.max(tt.fire, 3);
+      ev.push({ kind: 'fire', q: e.q, r: e.r });
+      b.log.push(`${u.name}的火船撞上${e.name}，烈焰沖天！`);
+    }
     // 反擊：近戰且相鄰
     if (!e.dead && dist(u, e) === 1 && e.type !== 'siege' && !e.conf) {
       const cd = previewDamage(b, e, { kind: 'unit', unit: u }) * 0.5 * (0.9 + rand(s) * 0.2);
@@ -517,12 +568,20 @@ export function endPhase(s, b) {
   if (b.side === 'A') {
     b.turn++;
     // 燃燒
+    const spread = [];
     for (const t of b.tiles) {
       if (!t.fire) continue;
       const u = unitAt(b, t.q, t.r);
-      if (u) hurt(b, u, u.troops * 0.05 + 60, ev);
+      if (u) hurt(b, u, b.water && t.t === 'river' ? u.troops * 0.1 + 120 : u.troops * 0.05 + 60, ev);   // 船上起火更難撲滅
+      // 水戰：火勢順風延燒到下風處的船隻
+      if (b.wind && t.t === 'river' && t.fire >= 2) for (const n of neighbors(t.q, t.r)) {
+        if ((n.q - t.q) * b.wind.dir <= 0) continue;
+        const nt = tileAt(b, n.q, n.r);
+        if (nt.t === 'river' && !nt.fire && rand(s) < 0.25 + 0.2 * b.wind.str) spread.push(nt);
+      }
       t.fire--;
     }
+    for (const nt of spread) { nt.fire = 2; ev.push({ kind: 'fire', q: nt.q, r: nt.r }); }
     for (const u of alive(b)) u.energy = clamp(u.energy + 10, 0, 100);
     resolveFallen(s, b);
     checkEnd(b);
@@ -576,7 +635,7 @@ function positionScore(b, u, h) {
     if (h.q < 10) sc -= 25; // 不輕易出城
     sc -= dist(h, b.keep) * (alive(b, 'A').some(a => dist(a, b.keep) <= 3) ? 10 : 0);
   }
-  sc += (1 - TERRAIN[t].def) * 60;
+  sc += (1 - tdef(b, t)) * 60;
   if (tileAt(b, h.q, h.r).fire) sc -= 80;
   // 危險度：鄰近敵軍數
   const threats = alive(b, u.side === 'A' ? 'D' : 'A').filter(e => dist(e, h) <= 2).length;
