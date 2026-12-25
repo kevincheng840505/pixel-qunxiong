@@ -1,4 +1,5 @@
 // 起始劇本：依各年代大事件設定勢力、領地、武將與兵力。不碰畫面。
+import { initItems } from './items.js';
 // 190 年為基本劇本（data.js 的原始資料）；其他年份在基本劇本上覆寫。
 import * as R from './rules.js';
 import { FACTIONS, ALL_FACTIONS, cityId } from './data.js';
@@ -267,6 +268,7 @@ export function newScenarioGame(sid, player, seed, opt = {}) {
   const s = R.newGame(player, seed, opt);
   s.scenario = sc.id;
   if (sc.factions) applyScenario(s, sc, player);
+  initItems(s);
   return s;
 }
 
