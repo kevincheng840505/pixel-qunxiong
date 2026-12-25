@@ -99,12 +99,13 @@ function reliefImage() {
 }
 export const reliefReady = () => !!reliefImage();
 // 寫實 2D 大地圖（Gemini 依 relief.webp 重繪的厚塗地形）
-let painted = null, paintedLoading = false;
+let painted = null, paintedLoading = false, paintedFailed = false;
 function paintedImage() {
   if (painted || paintedLoading || typeof Image === 'undefined') return painted;
   paintedLoading = true;
   const img = new Image();
   img.onload = () => { painted = img; assetVer++; };
+  img.onerror = () => { paintedFailed = true; assetVer++; };
   img.src = new URL('../img/map/painted.webp', import.meta.url).href;
   return null;
 }
@@ -372,7 +373,8 @@ export function drawTerrain(ctx, s, view, z, blend) {
   }
   if (blend > 0) {
     ctx.globalAlpha = blend;
-    const d = !painted && detailLayer(s.season);
+    // 細節層只在厚塗大地圖載入失敗時才需要（建一次要好幾秒，以前大地圖還在下載時就先建，白白卡住畫面）
+    const d = paintedFailed && detailLayer(s.season);
     if (d) ctx.drawImage(d, ...src(null, DK));
     ctx.drawImage(hexOwners(s).cv, ...src(null, RK));
     ctx.globalAlpha = 1;
