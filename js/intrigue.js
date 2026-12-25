@@ -3,6 +3,7 @@
 import { GENERALS } from './data.js';
 import { bl } from './facility.js';
 import { histKeep } from './history.js';
+import { addScout, addSpy, spyAt, sightOf, FOG } from './fog.js';
 import {
   ADJ, city, gen, fac, citiesOf, gensIn, gensOf, atPeace, chance, pick, clamp, log, changeRel, randInt,
   power, bordering, gainExp, facName,
@@ -32,6 +33,13 @@ for (const [k, names] of BOND_DEF) {
   for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) STATIC.set(pairKey(ids[i], ids[j]), k);
 }
 for (const g of GENERALS) if (g.kin && ID.has(g.kin) && !STATIC.has(pairKey(g.id, ID.get(g.kin)))) STATIC.set(pairKey(g.id, ID.get(g.kin)), '親族');
+// 某武將的固定關係（圖鑑用）：{ 對方姓名: 關係 }
+export function staticBonds(name) {
+  const id = ID.get(name), out = {};
+  if (!id) return out;
+  for (const [k, v] of STATIC) { const [a, b] = k.split('-').map(Number); if (a === id || b === id) out[GENERALS[(a === id ? b : a) - 1].name] = v; }
+  return out;
+}
 export const KNOWN_AT = 6;   // 並肩打勝仗幾次結為知己
 
 export function bondOf(s, a, b) {
@@ -155,11 +163,13 @@ export const SCHEMES = {
   sow: { name: '離間', gold: 100, desc: '挑撥敵將與君主，降低其忠誠' },
   poach: { name: '挖角', gold: 300, desc: '以重金延攬敵將，成功則帶著人投效' },
   fake: { name: '偽報', gold: 150, desc: '假傳軍令，使敵軍部隊停滯一個月' },
+  scout: { name: '斥候', gold: 40, desc: '派斥候探路，3 個月內看得到目標一帶的城池與部隊（戰爭迷霧）', range: 3 },
+  spy: { name: '細作', gold: 120, desc: '安插細作潛伏敵城，12 個月內持續回報該城與鄰近據點的動靜；可能被查獲' },
 };
 const RANGE = 2;   // 據點距離（站）
-function hops(from) {
+function hops(from, range = RANGE) {
   const seen = new Map([[from, 0]]), q = [from];
-  while (q.length) { const x = q.shift(), d = seen.get(x); if (d >= RANGE) continue; for (const y of ADJ[x]) if (!seen.has(y)) { seen.set(y, d + 1); q.push(y); } }
+  while (q.length) { const x = q.shift(), d = seen.get(x); if (d >= range) continue; for (const y of ADJ[x]) if (!seen.has(y)) { seen.set(y, d + 1); q.push(y); } }
   return seen;
 }
 const hostileTo = (s, fid, o) => o && o !== fid && fac(s, o).alive && !fac(s, fid).alliance[o];
@@ -168,7 +178,10 @@ const armyPos = a => (a.edge ? [a.edge.from, a.edge.to] : [a.at]);
 
 // 可施計的目標：{ kind, id, label, fid }
 export function schemeTargets(s, fid, cid, kind) {
-  const near = hops(cid);
+  const near = hops(cid, SCHEMES[kind].range || RANGE);
+  // 斥候：範圍內目前看不到的據點；細作：別人的城（還沒有我方細作）
+  if (kind === 'scout') { const see = sightOf(s, fid); return [...near.keys()].filter(id => !see.has(id)).map(id => ({ kind, id, fid: city(s, id).owner || null })); }
+  if (kind === 'spy') return [...near.keys()].map(id => city(s, id)).filter(c => c.owner && c.owner !== fid && !fac(s, fid).alliance[c.owner] && !spyAt(s, fid, c.id)).map(c => ({ kind, id: c.id, fid: c.owner }));
   if (kind === 'fake') return (s.armies || []).filter(a => hostileTo(s, fid, a.faction) && armyPos(a).some(x => near.has(x)) && !(a.hold > 0)).map(a => ({ kind, id: a.id, fid: a.faction }));
   const cs = [...near.keys()].map(id => city(s, id)).filter(c => hostileTo(s, fid, c.owner));
   if (kind === 'rumor') return cs.map(c => ({ kind, id: c.id, fid: c.owner }));
@@ -176,9 +189,13 @@ export function schemeTargets(s, fid, cid, kind) {
 }
 
 export function schemeChance(s, fid, g, t) {
-  const base = { rumor: 55, sow: 50, poach: 22, fake: 45 }[t.kind];
+  const base = { rumor: 55, sow: 50, poach: 22, fake: 45, scout: 85, spy: 55 }[t.kind];
   let p = base;
-  if (t.kind === 'fake') {
+  if (t.kind === 'scout') {
+    p += (g.int - 60) * 0.3;
+  } else if (t.kind === 'spy') {
+    p += (g.int - bestInt(s, t.id, t.fid)) * 1.0;
+  } else if (t.kind === 'fake') {
     const a = s.armies.find(x => x.id === t.id);
     p += (g.int - Math.max(...a.units.map(u => gen(s, u.genId).int))) * 1.2;
   } else if (t.kind === 'rumor') {
@@ -197,7 +214,7 @@ export function schemeChance(s, fid, g, t) {
   }
   if (g.trait === '鬼謀') p += 15;
   if (g.office === '軍師') p += 10;
-  const tc = t.kind === 'rumor' ? city(s, t.id) : t.kind === 'fake' ? null : city(s, gen(s, t.id).city);
+  const tc = t.kind === 'rumor' || t.kind === 'spy' ? city(s, t.id) : t.kind === 'fake' || t.kind === 'scout' ? null : city(s, gen(s, t.id).city);
   p -= 12 * bl(tc, 'beacon');
   return clamp(Math.round(p), 3, 90);
 }
@@ -211,6 +228,7 @@ export function doScheme(s, fid, gid, t) {
   f.gold -= S_.gold; g.acted = true;
   const vic = t.fid === s.player;
   if (!chance(s, p)) {
+    if (t.kind === 'scout') { gainExp(s, g, { int: 1 }); return { ok: true, win: false, msg: `${g.name}派出的斥候沒有回來（成功率 ${p}%）。` }; }
     changeRel(s, fid, t.fid, -5);
     gainExp(s, g, { int: 1 });
     const msg = `${g.name}的${S_.name}之計被識破了（成功率 ${p}%）。`;
@@ -219,7 +237,13 @@ export function doScheme(s, fid, gid, t) {
   }
   gainExp(s, g, { int: 3 });
   let msg = '';
-  if (t.kind === 'rumor') {
+  if (t.kind === 'scout') {
+    addScout(s, fid, t.id);
+    msg = `${g.name}的斥候摸清了${city(s, t.id).name}一帶，${FOG.scoutMonths} 個月內看得到那裡的動靜。`;
+  } else if (t.kind === 'spy') {
+    addSpy(s, fid, t.id);
+    msg = `${g.name}在${city(s, t.id).name}安插了細作，${FOG.spyMonths} 個月內持續回報。`;
+  } else if (t.kind === 'rumor') {
     const c = city(s, t.id), d = 8 + Math.round(g.int / 8), lost = Math.round(c.troops * 0.04);
     c.order = clamp(c.order - d, 0, 100); c.troops -= lost;
     msg = `${g.name}在${c.name}散佈流言，民心 -${d}，守軍逃散 ${lost}。`;

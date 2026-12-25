@@ -5,6 +5,7 @@ import { STORY } from './story.js';
 import { sanitizeChal } from './challenge.js';
 import { ITEMS, initItems } from './items.js';
 import { AIMS } from './corps.js';
+import { REFORMS } from './reform.js';
 
 export const SAVE_VERSION = R.SAVE_VERSION;
 export const SLOTS = ['auto', 1, 2, 3];
@@ -70,6 +71,13 @@ export const MIGRATIONS = {
   8: s => {
     s.bandits = []; s.convoys = []; s.corps = [];
     s.version = 9;
+  },
+  // v9 → v10：戰爭迷霧（舊存檔預設關閉，可到選單開啟）、制度改革（名望從 0 開始）、戰火餘燼
+  9: s => {
+    s.opt = { ...s.opt, fog: 'off' };
+    for (const f of Object.values(s.factions)) { f.fame = 0; f.reforms = {}; }
+    s.scouts = []; s.spies = []; s.intel = {};
+    s.version = 10;
   },
 };
 
@@ -205,6 +213,22 @@ function normalize(s) {
     .map(k => ({ id: k.id, name: typeof k.name === 'string' ? k.name.slice(0, 8) : '軍團', leader: k.leader, cities: k.cities.filter(cityOk), aim: k.aim, rep: null }));
   s.corpsSeq = Math.max(+s.corpsSeq || 0, ...s.corps.map(k => k.id));
   for (const a of s.armies) if (a.corps != null && !s.corps.some(k => k.id === a.corps)) a.corps = null;
+  // 戰爭迷霧、制度改革、戰火餘燼、本局戰績
+  s.opt.fog = s.opt.fog === 'off' ? 'off' : 'on';
+  const facIn = id => typeof id === 'string' && Object.hasOwn(s.factions, id);
+  const watch = list => (Array.isArray(list) ? list : []).filter(v => v && facIn(v.f) && cityOk(v.c) && Number.isFinite(v.until)).map(v => ({ f: v.f, c: v.c, until: v.until }));
+  s.scouts = watch(s.scouts); s.spies = watch(s.spies);
+  const intel = {};
+  if (s.intel && typeof s.intel === 'object') for (const [k, m] of Object.entries(s.intel)) {
+    if (cityOk(+k) && m && ['t', 'w', 'g', 'at'].every(x => Number.isFinite(m[x]))) intel[+k] = { t: m.t, w: m.w, g: m.g, o: facIn(m.o) ? m.o : null, at: m.at };
+  }
+  s.intel = intel;
+  for (const f of Object.values(s.factions)) {
+    f.fame = Number.isFinite(f.fame) ? Math.max(0, f.fame) : 0;
+    f.reforms = f.reforms && typeof f.reforms === 'object' ? Object.fromEntries(Object.entries(f.reforms).filter(([k, v]) => REFORMS[k] && Number.isFinite(v))) : {};
+  }
+  for (const c of s.cities) { if (Number.isFinite(c.burn) && c.burn > 0) c.burn = Math.min(12, Math.round(c.burn)); else delete c.burn; }
+  for (const g of s.generals) { if (g.rec && Number.isFinite(g.rec.b) && Number.isFinite(g.rec.w)) g.rec = { b: g.rec.b, w: g.rec.w }; else delete g.rec; }
 }
 
 // 檢查載入的資料不會讓遊戲當掉，並濾掉能被當成 HTML 的字元（匯入的檔案可能來自別人）

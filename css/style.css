@@ -808,3 +808,31 @@ body.picking #maptabs, body.picking #coach { display: none; }
 .corps { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; margin: 8px 0; background: var(--bg2); }
 .corps h3 { margin: 0 0 2px; padding: 0; border: 0; font-size: 17px; }
 #bottombar #btn-fast { flex: 0 0 46px; letter-spacing: 0; padding-left: 0; padding-right: 0; }
+
+/* ---------- v2 第三批：迷霧、制度、圖鑑 ---------- */
+.note.fog { border-left-color: #6f86a8; background: rgba(90,110,150,.12); }
+.cinfo.fogged { opacity: .7; }
+.note.bio { line-height: 1.7; }
+.rf-tree { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
+.rf-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rf-col h4 { margin: 0 0 2px; text-align: center; color: var(--tx2); font-size: 13px; letter-spacing: .2em; }
+.rf { display: flex; flex-direction: column; gap: 3px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; font-size: 12.5px; background: rgba(255,255,255,.02); }
+.rf b { font-size: 14px; }
+.rf .good { color: #7fc98f; }
+.rf .bad { color: #e08a78; }
+.rf small { color: var(--tx3); }
+.rf.can { border-color: var(--acc); }
+.rf.on { border-color: #c9a53f; background: rgba(201,165,63,.1); }
+.rf .btn { align-self: flex-start; margin-top: 2px; }
+.rf-arrow { text-align: center; color: var(--tx3); font-style: normal; font-size: 10px; line-height: 1; }
+@media (max-width: 560px) { .rf-tree { grid-template-columns: 1fr; } }
+.cx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; margin-top: 8px; }
+.cx-g { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 2px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; opacity: .45; }
+.cx-g.lv1, .cx-g.lv2 { opacity: 1; cursor: pointer; }
+.cx-g.lv2 { border-color: #c9a53f; background: rgba(201,165,63,.1); }
+.cx-g img { border-radius: 3px; }
+.cx-q { display: grid; place-items: center; width: 48px; height: 48px; background: rgba(255,255,255,.04); border-radius: 3px; font-style: normal; color: var(--tx3); font-size: 20px; }
+.cx-evs { display: flex; flex-wrap: wrap; gap: 5px; }
+.cx-ev { padding: 3px 8px; border: 1px solid var(--line); border-radius: 3px; font-size: 12.5px; color: var(--tx3); }
+.cx-ev.on { color: var(--tx1, #e8ecf2); border-color: var(--acc); }
+.item-row.lock { opacity: .5; }
