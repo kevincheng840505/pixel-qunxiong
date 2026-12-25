@@ -1,9 +1,0 @@
-<!doctype html><meta charset="utf-8"><title>劇情插圖預覽</title>
-<style>body{background:#111;color:#ccc;font:14px sans-serif;margin:16px}figure{display:inline-block;margin:8px}canvas{display:block;width:480px}</style>
-<div id="out"></div>
-<script type="module">
-import { SCENES, paint } from './paint.js';
-window.render = id => { const cv = document.createElement('canvas'); paint(cv, id); return cv.toDataURL('image/webp', 0.82); };
-window.ids = Object.keys(SCENES);
-for (const id of window.ids) { const f = document.createElement('figure'), cv = document.createElement('canvas'); paint(cv, id); f.append(cv, id); document.getElementById('out').append(f); }
-</script>
