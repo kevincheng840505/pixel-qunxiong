@@ -108,11 +108,41 @@ export function drawInkMap(ctx, s, view, opts = {}) {
   // 戰火與部隊
   const ak = (2.8 + 1.4 * bl) * px * dpr; ABL = bl;
   for (const f of opts.fx || []) { ctx.save(); ctx.translate(f.x, f.y); ctx.scale(ak, ak); ctx.translate(-f.x, -f.y); drawFx(ctx, f, now); ctx.restore(); }
+  // 盜賊（據點旁的黑旗）與運糧隊
+  for (const b of opts.bandits || []) { if (bl < 0.5 && b.kind !== 'city') continue; ctx.save(); ctx.translate(b.x, b.y); ctx.scale(ak, ak); drawBandit(ctx, b, now); ctx.restore(); }
+  for (const v of opts.convoys || []) { ctx.save(); ctx.translate(v.x, v.y); ctx.scale(ak, ak); drawConvoy(ctx, v, now); ctx.restore(); }
   for (const a of opts.armies || []) { ctx.save(); ctx.translate(a.x, a.y); ctx.scale(ak, ak); ctx.translate(-a.x, -a.y); drawArmy(ctx, a, now, opts.night); ctx.restore(); }
   // 雲霧與天候（螢幕上方飄過）
   WS = Math.min(1, 2.7 * dpr / z);
   drawMist(ctx, view, cw / z, ch / z, now, opts.night);
   drawWeather(ctx, view, cw / z, ch / z, now, s.season, opts.night);
+}
+
+// 盜賊：據點左下的破黑旗，人越多旗越大
+function drawBandit(c, b, now) {
+  const k = 0.8 + Math.min(1, b.troops / 5000) * 0.5, wv = Math.sin(now / 400 + b.x) * 0.5;
+  c.save(); c.translate(-6.5, 4); c.scale(k, k);
+  c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.ellipse(0.5, 0.4, 3, 1, 0, 0, 7); c.fill();
+  c.strokeStyle = '#2a1c12'; c.lineWidth = 0.55; c.beginPath(); c.moveTo(0, 0); c.lineTo(0, -8); c.stroke();
+  c.fillStyle = '#17120f'; c.strokeStyle = '#c94a32'; c.lineWidth = 0.35;
+  c.beginPath(); c.moveTo(0, -8); c.lineTo(5.6, -7.4 + wv); c.lineTo(4.4, -5.6 + wv); c.lineTo(5.8, -3.8 + wv); c.lineTo(0, -3.4); c.closePath(); c.fill(); c.stroke();
+  c.fillStyle = '#e9d9b8'; c.font = '700 3.4px serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('賊', 2.7, -5.6 + wv * 0.5);
+  c.restore();
+}
+// 運糧隊：一輛糧車，插著勢力的小旗
+function drawConvoy(c, v, now) {
+  const col = facColor(v.fid), bob = Math.sin(now / 260 + v.x) * 0.25;
+  if (v.sel) { c.strokeStyle = 'rgba(242,218,142,.95)'; c.lineWidth = 0.7; c.beginPath(); c.arc(0, -1.5, 4.6, 0, 7); c.stroke(); }
+  if (v.foe) { const ph = (now / 900) % 1; c.strokeStyle = `rgba(240,196,84,${0.8 * (1 - ph)})`; c.lineWidth = 0.5; c.beginPath(); c.arc(0, -1.5, 3.5 + ph * 3, 0, 7); c.stroke(); }
+  c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.ellipse(0, 0.9, 3.6, 1, 0, 0, 7); c.fill();
+  c.save(); c.translate(0, bob);
+  c.fillStyle = '#7a5a36'; c.strokeStyle = '#2a1c12'; c.lineWidth = 0.4;
+  c.beginPath(); c.rect(-3, -2.6, 6, 2.6); c.fill(); c.stroke();
+  c.fillStyle = '#d9c28c'; for (const dx of [-1.8, 0, 1.8]) { c.beginPath(); c.ellipse(dx, -3, 1.05, 0.95, 0, 0, 7); c.fill(); c.stroke(); }
+  c.fillStyle = '#2a1c12'; for (const dx of [-1.9, 1.9]) { c.beginPath(); c.arc(dx, 0.2, 1, 0, 7); c.fill(); }
+  c.strokeStyle = '#2a1c12'; c.lineWidth = 0.4; c.beginPath(); c.moveTo(2.8, -2.6); c.lineTo(2.8, -7); c.stroke();
+  c.fillStyle = col; c.beginPath(); c.moveTo(2.8, -7); c.lineTo(5.6, -6.2); c.lineTo(2.8, -5.2); c.closePath(); c.fill();
+  c.restore();
 }
 
 const TERRAIN_COLOR = { plain: '#6f8f4e', hill: '#a88a4a', forest: '#3f6b45', marsh: '#5c7c80', mountain: '#6b5440', plank: '#8a2f22', water: '#2f5f8a' };

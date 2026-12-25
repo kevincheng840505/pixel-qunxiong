@@ -37,7 +37,7 @@ export function createCorps(s, fid, leader, cities, aim = 'guard') {
   const k = { id: s.corpsSeq, name, leader, cities: cs, aim, rep: null };
   for (const id of cs) city(s, id).policy = null;   // 軍團接手，取消原本的委任
   s.corps.push(k);
-  return { ok: true, corps: k, msg: `編成${name}，由${g.name}統領${cs.length} 座據點，方針「${AIMS[aim].name}」。` };
+  return { ok: true, corps: k, msg: `編成${name}，由${g.name}統領 ${cs.length} 座據點，方針「${AIMS[aim].name}」。` };
 }
 export function setCorps(s, fid, id, patch) {
   const k = corpsById(s, id);

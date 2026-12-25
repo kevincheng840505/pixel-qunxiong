@@ -26,6 +26,10 @@ import * as WK from './challenge.js';
 import * as RP from './report.js';
 import { FACTIONS, TRAITS, PERSONALITIES, TERRAIN, KIND_NAME, MAP_W, MAP_H } from './data.js';
 import { DIFF, DIFF_KEYS, diffOf } from './difficulty.js';
+import * as IT from './items.js';
+import * as SE from './security.js';
+import * as SP from './supply.js';
+import * as CP from './corps.js';
 
 let S = null;
 let sel = null;
@@ -79,7 +83,9 @@ $('modal-box').addEventListener('click', e => {
 $('modal-box').addEventListener('input', e => { if (modalHandler && e.target.dataset.i) modalHandler('input:' + e.target.dataset.i, e.target, e); });
 
 // 回傳 Promise：選擇其中一個選項
+let attn = 0;   // 需要玩家看一眼的視窗次數（快轉時用來判斷要不要停）
 function choose(title, body, options, { closable = false } = {}) {
+  attn++;
   return new Promise(res => {
     openModal(`${title ? `<h3>${title}</h3>` : ''}${body}<div class="foot">${options.map((o, i) =>
       `<button class="btn ${o.cls || ''}" data-a="opt${i}" ${o.disabled ? 'disabled' : ''}>${o.label}</button>`).join('')}
@@ -479,7 +485,7 @@ requestAnimationFrame(loop);
 let drawnSig = '', drawnAt = 0;
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
 // 影響地圖畫面的狀態摘要：與上次重畫時相同就不必重畫
-const mapSig = () => `${V.x}|${V.y}|${V.z}|${CW}|${CH}|${DPR}|${sel}|${selArmy}|${hoverCity}|${hoverArmy}|${follow}|${night}|${!!pickMode}|${S.season}|${mapAssetVersion()}`;
+const mapSig = () => `${V.x}|${V.y}|${V.z}|${CW}|${CH}|${DPR}|${sel}|${selArmy}|${hoverCity}|${hoverArmy}|${follow}|${night}|${!!pickMode}|${S.season}|${mapAssetVersion()}|${(S.bandits || []).length}|${(S.convoys || []).length}`;
 const mapCovered = () => { const c = $('modal').classList; return !c.contains('hidden') && !c.contains('docked'); };
 
 function stepDisp(dt) {
@@ -534,7 +540,7 @@ function drawCanvas(t = performance.now()) {
   fx = fx.filter(f => !f.fade || t - f.fade < 700);
   const bl = regionBlend(V.z, zMin());
   const o = {
-    dpr: DPR, selected: sel, pick: pickMode ? pickMode.set : null, armies: armyViews(), t, night, fx,
+    dpr: DPR, selected: sel, pick: pickMode ? pickMode.set : null, armies: armyViews(), convoys: convoyViews(), bandits: banditViews(), t, night, fx,
     hover: hoverCity, blend: bl, zhou: focusZhou(),
   };
   drawInkMap($('map').getContext('2d'), S, V, o);
@@ -637,6 +643,13 @@ function drawLabels() {
 // 部隊頭像牌：武將頭像＋姓名兵力，元素重複使用（行軍時每幀更新位置不閃爍）
 const plaqueEls = new Map();
 let plaqueHits = [];
+// 運糧隊與盜賊（地圖上的小圖示）
+function convoyViews() {
+  return (S.convoys || []).map(v => { const p = AR.armyXY(S, v); return { id: v.id, x: p.x, y: p.y, fid: v.faction, sel: selArmy === v.id, mine: v.faction === S.player, foe: AR.hostile(S, S.player, v.faction) }; });
+}
+function banditViews() {
+  return (S.bandits || []).map(b => { const c = R.city(S, b.city); return { x: c.x, y: c.y, troops: b.troops, kind: c.kind }; });
+}
 function drawPlaques(armies, bl) {
   const box = $('plaques'), seen = new Set();
   plaqueHits = [];
@@ -870,7 +883,7 @@ function mapTap(sx, sy, touch = false) {
     if (c) { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(c.id); }
     return;
   }
-  const av = near(armyViews(), armyAt, touch ? 24 : 18);
+  const av = near([...armyViews(), ...convoyViews()], armyAt, touch ? 24 : 18);
   if (av) { selArmy = selArmy === av.id ? null : av.id; if (selArmy) sel = null; if (follow != null && selArmy) follow = selArmy; sheetFor(); renderMap(); renderPanel(); renderIntel(); return; }
   const c = cityHit(sx, sy, touch);
   // 天下圖點空地：拉近進入該處的州郡圖
@@ -1022,10 +1035,10 @@ function sheetFor() {
 let panelKey = '';
 function renderPanel() {
   const p = $('panel');
-  if (selArmy && !AR.armyOf(S, selArmy)) selArmy = null;
+  if (selArmy && !AR.targetOf(S, selArmy)) selArmy = null;
   const key = `${sel}|${selArmy}`;
   if (key !== panelKey) { panelKey = key; requestAnimationFrame(() => { p.scrollTop = 0; }); }
-  if (selArmy) { p.innerHTML = armyHtml(AR.armyOf(S, selArmy)); return; }
+  if (selArmy) { const u = AR.targetOf(S, selArmy); p.innerHTML = u.convoy ? convoyHtml(u) : armyHtml(u); return; }
   if (!sel) { p.innerHTML = overviewHtml(); return; }
   const c = R.city(S, sel);
   const mine = HE.canCommandCity(S, c.id), ours = c.owner === S.player;
@@ -1039,7 +1052,11 @@ function renderPanel() {
       ${c.kind !== 'pass' ? `<span>市集</span>${bar(c.market, cap, 'gold')}<span>${c.market}/${cap}</span>` : ''}
       <span>城防</span>${bar(c.wall, cap, 'blue')}<span>${c.wall}/${cap}</span>
       <span>民心</span>${bar(c.order, 100)}<span>${c.order}</span>
+      ${c.owner ? `<span>治安</span>${bar(SE.secOf(c), 100, SE.secOf(c) < 40 ? 'red' : SE.secOf(c) < 60 ? 'gold' : 'blue')}<span>${Math.round(SE.secOf(c))}</span>` : ''}
     </div>`;
+  const bd = SE.banditAt(S, c.id), corps = ours ? CP.corpsOf(S, c.id) : null;
+  if (bd) html += `<div class="note warn">🏴 <b>${esc(bd.name)}</b> 約 ${fmt(bd.troops)} 人盤踞城外：每月劫掠金錢、民心 -2、農商受損${ours ? `；人數超過守軍兩倍、民心又低於 ${SE.SEC.riseOrder} 時會爆發<b>民變</b>奪城` : ''}。</div>`;
+  if (corps) html += `<div class="note">🚩 <b>${esc(corps.name)}</b>（${esc(R.gen(S, corps.leader).name)}）・方針「${CP.AIMS[corps.aim].name}」：月底由軍團長調度城中待命的武將，不耗你的軍令。<button class="btn small" data-pa="corps">軍團</button></div>`;
   { const bs = FC.bldList(c); html += `<div class="bld-row"><span class="muted">設施 ${FC.usedSlots(c)}/${FC.slotsOf(c)}</span>${bs.length ? bs.map(n => `<span class="bld">${n}</span>`).join('') : '<span class="muted">尚未建設</span>'}</div>`; }
   if (c.kind === 'pass') html += `<div class="muted">關卡易守難攻，無法開墾與經商。</div>`;
   if (c.kind === 'port') html += `<div class="muted">港口可經水路與其他港口往來，部隊乘船行進較快。</div>`;
@@ -1053,10 +1070,12 @@ function renderPanel() {
       ${['draft', 'farm', 'market', 'wall', 'govern', 'search'].map(a => { const A_ = R.ACTIONS[a]; return `<button class="btn" data-pa="${a}" ${dis || (ok[a] === false ? 'disabled' : '')}>${A_.name}<small>令 1${A_.gold ? `・金 ${A_.gold}` : ''}</small></button>`; }).join('')}
       <button class="btn" data-pa="scheme" ${dis}>計略<small>令 1・金 100+</small></button>
       <button class="btn" data-pa="build" ${dis}>建設<small>令 1・金 ${Math.round(FC.BLD_COST[1] * 0.75)}+</small></button>
+      <button class="btn" data-pa="patrol" ${dis} title="提高治安；有盜賊時順手驅散一些">巡察<small>令 1</small></button>
+      ${bd ? `<button class="btn red" data-pa="suppress" ${dis}>討伐<small>令 1</small></button><button class="btn" data-pa="pacify" ${dis}>招安<small>令 1・金 ${SE.pacifyCost(bd)}</small></button>` : ''}
       ${S.hero ? '' : '<button class="btn" data-pa="reward">賞賜<small>金 100</small></button>'}
     </div>`;
     if (S.hero && !S.hero.fief.includes(c.id)) html += `<div class="note">你以${HE.heroRank(S).name}身分駐在此城，只能指揮自己${HE.heroRank(S).fief ? '' : `；出陣最多帶 ${fmt(HE.SOLO_TROOPS)} 兵`}。</div>`;
-    else html += `<div class="row deleg"><span class="muted">委任</span><span class="seg">${[['', '不委任'], ...Object.entries(CT.POLICIES).map(([k, v]) => [k, v.name])].map(([k, n]) => `<button class="btn small ${(c.policy || '') === k ? 'sel' : ''}" data-pa="pol:${k}" title="${k ? CT.POLICIES[k].desc : '全部親自下令'}">${n}</button>`).join('')}</span></div>
+    else if (!corps) html += `<div class="row deleg"><span class="muted">委任</span><span class="seg">${[['', '不委任'], ...Object.entries(CT.POLICIES).map(([k, v]) => [k, v.name])].map(([k, n]) => `<button class="btn small ${(c.policy || '') === k ? 'sel' : ''}" data-pa="pol:${k}" title="${k ? CT.POLICIES[k].desc : '全部親自下令'}">${n}</button>`).join('')}</span></div>
       ${c.policy ? `<div class="muted">月底時城中仍待命的武將會依「${CT.POLICIES[c.policy].name}」自動執行內政（不耗軍令，金保留 ${CT.DELEGATE_RESERVE}）。</div>` : ''}`;
     if (S.orders <= 0) html += `<div class="note">本月軍令已用完，請按「結束本月」。</div>`;
   } else if (ours) {
@@ -1116,9 +1135,11 @@ function overviewHtml() {
     <span>爵位</span><span>${esc(R.rankTitle(S, S.player))}${S.emperor === S.player ? '・奉天子' : ''}</span><span></span></div>
     ${foes.length ? `<div class="sec" style="color:var(--cinnabar)">⚠ 來犯敵軍</div><div class="glist">${foes.map(armyRow).join('')}</div>` : ''}
     ${ars.length ? `<div class="sec">出陣部隊</div><div class="glist">${ars.map(armyRow).join('')}</div>` : ''}
+    ${(() => { const bs = (S.bandits || []).filter(b => R.city(S, b.city).owner === S.player); return bs.length ? `<div class="sec" style="color:var(--cinnabar)">🏴 盜賊</div><div class="glist">${bs.map(b => `<div class="grow" data-cc="${b.city}"><b>${R.city(S, b.city).name}</b><span class="muted">${esc(b.name)}</span><span>${fmt(b.troops)} 人</span><span class="done">治安 ${Math.round(SE.secOf(R.city(S, b.city)))}</span></div>`).join('')}</div>` : ''; })()}
+    ${S.hero ? '' : `<div class="sec">軍團</div><div class="row"><button class="btn small" data-pa="corps">軍團編制</button><span class="muted">${CP.corpsList(S).length ? CP.corpsList(S).map(k => `${esc(k.name)}（${esc(R.gen(S, k.leader).name)}・${CP.AIMS[k.aim].name}・${k.cities.length} 城）`).join('　') : '把後方或一條戰線交給軍團長自動處理，不耗軍令'}</span></div>`}
     <div class="sec">我方據點</div>
     ${S.hero ? '' : `<div class="row"><span class="muted">委任</span><button class="btn small" data-pa="polall:bal">全部委任（均衡）</button><button class="btn small" data-pa="polall:">全部解除</button><span class="muted">${cs.filter(c => c.policy).length} / ${cs.length} 城委任中</span></div>`}
-    <div class="glist">${cs.map(c => `<div class="grow" data-cc="${c.id}"><b>${c.name}</b><span class="muted">${KIND_TAG(c)}${c.policy ? `・委任${CT.POLICIES[c.policy].name}` : ''}</span>
+    <div class="glist">${cs.map(c => `<div class="grow" data-cc="${c.id}"><b>${c.name}</b><span class="muted">${KIND_TAG(c)}${CP.corpsOf(S, c.id) ? `・${esc(CP.corpsOf(S, c.id).name)}` : c.policy ? `・委任${CT.POLICIES[c.policy].name}` : ''}</span>
       <span>兵 ${fmt(c.troops)}</span><span class="done">${R.gensIn(S, c.id, S.player).filter(g => !g.acted).length} 人待命</span></div>`).join('')}</div>
     <div class="sec">時令</div><div class="stats">
       <span>季節</span><span>${['春', '夏', '秋', '冬'][S.season]}${S.season === 3 ? '・行軍減速兩成' : ''}</span><span></span>
@@ -1144,9 +1165,9 @@ function armyHtml(a) {
     <span>行軍</span><span>${mode.name}・日行約 ${Math.round(AR.armyPace(a))} 里（平地）</span><span></span>
     <span>疲勞</span>${bar(fat, 100, fat >= 70 ? 'red' : fat >= 40 ? 'gold' : '')}<span>${fat}</span>
     <span>天候</span><span>${wNow.icon} ${wNow.name}${td ? `・上月末${td.rest ? '休整' : `日行 ${td.li} 里`}${td.t ? `（${TERRAINS[td.t].name}）` : ''}` : ''}</span><span></span>
-    ${mine ? `<span>糧草</span><span>${fmt(a.food)}（約 ${Math.floor(foodM)} 個月）</span><span></span>` : ''}</div>
+    ${mine ? `<span>糧草</span><span>${fmt(a.food)}（約 ${foodM < 1 ? `${Math.max(0, Math.round(foodM * 30))} 日` : `${foodM.toFixed(1)} 個月`}）</span><span></span>` : ''}</div>
     ${a.path.length ? terrainBar(a.edge ? a.edge.from : a.at, a.path) : ''}`;
-  if (a.icpt && (mine || a.faction === S.player)) { const t0 = AR.armyOf(S, a.icpt); html += `<div class="note">⚔ 迎擊中：追擊${t0 ? `${esc(facName(t0.faction))}軍${esc(AR.leaderOf(S, t0).name)}` : '敵軍'}，剩約 ${Math.max(0, Math.round(a.icptLeft || 0))} 日；追上就打野戰，不攻城。</div>`; }
+  if (a.icpt && (mine || a.faction === S.player)) { const t0 = AR.targetOf(S, a.icpt); html += `<div class="note">⚔ ${t0 && t0.convoy ? '劫糧' : '迎擊'}中：追擊${t0 ? (t0.convoy ? `${esc(facName(t0.faction))}的運糧隊` : `${esc(facName(t0.faction))}軍${esc(AR.leaderOf(S, t0).name)}`) : '敵軍'}，剩約 ${Math.max(0, Math.round(a.icptLeft || 0))} 日；追上就打野戰，不攻城。</div>`; }
   if (AR.lurking(a) && (mine || a.faction === S.player)) html += `<div class="note">🌿 伏兵中：敵軍行經${esc(R.city(S, a.at).name)}附近時突襲（剩 ${a.ambush} 個月）。入城即解除。</div>`;
   if (!mine && AR.hostile(S, S.player, a.faction) && !S.over) html += `<div class="actions"><button class="btn red" data-pa="icpt" ${S.orders <= 0 ? 'disabled' : ''}>迎擊<small>令 1</small></button></div><div class="muted">從附近的己方據點出兵追上它打野戰；追擊 ${AR.ICPT_DAYS} 日內未追上就回城。</div>`;
   if (mine) {
@@ -1159,12 +1180,28 @@ function armyHtml(a) {
     <div class="row"><span class="muted">行軍方式</span><span class="seg">${Object.entries(AR.MODES).map(([k, m]) => `<button class="btn small ${(a.mode || 'normal') === k ? 'sel' : ''}" data-pa="mode:${k}" title="${m.desc}">${m.name}</button>`).join('')}</span></div>
     <div class="muted">${mode.desc}。疲勞越高，戰鬥時攻擊越弱、受創越重。</div>`;
     if (fat >= 70) html += `<div class="note">⚠ 士卒疲憊，建議改為緩行或入城休整再戰。</div>`;
-    if (foodM < 2) html += `<div class="note">⚠ 糧草即將耗盡，斷糧後士兵每月逃散一成半。</div>`;
+    const cv = SP.convoyFor(S, a.id);
+    if (cv) html += `<div class="note">🛒 運糧隊在路上：糧 ${fmt(cv.food)}，約 ${SP.convoyEta(S, cv)} 日後送到。被敵軍攔到就會被劫走。</div>`;
+    else html += `<div class="row"><button class="btn small" data-pa="supply">催糧</button><span class="muted">請後方運糧（不耗軍令）。隨軍最多帶 ${SP.CARRY_MONTHS} 個月的糧；糧草剩不到半個月時${S.opt.supply === false ? '不會' : '會'}自動運補。</span><button class="btn small" data-pa="autosupply">${S.opt.supply === false ? '開啟' : '關閉'}自動運補</button></div>`;
+    if (foodM < 1 && !cv) html += `<div class="note">⚠ 糧草即將耗盡，斷糧後士兵每月逃散一成半。</div>`;
   }
   html += `<div class="sec">武將</div><div class="glist">${a.units.map(u => {
     const g = R.gen(S, u.genId);
     return `<div class="grow" data-g="${g.id}">${portraitImg(g)}<div><div class="nm">${esc(g.name)}</div><div class="st"><span>勇${g.str}</span><span>謀${g.int}</span></div></div><span class="muted">${u.elite ? EL.ELITES[u.elite].name : T.TYPES[u.type].name}</span><b>${fmt(u.troops)}</b></div>`;
   }).join('')}</div>`;
+  return html;
+}
+
+// 運糧隊面板
+function convoyHtml(v) {
+  const a = AR.armyOf(S, v.to), mine = v.faction === S.player;
+  const where = v.edge ? `${R.city(S, v.edge.from).name} 往 ${R.city(S, v.edge.to).name} 途中` : `在${R.city(S, v.at).name}`;
+  let html = `<div class="ph"><h2>運糧隊</h2>${facTag(v.faction)}</div>
+    <div class="stats"><span>位置</span><span>${where}</span><span></span>
+    <span>送往</span><span>${a ? `${esc(AR.leaderOf(S, a).name)}軍（約 ${SP.convoyEta(S, v)} 日）` : '—'}</span><span></span>
+    ${mine ? `<span>糧草</span><span>${fmt(v.food)}</span><span></span>` : ''}</div>`;
+  if (mine) html += `<div class="note">運糧隊沒有護衛，被敵軍部隊攔到就會被劫走。派兵沿途護送，或先掃清糧道上的敵軍。</div>`;
+  else if (AR.hostile(S, S.player, v.faction) && !S.over) html += `<div class="actions"><button class="btn red" data-pa="icpt" ${S.orders <= 0 ? 'disabled' : ''}>劫糧<small>令 1</small></button></div><div class="muted">從附近的己方據點出兵攔截；追上就奪走七成糧草，對方部隊斷糧後每月逃散一成半。</div>`;
   return html;
 }
 
@@ -1187,7 +1224,8 @@ function needOrder() {
 }
 
 function panelAction(a) {
-  if (selArmy) { armyAction(a, AR.armyOf(S, selArmy)); return; }
+  if (a === 'corps') { openCorps(); return; }
+  if (selArmy) { armyAction(a, AR.targetOf(S, selArmy)); return; }
   if (a === 'indep') {
     const fief = S.hero.fief.map(id => R.city(S, id).name).join('、');
     choose('起兵自立？', `<p>帶著封地（${esc(fief)}）與城中武將脫離${esc(R.fac(S, S.player).name)}，自立為一方諸侯。舊主將視你為死敵。</p>`, [{ label: '起兵自立', cls: 'red' }, { label: '再想想' }], { closable: true }).then(k => {
@@ -1217,6 +1255,7 @@ function panelAction(a) {
   if (a === 'transfer') { if (needOrder()) openTransfer(c.id); return; }
   if (a === 'scheme') { if (needOrder()) openScheme(c.id); return; }
   if (a === 'build') { if (needOrder()) openBuild(c.id); return; }
+  if (a === 'patrol' || a === 'suppress' || a === 'pacify') { if (needOrder()) pickSecurity(c.id, a); return; }
   if (!needOrder()) return;
   pickGeneral(c.id, a);
 }
@@ -1247,12 +1286,14 @@ function armyAction(act, a) {
   if (!a) return;
   // 玩家親自下達行軍指令時，取消迎擊與伏兵
   if (['reroute', 'halt', 'recall'].includes(act)) { a.icpt = null; a.icptLeft = 0; a.ambush = 0; }
+  if (act === 'supply') { const r = SP.sendConvoy(S, a); toast(r.msg, 3500); if (r.ok) R.log(S, r.msg); renderAll(); return; }
+  if (act === 'autosupply') { S.opt.supply = S.opt.supply === false; toast(S.opt.supply ? '已開啟自動運補' : '已關閉自動運補：糧草要自己催'); renderPanel(); return; }
   if (act === 'icpt') {
     if (!needOrder()) return;
     const set = new Set(R.citiesOf(S, S.player).filter(c => R.gensIn(S, c.id, S.player).some(g => !g.acted && !g.travel && HE.commandable(S, g)) && c.troops >= 100 && AR.canIntercept(S, S.player, c.id, a.id).ok).map(c => c.id));
     if (!set.size) { toast('附近沒有可以出兵迎擊的據點'); return; }
     const tid = a.id;
-    enterPick(`迎擊${AR.leaderOf(S, a).name}軍：選擇出兵的己方據點`, set, id => openMuster(id, null, { kind: 'icpt', target: tid }), () => renderAll());
+    enterPick(a.convoy ? '劫糧：選擇出兵的己方據點' : `迎擊${AR.leaderOf(S, a).name}軍：選擇出兵的己方據點`, set, id => openMuster(id, null, { kind: 'icpt', target: tid }), () => renderAll());
     return;
   }
   if (act.startsWith('mode:')) { a.mode = act.slice(5); toast(`改為${AR.MODES[a.mode].name}`); renderAll(); return; }
@@ -1301,6 +1342,31 @@ function pickGeneral(cid, act) {
     if (!r.ok) { toast(r.msg); return; }
     S.orders--;
     closeModal(); toast(r.msg, 3500); R.log(S, r.msg);
+    renderAll();
+  }, { dock: true });
+  $('modal-box').querySelectorAll('.grow').forEach(el => el.setAttribute('data-a', 'g'));
+}
+
+// ---------- 治安：巡察、討伐、招安 ----------
+function pickSecurity(cid, kind) {
+  const c = R.city(S, cid), b = SE.banditAt(S, cid);
+  const K = {
+    patrol: { name: '巡察', stat: 'str', desc: '帶兵巡視城郊，提高治安；有盜賊時順手驅散一些。治安越低越容易冒出盜賊。', pv: g => `治安 +${SE.patrolGain(g)}`, run: g => SE.patrol(S, S.player, cid, g) },
+    suppress: { name: '討伐', stat: 'str', desc: b ? `出兵剿滅${b.name}（約 ${fmt(b.troops)} 人）。打贏可收編降眾、奪回贓物，治安 +20；打輸折損一成半兵力。` : '', pv: g => `勝算 ${SE.suppressChance(S, cid, g)}%`, run: g => SE.suppress(S, S.player, cid, g) },
+    pacify: { name: '招安', stat: 'cha', desc: b ? `花金 ${SE.pacifyCost(b)} 收編${b.name}：成功後六成賊眾編入守軍；不成則白花一半的錢。` : '', pv: g => `成功率 ${SE.pacifyChance(S, cid, g)}%`, run: g => SE.pacify(S, S.player, cid, g) },
+  }[kind];
+  const gens = R.gensIn(S, cid, S.player).filter(g => HE.commandable(S, g) && !g.travel).sort((x, y) => y[K.stat] - x[K.stat]);
+  openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>${K.name}・${c.name}</h3>
+    <div class="note">${K.desc} 請選擇負責的武將：</div>
+    <div class="glist">${gens.map(g => genRow(g, true, g.acted ? 'dis' : '', { stat: K.stat, preview: g.acted ? '' : K.pv(g) })).join('') || '<span class="muted">城中沒有可以派遣的武將</span>'}</div>`,
+  (a, el) => {
+    const gid = +el.closest('[data-g]')?.dataset.g;
+    if (!gid) return;
+    const r = K.run(gid);
+    if (!r.ok) { toast(r.msg); return; }
+    S.orders--;
+    closeModal(); toast(r.msg, 5000); R.log(S, r.msg, r.win === false ? 'warn' : r.win ? 'good' : '');
+    AU.sfx(r.win === false ? 'thud' : r.win ? 'up' : 'click');
     renderAll();
   }, { dock: true });
   $('modal-box').querySelectorAll('.grow').forEach(el => el.setAttribute('data-a', 'g'));
@@ -1454,7 +1520,8 @@ function openMuster(from, dest, task = null) {
   const unitsNow = () => [...st.cfg.entries()].map(([genId, v]) => ({ genId, ...v }));
   const days = () => { const p = path(); return p ? AR.pathDays(S, S.player, from, p, unitsNow().filter(u => u.troops > 0), st.mode) : 0; };
   const months = () => days() / AR.DAYS;
-  const autoFood = () => { if (!st.foodManual) st.food = Math.min(R.fac(S, S.player).food, Math.ceil(total() * AR.FOOD_RATE * (Math.ceil(months()) + 3) / 10) * 10); };
+  const foodCap = () => Math.min(R.fac(S, S.player).food, SP.carryCap(total()));
+  const autoFood = () => { st.food = st.foodManual ? Math.min(st.food, foodCap()) : Math.min(foodCap(), Math.ceil(total() * AR.FOOD_RATE * (months() + 1) / 10) * 10); };
   const rebalance = () => {
     const n = st.cfg.size; if (!n) return;
     const per = Math.floor(Math.min(src.troops * 0.8, cap) / n / 100) * 100;
@@ -1498,8 +1565,8 @@ function openMuster(from, dest, task = null) {
       }).join('')}</div>
       <div class="sec">③ 糧草與出發</div>
       <div class="note">出陣兵力 <b id="tot">${fmt(total())}</b> / 城內 ${fmt(src.troops)}${cap < src.troops ? `（非封地最多 ${fmt(cap)}）` : ''}<br>
-        攜帶糧草 <b id="food">${fmt(st.food)}</b>（每月耗 <span id="fpm">${fmt(total() * AR.FOOD_RATE)}</span>，現有 ${fmt(f.food)}）
-        <input type="range" min="0" max="${f.food}" step="10" value="${st.food}" data-i="food" style="width:100%">
+        攜帶糧草 <b id="food">${fmt(st.food)}</b>（每月耗 <span id="fpm">${fmt(total() * AR.FOOD_RATE)}</span>，現有 ${fmt(f.food)}；隨軍最多帶 ${SP.CARRY_MONTHS} 個月，不夠時後方會派運糧隊）
+        <input type="range" min="0" max="${foodCap()}" step="10" value="${st.food}" data-i="food" style="width:100%">
         ${S.season === 3 ? '<br>⚠ 冬季北方與山區常下雪，行軍緩慢、易生凍傷' : S.month >= 4 && S.month <= 8 ? '<br>⚠ 夏秋之際南方有瘴癘' : ''}</div>
       <div class="foot"><button class="btn red big" data-a="go" ${st.dest && (!icpt || tgt) ? '' : 'disabled'}>${icpt ? '出城迎擊！' : amb ? '埋伏！' : '出陣！'}（軍令 1）</button></div>`,
     (a, el) => {
@@ -1522,7 +1589,7 @@ function openMuster(from, dest, task = null) {
         el.value = c.troops; $('tr' + id).textContent = fmt(c.troops);
         autoFood();
         $('tot').textContent = fmt(total()); $('food').textContent = fmt(st.food); $('fpm').textContent = fmt(total() * AR.FOOD_RATE);
-        const fr = $('modal-box').querySelector('[data-i=food]'); if (fr) fr.value = st.food;
+        const fr = $('modal-box').querySelector('[data-i=food]'); if (fr) { fr.max = foodCap(); fr.value = st.food; }
       } else if (a === 'go') {
         if (!needOrder()) return;
         const units = [...st.cfg.entries()].filter(([, v]) => v.troops > 0).map(([genId, v]) => ({ genId, ...v }));
@@ -1663,6 +1730,7 @@ $('bottombar').addEventListener('click', e => {
   const a = e.target.closest('[data-act]')?.dataset.act;
   if (!a || busy) return;
   if (a === 'endturn') endTurn();
+  if (a === 'fast') openFast();
   if (a === 'generals') openGenerals();
   if (a === 'diplomacy') { if (S.hero) toast('外交由主公定奪；起兵自立或繼承君位後才能主持外交'); else openDiplomacy(); }
   if (a === 'log') openChronicle('log');
@@ -1671,9 +1739,27 @@ $('bottombar').addEventListener('click', e => {
 $('btn-menu').addEventListener('click', () => { if (!busy) openMenu(); });
 $('tb-fac').addEventListener('click', e => { if (e.target.closest('[data-chal]') && !busy) openChalInfo(); });
 
-async function endTurn() {
+// 快轉：連續結束數個月；有戰報、劇情、事件要你看，或敵軍來犯時就停下
+async function fastForward(n) {
+  for (let i = 0; i < n; i++) {
+    const a0 = attn;
+    await endTurn(true);
+    if (!S || S.over || !$('screen-game').classList.contains('active')) return;
+    if (attn !== a0) { if (i + 1 < n) toast(`推進了 ${i + 1} 個月：有事發生，先停下來`, 3500); return; }
+    if (S.armies.some(isThreat)) { toast(`推進了 ${i + 1} 個月：敵軍來犯，先停下來`, 3500); return; }
+  }
+  toast(`推進了 ${n} 個月`, 3000);
+}
+function openFast() {
+  const cs = R.citiesOf(S, S.player), auto = cs.filter(c => c.policy || CP.corpsOf(S, c.id)).length;
+  choose('連續推進', `<p>連續結束數個月，不必每個月按一次。期間有重要軍報、劇情、事件，或敵軍來犯時會自動停下。</p>
+    <p class="muted">${auto} / ${cs.length} 座據點已委任或編入軍團，推進期間會自動處理；其餘據點的武將會閒著。</p>`,
+  [{ label: '3 個月', cls: 'red' }, { label: '6 個月' }, { label: '12 個月' }], { closable: true }).then(k => { if (k >= 0) fastForward([3, 6, 12][k]); });
+}
+
+async function endTurn(auto = false) {
   if (pickMode) { pickMode = null; drawMap(); }
-  if (S.orders > 0) {
+  if (S.orders > 0 && !auto) {
     const k = await choose('結束本月？', `<p>還有 ${S.orders} 點軍令沒有使用。</p>`, [{ label: '結束本月', cls: 'red' }], { closable: true });
     if (k !== 0) return;
   }
@@ -1682,6 +1768,7 @@ async function endTurn() {
   document.body.classList.add('marching');
   const marker = S.log[0];
   CT.delegateMonth(S, S.player);
+  CP.corpsMonth(S, S.player);
   if (S.hero) {
     // 主公（電腦）治理其餘城池；玩家可指揮的武將本月不再被調用
     for (const g of R.gensOf(S, S.player)) if (HE.commandable(S, g)) g.acted = true;
@@ -1706,6 +1793,7 @@ async function endTurn() {
       const c = R.city(S, e.node); addFx(c.x, c.y, 'capture'); hist(S.turn).c++; if (e.faction === S.player) AU.sfx('drum');
       if (S.hero && e.faction === S.player && HE.heroGen(S).city === e.node) { S.hero.bonus += HE.CAPTURE_MERIT; R.log(S, `${HE.heroGen(S).name}攻下${c.name}，功績 +${HE.CAPTURE_MERIT}。`, 'good'); }
     }
+    for (const e of ev) if (e.kind === 'raid') { addFx(e.x, e.y, 'field'); if (e.faction === S.player) AU.sfx('win'); else if (e.from === S.player) AU.sfx('thud'); }
     await wait(250);
   }
   marchStep = -1;
@@ -1718,7 +1806,8 @@ async function endTurn() {
   const news = [];
   for (const l of S.log) { if (l === marker) break; news.push(l); }
   const imp = news.filter(l => l.kind === 'big' || l.kind === 'warn' || l.kind === 'good');
-  if (imp.length) {
+  // 快轉時只有大事與警訊才停下來報告
+  if (imp.length && (!auto || imp.some(l => l.kind === 'big' || l.kind === 'warn'))) {
     if (imp.some(l => l.kind === 'good')) AU.sfx('up');
     await choose(`${R.seasonName(S)}・軍報`, `<div>${imp.slice(0, 14).map(l => `<div class="logline ${l.kind}">${esc(l.text)}</div>`).join('')}</div>
       ${news.length > imp.length ? `<div class="muted">其他消息 ${news.length - imp.length} 則，可在「史冊・軍報」查看。</div>` : ''}`, [{ label: '確定', cls: 'red' }]);
@@ -1736,6 +1825,13 @@ async function endTurn() {
     const k = auto ? (ev.ev.ai ? ev.ev.ai(S, ev.city, R.fac(S, S.player)) : R.fac(S, S.player).gold >= 500 ? 0 : 1) : await choose(`事件：${ev.ev.title}`, `<div class="note">${esc(ev.ev.text(ev.city))}</div>`, ev.ev.choices.map(c => ({ label: c.label })));
     R.applyEvent(S, S.player, ev, k);
     R.log(S, `${ev.city.name}${ev.ev.title}：${ev.ev.choices[k].label}`);
+  }
+  // 商人獻寶
+  const offer = S.hero ? null : IT.merchantOffer(S);
+  if (offer) {
+    const k = await choose('商人獻寶', `<p>有商人帶來一件稀世珍寶，開價 <b>${offer.price}</b> 金（現有 ${fmt(R.fac(S, S.player).gold)}）。</p>
+      <div class="note"><b>${offer.item.name}</b>（${offer.item.kind}）：${IT.bonusText(offer.item)}<br><span class="muted">${esc(offer.item.desc)}</span></div>`, [{ label: `買下（金 ${offer.price}）`, cls: 'red' }, { label: '婉拒' }]);
+    if (k === 0) { const r = IT.buy(S, S.player, offer.item.id, offer.price); toast(r.msg, 4000); if (r.ok) { R.log(S, r.msg, 'good'); AU.sfx('up'); } }
   }
   for (const pr of aiProposals(S)) {
     const f = R.fac(S, pr.from);
@@ -2005,14 +2101,118 @@ async function openReport(outcome, { over = false } = {}) {
 }
 
 // ---------- 武將一覽 ----------
+// ---------- 寶物 ----------
+const itemChip = it => `<span class="item k-${{ 兵器: 'w', 坐騎: 'h', 書冊: 'b', 珍寶: 't' }[it.kind]}" title="${esc(it.desc)}">${it.name}</span>`;
+const itemLine = it => `<b>${it.name}</b><span class="muted">${it.kind}</span><span class="up">${IT.bonusText(it)}</span>`;
+function openItems(tab = 'mine') {
+  const fid = S.player, store = IT.treasury(S, fid), lord = !S.hero;
+  const held = IT.ITEMS.map(it => ({ it, w: IT.whereabouts(S, it) })).filter(x => x.w.g && x.w.fid === fid);
+  const all = IT.ITEMS.map(it => ({ it, w: IT.whereabouts(S, it) }));
+  const where = w => w.g ? `${esc(w.g.name)}${w.fid ? `（${esc(facName(w.fid))}）` : '（在野）'}` : w.store ? `${esc(facName(w.fid))}庫藏` : `流落民間・傳聞在${R.city(S, w.wild).name}一帶`;
+  const body = tab === 'mine' ? `
+    <div class="sec">庫藏（${store.length}）</div>
+    <div class="glist">${store.map(it => `<div class="grow item-row"><div>${itemLine(it)}<div class="muted">${esc(it.desc)}</div></div>${lord ? `<button class="btn small red" data-a="give" data-i="${it.id}">賞賜</button>` : ''}</div>`).join('') || '<span class="muted">庫藏是空的。俘獲持有寶物的敵將、在傳聞的城池「訪賢」、或向商人購買，都能得到寶物。</span>'}</div>
+    <div class="sec">麾下武將持有（${held.length}）</div>
+    <div class="glist">${held.map(({ it, w }) => `<div class="grow item-row">${portraitImg(w.g, 32)}<div>${itemLine(it)}<div class="muted">${esc(w.g.name)}・忠誠 ${w.g.loyalty}</div></div>${lord ? `<button class="btn small" data-a="take" data-i="${it.id}">收回</button>` : ''}</div>`).join('') || '<span class="muted">還沒有人持有寶物</span>'}</div>`
+    : `<div class="muted">天下名品共 ${all.length} 件。流落民間的，派武將到傳聞的城池「訪賢」有機會尋獲（謀、德越高越容易）。</div>
+    <div class="glist">${all.map(({ it, w }) => `<div class="grow item-row ${w.fid === fid ? 'own' : ''}"><div>${itemLine(it)}<div class="muted">${where(w)}</div></div></div>`).join('')}</div>`;
+  openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>寶物</h3>
+    <div class="row"><span class="seg"><button class="btn small ${tab === 'mine' ? 'sel' : ''}" data-a="tab" data-v="mine">我方</button><button class="btn small ${tab === 'all' ? 'sel' : ''}" data-a="tab" data-v="all">天下名品</button></span>
+    <span class="muted">每人每類（兵器、坐騎、書冊、珍寶）各持一件；賞賜不耗軍令。</span></div>${body}`,
+  (a, el) => {
+    if (a === 'tab') openItems(el.dataset.v);
+    if (a === 'give') openGive(el.dataset.i);
+    if (a === 'take') { const r = IT.take(S, fid, el.dataset.i); toast(r.msg, 3500); if (r.ok) R.log(S, r.msg); openItems('mine'); renderAll(); }
+  });
+}
+function openGive(id) {
+  const it = IT.itemById(id), key = Object.entries(it.b).sort((a, b) => b[1] - a[1])[0][0];
+  const gens = R.gensOf(S, S.player).sort((a, b) => b[key] - a[key]);
+  openModal(`<button class="btn small close-x" data-a="back">✕</button><h3>賞賜・${it.name}</h3>
+    <div class="note">${it.kind}：${IT.bonusText(it)}。<span class="muted">${esc(it.desc)}</span><br>賞給臣下可提高忠誠；對方已有同類寶物時，舊的收回庫藏。</div>
+    <div class="glist">${gens.map(g => { const old = IT.itemsOf(S, g).find(o => o.kind === it.kind); return `<div class="grow" data-a="g" data-g="${g.id}">${portraitImg(g)}<div><div class="nm">${R.fac(S, S.player).ruler === g.id ? '👑' : ''}${esc(g.name)}</div>
+      <div class="st"><span class="${key === 'str' ? 'hl' : ''}">勇${g.str}</span><span class="${key === 'int' ? 'hl' : ''}">謀${g.int}</span><span class="${key === 'pol' ? 'hl' : ''}">治${g.pol}</span><span class="${key === 'cha' ? 'hl' : ''}">德${g.cha}</span></div></div>
+      <span class="muted">忠${g.loyalty}${old ? `<br>現持${old.name}` : ''}</span></div>`; }).join('')}</div>`,
+  (a, el) => {
+    if (a === 'back') { openItems('mine'); return; }
+    const gid = +el.closest('[data-g]')?.dataset.g; if (!gid) return;
+    const r = IT.give(S, S.player, id, gid);
+    toast(r.msg, 4000); if (r.ok) { R.log(S, r.msg); AU.sfx('up'); }
+    openItems('mine'); renderAll();
+  });
+}
+
+// ---------- 軍團 ----------
+function openCorps() {
+  if (S.hero) { toast('扮演武將時不能編組軍團'); return; }
+  const list = CP.corpsList(S), fid = S.player;
+  const card = k => {
+    const L = R.gen(S, k.leader), rep = k.rep && k.rep.turn >= S.turn - 1 ? k.rep : null;
+    return `<div class="corps"><div class="captive">${portraitImg(L, 56)}<div><h3>${esc(k.name)}</h3><div class="muted">軍團長 <b>${esc(L.name)}</b>（勇${L.str} 謀${L.int} 德${L.cha}）・每月可下 ${CP.corpsOrders(S, k)} 道軍團令</div>
+      <div class="row" style="margin:4px 0 0"><span class="seg">${Object.entries(CP.AIMS).map(([a, v]) => `<button class="btn small ${k.aim === a ? 'sel' : ''}" data-a="aim" data-k="${k.id}" data-v="${a}" title="${v.desc}">${v.name}</button>`).join('')}</span></div></div></div>
+      <div class="muted">${CP.AIMS[k.aim].desc}。</div>
+      <div class="bld-row">${k.cities.map(id => `<span class="bld">${R.city(S, id).name}</span>`).join('')}</div>
+      ${rep ? `<div class="muted">上月：${rep.went.length ? esc(rep.went.join('；')) : `完成 ${rep.acts} 項內政`}${rep.gold ? `・花費金 ${rep.gold}` : ''}</div>` : ''}
+      <div class="row"><button class="btn small" data-a="cities" data-k="${k.id}">調整據點</button><button class="btn small" data-a="leader" data-k="${k.id}">換軍團長</button><button class="btn small danger" data-a="disband" data-k="${k.id}">解散</button></div></div>`;
+  };
+  openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>軍團（${list.length} / ${CP.CORPS_MAX}）</h3>
+    <div class="note">把一批據點交給軍團長：每個月底，他會調度這些城裡<b>還待命</b>的武將做內政、徵兵、調兵，方針為「進攻」時還會自己出兵攻城，打下的城併入軍團。<b>不耗你的軍令</b>，但花的是同一個國庫（金會保留 ${CP.CORPS_RESERVE}）。你仍然可以親自指揮軍團的城。</div>
+    ${list.map(card).join('') || '<div class="muted">還沒有軍團。領地一大，把後方或次要戰線交給軍團，就能專心打主要的一路。</div>'}
+    ${list.length < CP.CORPS_MAX ? '<div class="foot"><button class="btn red" data-a="new">新編軍團</button></div>' : ''}`,
+  (a, el) => {
+    const id = +el.dataset.k;
+    if (a === 'new') pickCorpsLeader(null);
+    if (a === 'aim') { CP.setCorps(S, fid, id, { aim: el.dataset.v }); openCorps(); renderAll(); }
+    if (a === 'leader') pickCorpsLeader(id);
+    if (a === 'cities') pickCorpsCities(id, CP.corpsById(S, id).leader, new Set(CP.corpsById(S, id).cities), CP.corpsById(S, id).aim);
+    if (a === 'disband') { const r = CP.disbandCorps(S, id); toast(r.msg); openCorps(); renderAll(); }
+  });
+}
+function pickCorpsLeader(id) {
+  const k = id ? CP.corpsById(S, id) : null;
+  const gens = R.gensOf(S, S.player).filter(g => CP.leaderOk(S, S.player, g, k)).sort((a, b) => b.str + b.int + b.cha - (a.str + a.int + a.cha));
+  openModal(`<button class="btn small close-x" data-a="back">✕</button><h3>${k ? `${esc(k.name)}・換軍團長` : '新編軍團 ① 選軍團長'}</h3>
+    <div class="note">謀、勇越高，出兵的判斷越準；德 80 以上每月多一道軍團令。軍團長不必親自在軍團的城裡。</div>
+    <div class="glist">${gens.map(g => `<div class="grow" data-a="g" data-g="${g.id}">${portraitImg(g)}<div><div class="nm">${esc(g.name)}</div><div class="st"><span>勇${g.str}</span><span>謀${g.int}</span><span>治${g.pol}</span><span>德${g.cha}</span></div></div><span class="muted">${genWhere(g)}<br>忠${g.loyalty}</span></div>`).join('') || '<span class="muted">沒有可任命的武將</span>'}</div>`,
+  (a, el) => {
+    if (a === 'back') { openCorps(); return; }
+    const gid = +el.closest('[data-g]')?.dataset.g; if (!gid) return;
+    if (k) { const r = CP.setCorps(S, S.player, id, { leader: gid }); toast(r.msg); openCorps(); renderAll(); }
+    else pickCorpsCities(null, gid, new Set(), 'guard');
+  });
+}
+function pickCorpsCities(id, leader, set, aim) {
+  const k = id ? CP.corpsById(S, id) : null;
+  const cs = R.citiesOf(S, S.player).filter(c => !CP.corpsOf(S, c.id) || CP.corpsOf(S, c.id) === k);
+  const draw = () => openModal(`<button class="btn small close-x" data-a="back">✕</button><h3>${k ? `${esc(k.name)}・調整據點` : `新編軍團 ② 選據點與方針（軍團長 ${esc(R.gen(S, leader).name)}）`}</h3>
+    ${k ? '' : `<div class="row"><span class="muted">方針</span><span class="seg">${Object.entries(CP.AIMS).map(([a, v]) => `<button class="btn small ${aim === a ? 'sel' : ''}" data-a="aim" data-v="${a}">${v.name}</button>`).join('')}</span></div><div class="muted">${CP.AIMS[aim].desc}。</div>`}
+    <div class="row"><button class="btn small" data-a="all">全選</button><button class="btn small" data-a="none">全不選</button><span class="muted">已選 ${set.size} 座</span></div>
+    <div class="glist">${cs.map(c => `<div class="grow ${set.has(c.id) ? 'sel' : ''}" data-a="c" data-c="${c.id}"><b>${set.has(c.id) ? '☑' : '☐'} ${c.name}</b><span class="muted">${KIND_TAG(c)}</span><span>兵 ${fmt(c.troops)}</span><span class="done">${R.gensIn(S, c.id, S.player).length} 將</span></div>`).join('') || '<span class="muted">沒有可編入的據點</span>'}</div>
+    <div class="foot"><button class="btn red" data-a="ok" ${set.size ? '' : 'disabled'}>${k ? '確定' : '編成軍團'}</button></div>`,
+  (a, el) => {
+    if (a === 'back') { openCorps(); return; }
+    if (a === 'aim') { aim = el.dataset.v; draw(); }
+    if (a === 'all') { cs.forEach(c => set.add(c.id)); draw(); }
+    if (a === 'none') { set.clear(); draw(); }
+    if (a === 'c') { const cid = +el.dataset.c; if (set.has(cid)) set.delete(cid); else set.add(cid); draw(); }
+    if (a === 'ok') {
+      const r = k ? CP.setCorps(S, S.player, id, { cities: [...set] }) : CP.createCorps(S, S.player, leader, [...set], aim);
+      toast(r.msg, 4000); if (r.ok) { R.log(S, r.msg); AU.sfx('drum'); }
+      openCorps(); renderAll();
+    }
+  });
+  draw();
+}
+
 function openGenerals() {
   const gens = R.gensOf(S, S.player).sort((a, b) => b.str + b.int - a.str - a.int);
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>我方武將（${gens.length}）</h3>
+    <div class="row"><button class="btn small" data-a="items">寶物（庫藏 ${IT.treasury(S, S.player).length}）</button>${S.hero ? '' : `<button class="btn small" data-a="corps">軍團（${CP.corpsList(S).length}）</button>`}</div>
     <div class="note">官職：${CT.officeSummary(S, S.player).map(o => `<b>${o.k}</b> ${o.hs.map(g => esc(g.name)).join('、') || '—'}（${o.hs.length}/${o.n}）`).join('　')}<br><span class="muted">點武將可任免官職；名額隨爵位增加。${Object.entries(CT.OFFICES).map(([k, o]) => `${k}：${o.desc}`).join('；')}。</span></div>
     <div class="glist">${gens.map(g => `<div class="grow" data-a="g" data-g="${g.id}">${portraitImg(g)}<div><div class="nm">${esc(g.name)}</div>
-      <div class="st"><span>勇${g.str}</span><span>謀${g.int}</span><span>治${g.pol}</span><span>德${g.cha}</span>${g.grown ? `<span class="up">▲${g.grown}</span>` : ''}${g.office ? `<span class="bond">${g.office}</span>` : ''}</div></div>
+      <div class="st"><span>勇${g.str}</span><span>謀${g.int}</span><span>治${g.pol}</span><span>德${g.cha}</span>${g.grown ? `<span class="up">▲${g.grown}</span>` : ''}${g.office ? `<span class="bond">${g.office}</span>` : ''}${IT.itemsOf(S, g).map(itemChip).join('')}</div></div>
       <div class="muted">${genWhere(g)}<br>忠${g.loyalty}</div><span class="done">${genState(g)}</span></div>`).join('')}</div>`,
-  (a, el) => { if (a === 'g') openGeneral(+el.dataset.g, true); });
+  (a, el) => { if (a === 'g') openGeneral(+el.dataset.g, true); if (a === 'items') openItems(); if (a === 'corps') openCorps(); });
 }
 
 function openGeneral(id, back) {
@@ -2024,6 +2224,7 @@ function openGeneral(id, back) {
     <div class="stats"><span>勇</span>${bar(g.str, 100, 'red')}<span>${g.str}</span><span>謀</span>${bar(g.int, 100, 'blue')}<span>${g.int}</span>
     <span>治</span>${bar(g.pol, 100)}<span>${g.pol}</span><span>德</span>${bar(g.cha, 100, 'gold')}<span>${g.cha}</span></div>
     <div class="note"><b>天賦・${g.trait}</b>：${TRAITS[g.trait].desc}<br><b>性格・${g.pers}</b>：${PERSONALITIES[g.pers]}</div>
+    ${(() => { const its = IT.itemsOf(S, g); return its.length ? `<div class="note"><b>寶物</b>：${its.map(it => `${itemChip(it)}<span class="muted">${IT.bonusText(it)}</span>`).join('　')}<br><span class="muted">能力加成已算在上面的數值裡。</span></div>` : ''; })()}
     ${(() => { const bs = IN.bondsOf(S, g).filter(b => b.g.status !== 'dead' || IN.goodBond(b.k)); return bs.length ? `<div class="note"><b>人物關係</b>：${bs.map(b => `<span class="bond ${b.k === '宿敵' ? 'foe' : ''}">${b.k}・${esc(b.g.name)}${b.g.status === 'dead' ? '（已故）' : ''}</span>`).join(' ')}<br><span class="muted">與交好者同隊出陣攻擊 +10%，對上宿敵攻擊 +15%；招降、登用時交情也有影響。</span></div>` : ''; })()}
     ${!S.hero && g.faction === S.player && !isRuler && g.status === 'active' ? `<div class="note"><b>官職</b>：${g.office ? `${g.office}（${CT.OFFICES[g.office].desc}）` : '無'}
       <div class="row" style="margin:4px 0 0">${Object.keys(CT.OFFICES).map(k => { const n = CT.officeSlots(S, S.player, k), h = CT.holders(S, S.player, k).length; return `<button class="btn small ${g.office === k ? 'sel' : ''}" data-a="office" data-k="${k}" ${g.office === k || h < n ? '' : 'disabled'}>${k} ${h}/${n}</button>`; }).join('')}${g.office ? '<button class="btn small" data-a="office" data-k="">解任</button>' : ''}</div></div>` : g.office ? `<div class="note"><b>官職</b>：${g.office}</div>` : ''}
@@ -2209,11 +2410,15 @@ function openMenu() {
     <div class="sec">備份</div><div class="row"><button class="btn" data-a="export">匯出備份</button><button class="btn" data-a="import">匯入備份</button><span>JSON 檔，可換裝置或瀏覽器續玩</span></div>
     <div class="sec">聲音</div>
     <div class="row vol"><label>音效</label><input type="range" id="vol-sfx" min="0" max="100" value="${Math.round(AU.volume('sfx') * 100)}"><label>配樂</label><input type="range" id="vol-bgm" min="0" max="100" value="${Math.round(AU.volume('bgm') * 100)}"></div>
+    <div class="sec">經營</div><div class="row"><button class="btn" data-a="items">寶物</button><button class="btn" data-a="corps">軍團</button><button class="btn" data-a="fast">連續推進</button><span>寶物庫與天下名品、軍團編制、一次推進數個月</span></div>
     <div class="sec">戰報</div><div class="row"><button class="btn" data-a="report">結算戰報</button><span>整理目前戰況成圖卡，可下載、分享到 Threads</span></div>
     <div class="sec">其他</div><div class="row"><button class="btn" data-a="loadm">讀取存檔</button><button class="btn" data-a="help">玩法說明</button><button class="btn danger" data-a="title">回到標題</button></div>`,
   (a, el) => {
     if (a === 'save' && saveSlot(el.dataset.s)) openMenu();
     if (a === 'loadm') openLoadMenu();
+    if (a === 'items') openItems();
+    if (a === 'corps') openCorps();
+    if (a === 'fast') { closeModal(); openFast(); }
     if (a === 'report') { closeModal(); openReport('settle'); }
     if (a === 'export') exportSave(SV.pack(S));
     if (a === 'import') importSave();
@@ -2241,6 +2446,18 @@ function openHelp() {
     <li>敵我部隊在路上相遇會打<b>野戰</b>（水路上是水戰），沒有城牆，12 回合內分勝負。</li>
     <li>點地圖上的部隊旗幟可以改變目的地、停下或撤回。抵達己方據點會自動入城。</li>
     <li>部隊每月消耗糧草，糧盡士兵會逃散。冬季行軍較慢。</li></ul>
+    <h4>軍團與連續推進</h4><ul><li><b>軍團</b>（選單或「武將」頁）：把一批據點交給一位軍團長，選方針「內政／守備／進攻」。每個月底他會調度城裡還待命的武將，不耗你的軍令；方針為進攻時會自己出兵，兵臨城下若發現守軍已增援就收兵，打下的城併入軍團。最多 ${CP.CORPS_MAX} 個軍團，花的是同一個國庫（保留金 ${CP.CORPS_RESERVE}）。軍團長謀、勇越高判斷越準。</li>
+      <li><b>連續推進</b>：「結束本月」左邊的 ⏩，一次推進 3、6 或 12 個月；有重要軍報、劇情、事件或敵軍來犯就自動停下。配合委任與軍團，後期不必每座城每個月點一次。</li></ul>
+    <h4>寶物</h4><ul><li>天下名品共 ${IT.ITEMS.length} 件：兵器、坐騎加勇，書冊加謀或治，珍寶加德。開局時在史實持有者身上（呂布的方天畫戟與赤兔、關羽的青龍偃月刀……），其餘流落民間。</li>
+      <li><b>取得</b>：俘獲持有寶物的敵將會繳獲；到「寶物 → 天下名品」查傳聞地點，派武將去那座城「訪賢」有機會尋獲；偶爾有商人上門兜售；部分劇情也會得到。</li>
+      <li><b>賞賜</b>：庫藏的寶物可賞給臣下（不耗軍令），能力立刻提升、忠誠上升；收回則忠誠 -15。每人每類各持一件。名馬的主人戰敗時多半能脫身不被俘；傳國玉璽讓各城民心每季 +1；青囊書延壽五年。</li></ul>
+    <h4>治安、盜賊與民變</h4><ul><li>每座據點有<b>治安</b>：駐軍多、民心高、有武將鎮守就會慢慢上升；剛打下來的城 -${SE.SEC.captureLoss}，徵兵 -${SE.SEC.draftLoss}，施政 +${SE.SEC.governGain}。</li>
+      <li>治安低於 ${SE.SEC.spawnBelow} 的據點容易冒出<b>盜賊</b>（地圖上的黑旗）：每月劫掠金錢、民心 -2、農商受損，而且越聚越多。駐軍多的城，守軍平日就會把小股盜賊清掉。</li>
+      <li><b>巡察</b>提高治安並驅散部分賊眾；<b>討伐</b>打贏可收編降眾、奪回贓物；<b>招安</b>花錢把六成賊眾編入守軍，城裡若有隱居的豪傑還可能跟著出山。</li>
+      <li>盜賊超過守軍兩倍、民心又低於 ${SE.SEC.riseOrder} 時可能爆發<b>民變</b>：城池被奪、變成中立。電腦勢力也會遇到，那就是趁虛而入的機會。</li></ul>
+    <h4>運糧與劫糧</h4><ul><li>部隊隨軍最多帶 <b>${SP.CARRY_MONTHS} 個月</b>的糧。糧草剩不到半個月時，後方最近的己方據點會自動派出<b>運糧隊</b>（地圖上的糧車），沿己方或友好勢力的據點送到軍前；也可以在部隊面板按「催糧」。</li>
+      <li>運糧隊沒有護衛，被敵軍部隊（或伏兵）攔到就會被<b>劫走</b>七成。點敵方的糧車按「劫糧」可以派兵去攔；斷了糧的部隊每月逃散一成半。</li>
+      <li>深入敵境、後方沒有相連的己方據點時，運糧隊過不去，只能速戰速決。</li></ul>
     <h4>迎擊、攔截與伏兵</h4><ul><li><b>迎擊</b>：點地圖上的敵軍部隊按「迎擊」（1 軍令），選一座己方據點出兵。迎擊部隊會一路追著目標，追上就打野戰，不會攻城；45 日內追不上或目標退走就自動回城。電腦也會出城迎擊來犯的部隊，或攔截要搶佔它鄰近中立城的敵軍。</li>
       <li><b>伏兵</b>：城池面板的「伏兵」（1 軍令）讓部隊埋伏在據點外，最多 3 個月；敵軍行經附近時由我方先手，伏兵從兩側與前方殺出，敵方部分部隊第一回合陷入混亂。智謀高的主將較適合。</li>
       <li><b>野戰地形</b>：兩軍在哪裡相遇就在哪種地形開打：平原、丘陵、林地、沼澤、渡口，翻山時是兩側高山夾著的<b>山道</b>。</li>
@@ -2292,7 +2509,7 @@ function openHelp() {
 }
 
 // 測試用：網址加上 ?debug 時開放內部狀態
-if (location.search.includes('debug')) window.__qx = { get S() { return S; }, V, cityHit, handleCaptives, gameOver, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; },
+if (location.search.includes('debug')) window.__qx = { get S() { return S; }, IT, SE, SP, CP, openItems, openCorps, fastForward, endTurn, V, cityHit, handleCaptives, gameOver, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; },
   get sel() { return sel; }, set sel(v) { sel = v; selArmy = null; renderAll(); }, set selArmy(v) { selArmy = v; sel = null; renderAll(); }, openMuster, pick: id => { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(id); } };
 
 // 手機：點日期展開／收合本年時間軸

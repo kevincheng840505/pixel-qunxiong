@@ -789,3 +789,22 @@ body.picking #maptabs, body.picking #coach { display: none; }
 .hero-box { margin-bottom: 10px; padding: 8px; border: 1px solid var(--line2); border-radius: 4px; background: rgba(63, 127, 214, .08); }
 .hero-box .ph { display: flex; align-items: center; gap: 8px; }
 .hero-box .ph h2 { margin: 0; }
+
+/* ---------- v2 第二批：寶物、治安、運糧、軍團 ---------- */
+.note.warn { border-left-color: var(--cinnabar, #c94a32); background: rgba(201,74,50,.1); }
+.note .btn.small { margin-left: 6px; vertical-align: middle; }
+.item { display: inline-block; padding: 1px 6px; margin: 2px 2px 0 0; border-radius: 3px; font-size: 12px; border: 1px solid transparent; }
+.item.k-w { background: #4a2420; color: #f3c9bd; border-color: #6d342c; }
+.item.k-h { background: #3d3320; color: #ecd9a6; border-color: #5c4d2e; }
+.item.k-b { background: #1f3350; color: #b9d3f5; border-color: #2e4a72; }
+.item.k-t { background: #3a2a4a; color: #dcc6f0; border-color: #54406b; }
+.grow.item-row { cursor: default; align-items: center; }
+.grow.item-row > div { flex: 1; min-width: 0; }
+.grow.item-row .btn { margin-left: auto; flex: none; }
+.item-row .up { color: #7fc98f; }
+.grow.item-row > div:first-of-type b { margin-right: 6px; }
+.grow.item-row .up { margin-left: 6px; font-size: 12px; }
+.grow.item-row.own { border-color: var(--acc); }
+.corps { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; margin: 8px 0; background: var(--bg2); }
+.corps h3 { margin: 0 0 2px; padding: 0; border: 0; font-size: 17px; }
+#bottombar #btn-fast { flex: 0 0 46px; letter-spacing: 0; padding-left: 0; padding-right: 0; }
