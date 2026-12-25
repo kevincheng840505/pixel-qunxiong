@@ -5,7 +5,7 @@ import * as T from './tactics.js';
 import { runTactical, cutOn } from './battleui.js';
 import { SIGS } from './signature.js';
 import { storyArt } from './storyart.js';
-import { drawInkMap, drawInkTitle, clampView, nodeScale, nodeBox, mapAssetVersion } from './inkmap.js';
+import { drawInkMap, clampView, nodeScale, nodeBox, mapAssetVersion } from './inkmap.js';
 import { regionBlend, drawMinimap, minimapToMap, hexHere, ownerVersion } from './terramap.js';
 import { zhouAt, zhouOfCity, BIOME } from './region.js';
 import { aiMilitary, aiProposals } from './ai.js';
@@ -15,6 +15,7 @@ import * as A from './art.js';
 import * as SV from './save.js';
 import * as ST from './story.js';
 import * as SC from './scenario.js';
+import * as GA from './gameart.js';
 import * as AU from './audio.js';
 import * as IN from './intrigue.js';
 import * as CT from './court.js';
@@ -102,19 +103,11 @@ function choose(title, body, options, { closable = false } = {}) {
 }
 
 // ---------- 標題 ----------
-let titleAnim = 0;
-function animTitle(t) {
-  const cv = $('title-art');
-  if ($('screen-title').classList.contains('active')) drawInkTitle(cv.getContext('2d'), t);
-  titleAnim = requestAnimationFrame(animTitle);
-}
 
 // 所有按鈕的點擊音
 document.addEventListener('click', e => { if (e.target.closest('button, .btn')) AU.sfx('click'); }, true);
 
 export function initTitle() {
-  cancelAnimationFrame(titleAnim);
-  titleAnim = requestAnimationFrame(animTitle);
   $('btn-continue').disabled = !localStorage.getItem('pxqx.auto');
   tut = null;
   renderTitleExtras();
@@ -173,7 +166,7 @@ $('sel-opts').addEventListener('click', e => {
 const getScn = () => SC.scenarioById(localStorage.getItem('pxqx.scn') || '190').id;
 function renderScenarios() {
   const cur = getScn();
-  $('scn-list').innerHTML = SC.SCENARIOS.map(sc => `<button class="scn pixbox ${sc.id === cur ? 'on' : ''}" data-scn="${sc.id}">
+  $('scn-list').innerHTML = SC.SCENARIOS.map(sc => `<button class="scn pixbox ${sc.id === cur ? 'on' : ''}" data-scn="${sc.id}" style="background-image:url('${GA.scnArt(sc.id)}')">
     <b>${sc.fic ? '假想' : sc.year}</b><span>${esc(sc.title)}</span><small>${esc(sc.event)}</small></button>`).join('')
     + `<p class="scn-desc">${esc(SC.scenarioById(cur).desc)}</p>`;
 }
@@ -1510,7 +1503,7 @@ function openBuild(cid) {
   const rows = Object.entries(FC.BLD).filter(([, B]) => B.kinds.includes(c.kind)).map(([k, B]) => {
     const lvl = FC.bl(c, k), cb = FC.canBuild(c, k), cost = cb.ok ? R.buildCost(c, k, g) : 0;
     const why = !cb.ok ? cb.msg : f.gold < cost ? '金不足' : '';
-    return `<div class="grow bld-opt ${why ? 'off' : ''}" data-a="b" data-k="${k}"><div><div class="nm">${B.name}${lvl ? `<span class="lv">${lvl} 級</span>` : ''}</div><div class="st"><span>${B.desc}</span></div></div><span class="pv">${why ? `<span class="muted">${esc(why)}</span>` : `${lvl ? '擴建' : '興建'}・金 ${cost}`}</span></div>`;
+    return `<div class="grow bld-opt ${why ? 'off' : ''}" data-a="b" data-k="${k}">${GA.artImg(GA.bldArt(k), 'bld-art', 56)}<div><div class="nm">${B.name}${lvl ? `<span class="lv">${lvl} 級</span>` : ''}</div><div class="st"><span>${B.desc}</span></div></div><span class="pv">${why ? `<span class="muted">${esc(why)}</span>` : `${lvl ? '擴建' : '興建'}・金 ${cost}`}</span></div>`;
   }).join('');
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>建設・${c.name}</h3>
     <div class="note">每座據點有 ${FC.slotsOf(c)} 個建設格（已用 ${FC.usedSlots(c)}），設施可擴建到 ${FC.BLD_MAX} 級。由一名待命武將主持、耗軍令 1；政治越高越省金。城池易主時設施一併移交。</div>
@@ -1881,7 +1874,7 @@ async function endTurn(auto = false) {
   const offer = S.hero ? null : IT.merchantOffer(S);
   if (offer) {
     const k = await choose('商人獻寶', `<p>有商人帶來一件稀世珍寶，開價 <b>${offer.price}</b> 金（現有 ${fmt(R.fac(S, S.player).gold)}）。</p>
-      <div class="note"><b>${offer.item.name}</b>（${offer.item.kind}）：${IT.bonusText(offer.item)}<br><span class="muted">${esc(offer.item.desc)}</span></div>`, [{ label: `買下（金 ${offer.price}）`, cls: 'red' }, { label: '婉拒' }]);
+      <div class="note it-note">${itemArt(offer.item, 72)}<b>${offer.item.name}</b>（${offer.item.kind}）：${IT.bonusText(offer.item)}<br><span class="muted">${esc(offer.item.desc)}</span></div>`, [{ label: `買下（金 ${offer.price}）`, cls: 'red' }, { label: '婉拒' }]);
     if (k === 0) { const r = IT.buy(S, S.player, offer.item.id, offer.price); toast(r.msg, 4000); if (r.ok) { R.log(S, r.msg, 'good'); AU.sfx('up'); } }
   }
   for (const pr of aiProposals(S)) {
@@ -2074,7 +2067,8 @@ function gameOver() {
     <tr><td>${win ? '統一用時' : '征戰年數'}</td><td>${rt.years} 年</td></tr><tr><td>最大版圖</td><td>${rt.maxCities} 個據點</td></tr><tr><td>麾下武將</td><td>${rt.gens} 人</td></tr>
     <tr><td>計略成功／單挑勝／舌戰勝</td><td>${rt.st.schemes}／${rt.st.duels}／${rt.st.debates}</td></tr><tr><td>勸降歸附</td><td>${rt.st.annex}</td></tr><tr><td>總分</td><td><b>${fmt(rt.score)}</b></td></tr></table></div>
     ${fresh.length ? `<div class="note">🏆 本局新成就：${fresh.map(a => a.name).join('、')}</div>` : ''}`;
-  choose(win ? '天下一統！' : S.hero ? '壯志未酬' : '勢力覆滅', (win
+  const endPic = `<img class="end-art" src="${GA.endArt(win ? 'win' : S.hero ? 'hero' : 'lose')}" alt="" decoding="async">`;
+  choose(win ? '天下一統！' : S.hero ? '壯志未酬' : '勢力覆滅', endPic + (win
     ? `<p>${R.seasonName(S)}，${esc(R.fac(S, S.player).name)}平定群雄，一統天下！</p>`
     : S.hero ? `<p>${R.seasonName(S)}，${esc(HE.heroGen(S).name)}的征途到此為止……</p>` : `<p>${R.seasonName(S)}，你的勢力失去了最後一座城池……</p>`) + tbl,
   [{ label: '分享戰報', cls: 'red' }, { label: '回到標題' }]).then(async k => {
@@ -2159,6 +2153,7 @@ async function openReport(outcome, { over = false } = {}) {
 // ---------- 武將一覽 ----------
 // ---------- 寶物 ----------
 const itemChip = it => `<span class="item k-${{ 兵器: 'w', 坐騎: 'h', 書冊: 'b', 珍寶: 't' }[it.kind]}" title="${esc(it.desc)}">${it.name}</span>`;
+const itemArt = (it, size = 44) => GA.artImg(GA.itemArt(it.id), 'it-art', size);
 const itemLine = it => `<b>${it.name}</b><span class="muted">${it.kind}</span><span class="up">${IT.bonusText(it)}</span>`;
 function openItems(tab = 'mine') {
   const fid = S.player, store = IT.treasury(S, fid), lord = !S.hero;
@@ -2167,11 +2162,11 @@ function openItems(tab = 'mine') {
   const where = w => w.g ? `${esc(w.g.name)}${w.fid ? `（${esc(facName(w.fid))}）` : '（在野）'}` : w.store ? `${esc(facName(w.fid))}庫藏` : `流落民間・傳聞在${R.city(S, w.wild).name}一帶`;
   const body = tab === 'mine' ? `
     <div class="sec">庫藏（${store.length}）</div>
-    <div class="glist">${store.map(it => `<div class="grow item-row"><div>${itemLine(it)}<div class="muted">${esc(it.desc)}</div></div>${lord ? `<button class="btn small red" data-a="give" data-i="${it.id}">賞賜</button>` : ''}</div>`).join('') || '<span class="muted">庫藏是空的。俘獲持有寶物的敵將、在傳聞的城池「訪賢」、或向商人購買，都能得到寶物。</span>'}</div>
+    <div class="glist">${store.map(it => `<div class="grow item-row">${itemArt(it)}<div>${itemLine(it)}<div class="muted">${esc(it.desc)}</div></div>${lord ? `<button class="btn small red" data-a="give" data-i="${it.id}">賞賜</button>` : ''}</div>`).join('') || '<span class="muted">庫藏是空的。俘獲持有寶物的敵將、在傳聞的城池「訪賢」、或向商人購買，都能得到寶物。</span>'}</div>
     <div class="sec">麾下武將持有（${held.length}）</div>
-    <div class="glist">${held.map(({ it, w }) => `<div class="grow item-row">${portraitImg(w.g, 32)}<div>${itemLine(it)}<div class="muted">${esc(w.g.name)}・忠誠 ${w.g.loyalty}</div></div>${lord ? `<button class="btn small" data-a="take" data-i="${it.id}">收回</button>` : ''}</div>`).join('') || '<span class="muted">還沒有人持有寶物</span>'}</div>`
+    <div class="glist">${held.map(({ it, w }) => `<div class="grow item-row">${itemArt(it)}${portraitImg(w.g, 32)}<div>${itemLine(it)}<div class="muted">${esc(w.g.name)}・忠誠 ${w.g.loyalty}</div></div>${lord ? `<button class="btn small" data-a="take" data-i="${it.id}">收回</button>` : ''}</div>`).join('') || '<span class="muted">還沒有人持有寶物</span>'}</div>`
     : `<div class="muted">天下名品共 ${all.length} 件。流落民間的，派武將到傳聞的城池「訪賢」有機會尋獲（謀、德越高越容易）。</div>
-    <div class="glist">${all.map(({ it, w }) => `<div class="grow item-row ${w.fid === fid ? 'own' : ''}"><div>${itemLine(it)}<div class="muted">${where(w)}</div></div></div>`).join('')}</div>`;
+    <div class="glist">${all.map(({ it, w }) => `<div class="grow item-row ${w.fid === fid ? 'own' : ''}">${itemArt(it)}<div>${itemLine(it)}<div class="muted">${where(w)}</div></div></div>`).join('')}</div>`;
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>寶物</h3>
     <div class="row"><span class="seg"><button class="btn small ${tab === 'mine' ? 'sel' : ''}" data-a="tab" data-v="mine">我方</button><button class="btn small ${tab === 'all' ? 'sel' : ''}" data-a="tab" data-v="all">天下名品</button></span>
     <span class="muted">每人每類（兵器、坐騎、書冊、珍寶）各持一件；賞賜不耗軍令。</span></div>${body}`,
@@ -2185,7 +2180,7 @@ function openGive(id) {
   const it = IT.itemById(id), key = Object.entries(it.b).sort((a, b) => b[1] - a[1])[0][0];
   const gens = R.gensOf(S, S.player).sort((a, b) => b[key] - a[key]);
   openModal(`<button class="btn small close-x" data-a="back">✕</button><h3>賞賜・${it.name}</h3>
-    <div class="note">${it.kind}：${IT.bonusText(it)}。<span class="muted">${esc(it.desc)}</span><br>賞給臣下可提高忠誠；對方已有同類寶物時，舊的收回庫藏。</div>
+    <div class="note it-note">${itemArt(it, 72)}${it.kind}：${IT.bonusText(it)}。<span class="muted">${esc(it.desc)}</span><br>賞給臣下可提高忠誠；對方已有同類寶物時，舊的收回庫藏。</div>
     <div class="glist">${gens.map(g => { const old = IT.itemsOf(S, g).find(o => o.kind === it.kind); return `<div class="grow" data-a="g" data-g="${g.id}">${portraitImg(g)}<div><div class="nm">${R.fac(S, S.player).ruler === g.id ? '👑' : ''}${esc(g.name)}</div>
       <div class="st"><span class="${key === 'str' ? 'hl' : ''}">勇${g.str}</span><span class="${key === 'int' ? 'hl' : ''}">謀${g.int}</span><span class="${key === 'pol' ? 'hl' : ''}">治${g.pol}</span><span class="${key === 'cha' ? 'hl' : ''}">德${g.cha}</span></div></div>
       <span class="muted">忠${g.loyalty}${old ? `<br>現持${old.name}` : ''}</span></div>`; }).join('')}</div>`,
@@ -2394,7 +2389,7 @@ function openCodex(tab = codexTab, pick = null) {
       <div class="cx-grid">${GENERALS.map(g => { const lv = d.g[g.name] || 0; return `<div class="cx-g lv${lv}" ${lv ? `data-a="gen" data-n="${esc(g.name)}"` : ''}>${lv ? portraitImg(g, 48) : '<i class="cx-q">？</i>'}<span>${lv ? esc(g.name) : '？？？'}</span></div>`; }).join('')}</div>`;
   } else if (tab === 'it') {
     body = `<div class="muted">曾經收進你的寶物庫、或由你的臣下持有的寶物。</div>
-      <div class="glist">${IT.ITEMS.map(it => d.it[it.id] ? `<div class="grow item-row"><div>${itemChip(it)}<span class="muted">${it.kind}・${IT.bonusText(it)}</span><div class="muted">${esc(it.desc || '')}</div></div></div>` : `<div class="grow item-row lock"><div><span class="item">？？？</span><span class="muted">${it.kind}・尚未取得</span></div></div>`).join('')}</div>`;
+      <div class="glist">${IT.ITEMS.map(it => d.it[it.id] ? `<div class="grow item-row">${itemArt(it, 64)}<div>${itemChip(it)}<span class="muted">${it.kind}・${IT.bonusText(it)}</span><div class="muted">${esc(it.desc || '')}</div></div></div>` : `<div class="grow item-row lock"><i class="it-art it-q">？</i><div><span class="item">？？？</span><span class="muted">${it.kind}・尚未取得</span></div></div>`).join('')}</div>`;
   } else {
     body = `<div class="muted">親身經歷、或在你的時代發生過的歷史劇情。</div>
       ${ST.CHAPTERS.slice(1).map((nm, i) => { const evs = ST.STORY.filter(e => e.ch === i + 1); return `<div class="sec">第${'一二三四五六'[i]}章 ${nm}（${evs.filter(e => d.ev[e.id]).length}/${evs.length}）</div><div class="cx-evs">${evs.map(e => `<span class="cx-ev ${d.ev[e.id] ? 'on' : ''}">${d.ev[e.id] && storyArt(e.id) ? `<img src="${storyArt(e.id)}" alt="" loading="lazy">` : ''}${d.ev[e.id] ? esc(e.title) : '？？？'}</span>`).join('')}</div>`; }).join('')}`;
@@ -2733,7 +2728,7 @@ function openHelp() {
 }
 
 // 測試用：網址加上 ?debug 時開放內部狀態
-if (location.search.includes('debug')) window.__qx = { get S() { return S; }, IT, SE, SP, CP, FG, RF, CX, FA, openFamily, openCustom, openReform, openCodex, openScheme, flyTo, zMin, openItems, openCorps, fastForward, endTurn, V, cityHit, handleCaptives, gameOver, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; },
+if (location.search.includes('debug')) window.__qx = { get S() { return S; }, IT, SE, SP, CP, FG, RF, CX, FA, openFamily, openCustom, openReform, openCodex, openScheme, flyTo, zMin, openItems, openBuild, openCorps, fastForward, endTurn, V, cityHit, handleCaptives, gameOver, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; },
   get sel() { return sel; }, set sel(v) { sel = v; selArmy = null; renderAll(); }, set selArmy(v) { selArmy = v; sel = null; renderAll(); }, openMuster, pick: id => { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(id); } };
 
 // 手機：點日期展開／收合本年時間軸

@@ -1,6 +1,6 @@
 // 離線快取：程式與頁面「先連網、失敗才用快取」，確保一上線就拿到最新版；
 // 圖片「先用快取、背景更新」，第二次開啟不必重新下載大地圖與畫像。
-const CACHE = 'sgz-v8';
+const CACHE = 'sgz-v9';
 // 啟動所需的整個模組圖都要預先快取，第一次上線後就能離線開啟（新增 js 檔時記得加進來，tests/unit.mjs 會檢查）
 const CORE = ['./', 'index.html', 'css/style.css', 'manifest.webmanifest', 'img/icon/icon-192.png',
   'js/achieve.js',
@@ -24,6 +24,7 @@ const CORE = ['./', 'index.html', 'css/style.css', 'manifest.webmanifest', 'img/
   'js/items.js',
   'js/signature.js',
   'js/storyart.js',
+  'js/gameart.js',
   'js/fog.js',
   'js/reform.js',
   'js/family.js',
