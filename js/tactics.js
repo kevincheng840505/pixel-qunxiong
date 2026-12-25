@@ -5,6 +5,7 @@ import { rand, chance, clamp, gen, city, defendersIn, pick } from './rules.js';
 import { annotateBonds, BOND_ATK, FOE_ATK } from './intrigue.js';
 import { ELITES, FORMS, elitesOf } from './elite.js';
 import { bl } from './facility.js';
+import { sigOf, SIG_ATK, SIG_TAC } from './signature.js';
 export { ELITES, FORMS };
 
 export const COLS = 16, ROWS = 11;
@@ -396,8 +397,16 @@ export function doAttack(s, b, u, t) {
   const targets = attackTargets(b, u);
   const tgt = targets.find(x => x.q === t.q && x.r === t.r);
   if (!tgt) return null;
-  const ev = [{ kind: 'atk', id: u.id, q: tgt.q, r: tgt.r, ranged: dist(u, tgt) > 1 }];
-  const d = previewDamage(b, u, tgt) * (0.9 + rand(s) * 0.2);
+  const ev = [];
+  let mul = 1;
+  if (tgt.kind !== 'gate') {
+    // 名將必殺（每場一次）、特殊兵種第一次接敵的衝鋒演出
+    const sg = sigOf(u.name);
+    if (sg && sg.k === 'atk' && !u.sig && u.genId) { u.sig = true; mul = SIG_ATK; ev.push({ kind: 'sig', id: u.id, name: sg.n, line: sg.line }); b.log.push(`${u.name}發動「${sg.n}」！`); }
+    else if (u.elite && !u.charged) { u.charged = true; ev.push({ kind: 'charge', id: u.id, name: ELITES[u.elite].name, q: tgt.q, r: tgt.r }); }
+  }
+  ev.push({ kind: 'atk', id: u.id, q: tgt.q, r: tgt.r, ranged: dist(u, tgt) > 1 });
+  const d = previewDamage(b, u, tgt) * (0.9 + rand(s) * 0.2) * mul;
   if (tgt.kind === 'gate') {
     const k = key(tgt.q, tgt.r);
     b.gateHp[k] = Math.max(0, b.gateHp[k] - Math.round(d));
@@ -460,8 +469,13 @@ export function doTactic(s, b, u, kind, t) {
   const T = TACTICS[kind];
   if (!tacticTargets(b, u, kind).some(x => x.q === t.q && x.r === t.r)) return null;
   u.energy -= T.cost; u.acted = true; u.moved = true;
-  const ev = [{ kind: 'tactic', id: u.id, name: T.name, q: t.q, r: t.r }];
-  const p = tacticChance(b, u, kind, t);
+  const ev = [{ kind: 'tactic', id: u.id, name: T.name, tac: kind, q: t.q, r: t.r }];
+  let p = tacticChance(b, u, kind, t);
+  const sg = sigOf(u.name);
+  if (sg && sg.k === 'tac' && !u.sig && u.genId && (kind === 'fire' || kind === 'confuse')) {
+    u.sig = true; p = clamp(p + SIG_TAC, 5, 98);
+    ev.unshift({ kind: 'sig', id: u.id, name: sg.n, line: sg.line }); b.log.push(`${u.name}發動「${sg.n}」！`);
+  }
   if (!chance(s, p)) {
     ev.push({ kind: 'fail', q: t.q, r: t.r });
     b.log.push(`${u.name}的${T.name}被識破了。`);
@@ -473,7 +487,7 @@ export function doTactic(s, b, u, kind, t) {
     for (const x of tiles) if (x.t !== 'river') x.fire = 2;
     const e = unitAt(b, t.q, t.r);
     if (e) hurt(b, e, (e.troops * 0.06 + u.int * 4) * (e.elite && ELITES[e.elite].fireWeak ? 2 : 1), ev);
-    ev.push({ kind: 'fire', tiles: tiles.map(x => ({ q: x.q, r: x.r })) });
+    ev.push({ kind: 'fire', q: t.q, r: t.r, tiles: tiles.map(x => ({ q: x.q, r: x.r })) });
     b.log.push(`${u.name}施放火計，烈焰四起！`);
   } else if (kind === 'confuse') {
     const e = unitAt(b, t.q, t.r);
@@ -491,6 +505,7 @@ export function doTactic(s, b, u, kind, t) {
       const e = unitAt(b, h.q, h.r);
       if (e && e.side !== u.side) hurt(b, e, u.troops * 0.06 + u.int * 6 + 150, ev);
     }
+    ev.splice(1, 0, { kind: 'rocks', q: u.q, r: u.r });
     b.log.push(`${u.name}投下落石，敵軍死傷慘重！`);
   }
   resolveFallen(s, b);

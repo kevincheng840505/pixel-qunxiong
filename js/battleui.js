@@ -79,6 +79,52 @@ function banner(text) {
   $('bf-overlay').appendChild(d);
   setTimeout(() => d.remove(), 1250);
 }
+// ---------- 戰鬥演出：過場與特效 ----------
+// 選單可關閉（localStorage pxqx.cut = 'off'）；加速或委任時自動略過，只留一行橫幅
+export const cutOn = () => { try { return localStorage.getItem('pxqx.cut') !== 'off'; } catch { return true; } };
+const showy = () => V && !V.fast && !V.auto && cutOn();
+// 過場：斜切的橫帶，武將頭像滑入、招式名大字。kind：sig 必殺、tac 計策、charge 衝鋒、duel 單挑
+async function cutin({ unit, foe = null, title, sub = '', kind = 'tac', ms = 1050 }) {
+  if (!showy()) { banner(unit ? `${unit.name}・${title}` : title); await wait(450); return; }
+  const g = unit && unit.genId ? E.R.gen(E.S, unit.genId) : null, g2 = foe && foe.genId ? E.R.gen(E.S, foe.genId) : null;
+  const right = unit && unit.side !== V.mySide;
+  const d = document.createElement('div');
+  d.className = `cutin k-${kind}${right ? ' right' : ''}`;
+  d.style.setProperty('--fc', unit ? E.A.facColor(unit.side === 'A' ? V.b.atk : V.b.def) : '#3f7fd6');
+  d.style.setProperty('--ms', `${ms}ms`);
+  d.innerHTML = `<div class="ci-band"></div>
+    ${g ? `<img class="ci-face" src="${E.portraitSrc(g)}" alt="">` : ''}
+    ${g2 ? `<img class="ci-face foe" src="${E.portraitSrc(g2)}" alt="">` : ''}
+    <div class="ci-text"><b>${E.esc(title)}</b>${sub ? `<span>${E.esc(sub)}</span>` : ''}<small>${unit ? E.esc(unit.name) : ''}${g2 ? ` 對 ${E.esc(foe.name)}` : ''}</small></div>`;
+  // 手機上戰場比螢幕寬、可左右捲動：過場只蓋住目前看得到的那一段
+  const sc = $('bfscroll');
+  if (sc && sc.scrollWidth > sc.clientWidth + 4) { d.style.left = `${sc.scrollLeft}px`; d.style.right = 'auto'; d.style.width = `${sc.clientWidth}px`; }
+  if ((sc ? sc.clientWidth : 999) < 560) d.classList.add('narrow');
+  $('bf-overlay').appendChild(d);
+  AU.sfx(kind === 'sig' || kind === 'duel' ? 'gate' : kind === 'charge' ? 'horn' : 'page');
+  await new Promise(r => setTimeout(r, ms));
+  d.remove();
+}
+// 格子上的特效：火焰、落石、衝鋒煙塵、刀光
+function fxAt(q, r, kind, n = 6) {
+  if (!V || V.fast || !cutOn()) return;
+  const p = hexPct(q, r);
+  for (let i = 0; i < n; i++) {
+    const d = document.createElement('i');
+    d.className = `bfx bfx-${kind}`;
+    d.style.left = `${p.x + (Math.random() - 0.5) * 5}%`; d.style.top = `${p.y + (Math.random() - 0.5) * 5}%`;
+    d.style.animationDelay = `${i * 45}ms`;
+    d.style.setProperty('--dx', `${(Math.random() - 0.5) * 40}px`);
+    $('bf-overlay').appendChild(d);
+    setTimeout(() => d.remove(), 1100 + i * 45);
+  }
+}
+function shake() {
+  if (!V || V.fast || !cutOn()) return;
+  const w = $('bfwrap'); w.classList.remove('shake'); void w.offsetWidth; w.classList.add('shake');
+  setTimeout(() => w.classList.remove('shake'), 420);
+}
+
 function scrollToUnits(u) {
   const sc = $('bfscroll');
   if (!sc || sc.scrollWidth <= sc.clientWidth) return;
@@ -278,6 +324,7 @@ async function startDuel(u) {
     floatAt(foe.q, foe.r, '怯戰', 'fail');
     afterAction(u); return;
   }
+  await cutin({ unit: u, foe, title: '單挑', sub: '陣前一決勝負', kind: 'duel', ms: 1200 });
   await playDuel(u, foe);
   afterAction(u);
 }
@@ -305,6 +352,7 @@ function playDuel(mine, foe) {
           E.closeModal();
           const ko = (duel.winner === 'a' ? duel.hpD : duel.hpA) <= 0;
           const ev = T.applyDuel(S, b, mine, foe, duel.winner, ko);
+          if (duel.winner !== 'draw' && duel.winner) { const lose = duel.winner === 'a' ? foe : mine; fxAt(lose.q, lose.r, 'slash', 1); shake(); }
           if (duel.winner === 'a') AC.bump(S, 'duels');
           play(ev).then(() => { render(); res(); if (b.over) finish(); });
           return;
@@ -371,6 +419,7 @@ async function maybeChallenge(u) {
   const k = await E.choose('敵將叫陣！', `<p><b>${E.esc(u.name)}</b>（勇 ${u.str}）在陣前叫陣，要與<b>${E.esc(mine.name)}</b>（勇 ${mine.str}）單挑！</p>`,
     [{ label: '應戰', cls: 'red' }, { label: '拒絕（部隊動搖）' }]);
   if (k === 0) {
+    await cutin({ unit: u, foe: mine, title: '單挑', sub: '敵將叫陣', kind: 'duel', ms: 1200 });
     const duel = await new Promise(res => {
       // 玩家在單挑中操作自己的武將，因此以我方為 a
       playDuel(mine, u).then(() => res(true));
@@ -419,12 +468,19 @@ async function play(ev, enemy = false) {
     } else if (e.kind === 'counter') { const u = U(e.id); floatAt(u.q, u.r, '反擊', 'info'); await wait(120); }
     else if (e.kind === 'gate') { AU.sfx('drum'); floatAt(e.q, e.r, `-${E.fmt(e.dmg)}`); await wait(200); }
     else if (e.kind === 'gatebreak') { AU.sfx('gate'); banner('城門已破！'); await wait(800); }
-    else if (e.kind === 'rout') { AU.sfx('thud'); const u = U(e.id); floatAt(u.q, u.r, '潰散', 'fail'); await wait(300); }
-    else if (e.kind === 'tactic') { AU.sfx('page'); banner(`${U(e.id).name}・${e.name}`); await wait(650); }
+    else if (e.kind === 'rout') { AU.sfx('thud'); const u = U(e.id); floatAt(u.q, u.r, '潰散', 'fail'); fxAt(u.q, u.r, 'dust', 5); await wait(300); }
+    else if (e.kind === 'sig') { scrollToUnits(U(e.id)); await cutin({ unit: U(e.id), title: e.name, sub: e.line, kind: 'sig', ms: 1300 }); shake(); }
+    else if (e.kind === 'charge') { const u = U(e.id); scrollToUnits(u); await cutin({ unit: u, title: `${e.name}・衝鋒`, kind: 'charge', ms: 800 }); fxAt(e.q, e.r, 'dust', 8); shake(); }
+    else if (e.kind === 'rocks') { for (const h of T.neighbors(e.q, e.r)) { const x = T.unitAt(b, h.q, h.r); if (x && x.side !== U(ev[0].id).side) fxAt(h.q, h.r, 'rock', 4); } AU.sfx('gate'); await wait(380); shake(); }
+    else if (e.kind === 'tactic') {
+      const u = U(e.id), prevSig = ev.some(x => x.kind === 'sig');
+      if (prevSig || e.tac === 'rouse') { AU.sfx('page'); banner(`${u.name}・${e.name}`); await wait(prevSig ? 350 : 650); }
+      else { scrollToUnits(u); await cutin({ unit: u, title: e.name, kind: 'tac', ms: enemy ? 750 : 900 }); }
+    }
     else if (e.kind === 'fail') { floatAt(e.q, e.r, '識破', 'fail'); await wait(300); }
     else if (e.kind === 'conf') { const u = U(e.id); floatAt(u.q, u.r, '混亂', 'info'); await wait(250); }
     else if (e.kind === 'buff') { AU.sfx('buff'); const u = U(e.id); floatAt(u.q, u.r, '士氣↑', 'info'); await wait(120); }
-    else if (e.kind === 'fire') { AU.sfx('fire'); await wait(200); }
+    else if (e.kind === 'fire') { AU.sfx('fire'); for (const h of e.tiles || (e.q != null ? [e] : [])) fxAt(h.q, h.r, 'flame', 5); await wait(e.tiles ? 420 : 200); }
     else if (e.kind === 'confused') { const u = U(e.id); floatAt(u.q, u.r, '混亂中', 'info'); await wait(250); }
     render();
   }
@@ -458,3 +514,6 @@ export function autoTactical(S, plan) {
   return T.autoBattle(S, b);
 }
 export { autoDuel };
+
+// 測試用（網址加 ?debug）：讓自動化腳本直接下指令、看過場
+if (typeof location !== 'undefined' && location.search.includes('debug')) window.__bui = { get V() { return V; }, doAttack, castTactic, startDuel, cutin, play };
