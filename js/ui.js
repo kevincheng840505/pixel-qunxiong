@@ -1147,7 +1147,7 @@ function armyHtml(a) {
     ${mine ? `<span>糧草</span><span>${fmt(a.food)}（約 ${Math.floor(foodM)} 個月）</span><span></span>` : ''}</div>
     ${a.path.length ? terrainBar(a.edge ? a.edge.from : a.at, a.path) : ''}`;
   if (a.icpt && (mine || a.faction === S.player)) { const t0 = AR.armyOf(S, a.icpt); html += `<div class="note">⚔ 迎擊中：追擊${t0 ? `${esc(facName(t0.faction))}軍${esc(AR.leaderOf(S, t0).name)}` : '敵軍'}，剩約 ${Math.max(0, Math.round(a.icptLeft || 0))} 日；追上就打野戰，不攻城。</div>`; }
-  if (a.ambush && (mine || a.faction === S.player)) html += `<div class="note">🌿 伏兵中：敵軍行經${esc(R.city(S, a.at).name)}附近時突襲（剩 ${a.ambush} 個月）。入城即解除。</div>`;
+  if (AR.lurking(a) && (mine || a.faction === S.player)) html += `<div class="note">🌿 伏兵中：敵軍行經${esc(R.city(S, a.at).name)}附近時突襲（剩 ${a.ambush} 個月）。入城即解除。</div>`;
   if (!mine && AR.hostile(S, S.player, a.faction) && !S.over) html += `<div class="actions"><button class="btn red" data-pa="icpt" ${S.orders <= 0 ? 'disabled' : ''}>迎擊<small>令 1</small></button></div><div class="muted">從附近的己方據點出兵追上它打野戰；追擊 ${AR.ICPT_DAYS} 日內未追上就回城。</div>`;
   if (mine) {
     const atOwn = !a.edge && R.city(S, a.at).owner === S.player;
@@ -1245,6 +1245,8 @@ function reachableFrom(fromIds, fid = S.player) {
 
 function armyAction(act, a) {
   if (!a) return;
+  // 玩家親自下達行軍指令時，取消迎擊與伏兵
+  if (['reroute', 'halt', 'recall'].includes(act)) { a.icpt = null; a.icptLeft = 0; a.ambush = 0; }
   if (act === 'icpt') {
     if (!needOrder()) return;
     const set = new Set(R.citiesOf(S, S.player).filter(c => R.gensIn(S, c.id, S.player).some(g => !g.acted && !g.travel && HE.commandable(S, g)) && c.troops >= 100 && AR.canIntercept(S, S.player, c.id, a.id).ok).map(c => c.id));
