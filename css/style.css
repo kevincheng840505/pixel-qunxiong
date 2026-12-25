@@ -887,3 +887,17 @@ body.picking #maptabs, body.picking #coach { display: none; }
 .story-art.thumb { width: 160px; float: right; margin: 0 0 6px 10px; }
 .cx-ev img { display: block; width: 132px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 2px; margin-bottom: 3px; }
 @media (max-width: 560px) { .story-art.thumb { width: 110px; } }
+/* 家族與自創武將 */
+.fam-head { display: flex; gap: 10px; align-items: center; margin: 6px 0; }
+.fam-kids { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 6px 0; }
+.fam-kid { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: rgba(255,255,255,.02); font-size: 13px; flex-wrap: wrap; }
+.fam-kid.on { border-color: var(--acc); }
+.fam-baby { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 4px; background: var(--bg3); color: var(--tx2); font-weight: 700; font-size: 16px; }
+.fam-ops { display: flex; gap: 4px; margin-left: auto; }
+.fam-ally { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.fam-ally .btn small { display: block; font-size: 10.5px; opacity: .75; font-weight: 400; max-width: 190px; white-space: normal; }
+.cu-in { flex: 1; background: var(--bg1); color: var(--tx); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; font-size: 15px; min-width: 0; }
+.cu-row b { width: 34px; text-align: center; }
+.cu-bar { flex: 1; height: 6px; background: var(--bg1); border-radius: 3px; overflow: hidden; }
+.cu-bar i { display: block; height: 100%; background: var(--acc); }
+@media (max-width: 560px) { .fam-kids { grid-template-columns: 1fr; } }

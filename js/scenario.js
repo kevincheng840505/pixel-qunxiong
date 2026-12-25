@@ -249,12 +249,96 @@ export const SCENARIOS = [
   },
 ];
 
+
+// ---------- 假想劇本 ----------
+// fic: true 會在選單上標示「假想」，並強制關閉歷史劇情；
+// life { 武將: [生年, 卒年] } 改寫生卒年；build(s) 則是在 190 年的基本局面上直接改造。
+const HIST = SCENARIOS.slice();
+const s200 = HIST.find(x => x.id === '200');
+const shuffle = (s, a) => { for (let i = a.length - 1; i > 0; i--) { const j = R.randInt(s, 0, i); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const setLife = (s, g, born, died) => { if (born != null) g.born = born; if (died != null) g.died = died; (s.life = s.life || {})[g.id] = [g.born, g.died]; };
+function freeForAll(s) {
+  s.coalition = null; s.opt.story = 'off';
+  for (const f of Object.values(s.factions)) { f.truce = {}; f.alliance = {}; for (const k in f.relations) f.relations[k] = 0; }
+}
+// 各武將在史實劇本裡最常效力的勢力
+function affiliations() {
+  const cnt = {};
+  for (const sc of HIST) for (const [fid, o] of Object.entries(sc.factions || {})) for (const n of [o.ruler, ...(o.gens || [])]) { const name = split(n)[0]; ((cnt[name] = cnt[name] || {})[fid] = (cnt[name][fid] || 0) + 1); }
+  return Object.fromEntries(Object.entries(cnt).map(([n, c]) => [n, Object.entries(c).sort((a, b) => b[1] - a[1])[0][0]]));
+}
+function buildAllstar(s) {
+  freeForAll(s);
+  // 所有武將都正當盛年
+  for (const g of s.generals) { setLife(s, g, Math.min(g.born, 172), Math.max(g.died, 224 + (g.id * 37) % 45)); g.lock = 0; if (g.status === 'unborn' || g.status === 'dead') { g.status = 'hidden'; g.faction = null; g.loyalty = 0; } }
+  // 後來才崛起的勢力也登場：取它第一次出現的劇本的君主與首城
+  for (const sc of HIST) for (const [fid, o] of Object.entries(sc.factions || {})) {
+    const f = R.fac(s, fid);
+    if (f.alive) continue;
+    const c = R.city(s, cityId(Object.keys(o.cities)[0])), rl = s.generals.find(g => g.name === o.ruler);
+    if (c.owner || !rl || (rl.faction && R.fac(s, rl.faction).ruler === rl.id)) continue;
+    c.owner = fid; c.troops = Math.max(c.troops, 7000);
+    f.alive = true; f.ruler = rl.id; rl.status = 'active'; rl.faction = fid; rl.city = c.id; rl.loyalty = 100; R.facName(s, fid);
+  }
+  const aff = affiliations();
+  for (const g of s.generals) {
+    if (g.status === 'active' && g.faction) continue;
+    const fid = aff[g.name], f = fid && R.fac(s, fid), rl = f && f.alive && R.gen(s, f.ruler);
+    if (!rl) continue;
+    g.status = 'active'; g.faction = fid; g.city = rl.city; g.loyalty = 82 + R.randInt(s, 0, 12);
+  }
+}
+function buildRandom(s) {
+  freeForAll(s);
+  const alive = Object.values(s.factions).filter(f => f.alive);
+  for (const c of s.cities) c.owner = null;
+  const spots = shuffle(s, s.cities.filter(c => c.kind === 'city'));
+  alive.forEach((f, i) => {
+    const c = spots[i]; c.owner = f.id; c.troops = 9000;
+    for (const g of s.generals) if (g.status === 'active' && g.faction === f.id) g.city = c.id;
+  });
+  const rest = spots.slice(alive.length);
+  for (const g of s.generals) if (g.status === 'hidden') g.city = rest[R.randInt(s, 0, rest.length - 1)].id;
+}
+const without = (o, keys) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+SCENARIOS.push(
+  {
+    id: 'allstar', fic: true, year: 190, month: 0, title: '英雄集結', event: '假想・三國名將同時登場',
+    desc: '假想劇本：不分年代，三國九十年間的名將全部正當盛年、同時登場。諸葛亮、司馬懿、陸遜、姜維都已在各家帳下，劉璋、張魯、馬騰、呂布等人也各據一方。沒有歷史劇情，純粹比誰能一統天下。',
+    intro: '<b>假想劇本</b>：三國九十年間的名將不分年代，全部同時登場。這一局沒有歷史劇情，也沒有討董聯軍，各家一開始就可以互相攻伐。',
+    build: buildAllstar,
+  },
+  {
+    id: 'random', fic: true, year: 190, month: 0, title: '隨機天下', event: '假想・群雄隨機落腳',
+    desc: '假想劇本：群雄各自只有一座隨機的城池，其餘全是中立據點，在野武將也散落各地。每次開局的位置都不同，沒有歷史劇情。',
+    intro: '<b>假想劇本</b>：每家只有一座隨機的城，其餘據點全部中立。先搶下身邊的城池站穩腳步，再逐鹿天下。',
+    build: buildRandom,
+  },
+  {
+    ...s200, id: 'lubu', fic: true, title: '飛將未亡', event: '假想・呂布守住了下邳',
+    desc: '假想劇本：白門樓那一夜，呂布聽了陳宮的話出城屯兵，下邳沒有陷落。官渡大戰在即，曹操的東面還釘著一頭猛虎，張遼、高順仍在呂布帳下。',
+    intro: '<b>假想劇本</b>：呂布守住了下邳與小沛，陳宮、高順、張遼仍在帳下。曹操北有袁紹、東有呂布，腹背受敵。這一局沒有歷史劇情。',
+    life: { 呂布: [null, 216], 陳宮: [null, 218], 高順: [null, 214] },
+    factions: {
+      ...s200.factions,
+      cao: { ...s200.factions.cao, blurb: '北有袁紹十萬大軍，東有呂布虎視，腹背受敵。',
+        cities: without(s200.factions.cao.cities, ['下邳', '小沛']),
+        gens: s200.factions.cao.gens.filter(n => !['張遼@白馬津', '臧霸@下邳'].includes(n)) },
+      lu: { ruler: '呂布', gold: 900, food: 4500, difficulty: '普通', blurb: '守住了徐州。袁曹相爭，正是飛將坐收漁利之時。',
+        cities: { 下邳: 12000, 小沛: 7000 },
+        gens: ['陳宮', '高順', '張遼@小沛', '臧霸'] },
+    },
+    relations: [...s200.relations, ['lu', 'cao', -70], ['lu', 'yuans', 20], ['lu', 'liu', -20]],
+  },
+);
+
 export const scenarioById = id => SCENARIOS.find(x => x.id === id) || SCENARIOS[0];
 
 // 選擇君主畫面用：劇本中的勢力一覽
 export function scenarioFactions(sid) {
   const sc = scenarioById(sid);
-  const ids = sc.factions ? Object.keys(sc.factions) : FACTIONS.map(f => f.id);
+  let ids = sc.factions ? Object.keys(sc.factions) : FACTIONS.map(f => f.id);
+  if (sc.build) { const tmp = newScenarioGame(sid, FACTIONS[0].id, 1); ids = ALL_FACTIONS.map(f => f.id).filter(id => tmp.factions[id].alive); }
   return ids.map(id => {
     const def = ALL_FACTIONS.find(f => f.id === id), o = (sc.factions || {})[id] || {};
     return { ...def, ...BASE[id], ...(o.difficulty ? { difficulty: o.difficulty } : {}), ...(o.blurb ? { blurb: o.blurb } : {}), gold: o.gold || def.gold };
@@ -268,6 +352,8 @@ export function newScenarioGame(sid, player, seed, opt = {}) {
   const s = R.newGame(player, seed, opt);
   s.scenario = sc.id;
   if (sc.factions) applyScenario(s, sc, player);
+  if (sc.build) { sc.build(s); s.player = player; s.orders = R.calcOrders(s, player); s.log = []; R.log(s, `${sc.title}。你成為${R.fac(s, player).name}，逐鹿天下的時刻到了。`, 'big'); }
+  if (sc.fic) s.opt.story = 'off';
   initItems(s);
   return s;
 }
@@ -286,6 +372,7 @@ function applyScenario(s, sc, player) {
   // 城池：先全部中立（兵力取原始資料），再分配
   for (const c of s.cities) c.owner = null;
   for (const [n, t] of Object.entries(sc.troops || {})) R.city(s, cityId(n)).troops = t;
+  for (const [n, [b, d]] of Object.entries(sc.life || {})) { const g = s.generals.find(x => x.name === n); if (g) setLife(s, g, b, d); }
   // 武將：依年代判定未成年、已故、在野
   for (const g of s.generals) {
     g.army = null; g.captor = null; g.acted = false;
