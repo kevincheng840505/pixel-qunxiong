@@ -2,7 +2,9 @@
 import * as R from './rules.js';
 import * as B from './battle.js';
 import * as T from './tactics.js';
-import { runTactical } from './battleui.js';
+import { runTactical, cutOn } from './battleui.js';
+import { SIGS } from './signature.js';
+import { storyArt } from './storyart.js';
 import { drawInkMap, drawInkTitle, clampView, nodeScale, nodeBox, mapAssetVersion } from './inkmap.js';
 import { regionBlend, drawMinimap, minimapToMap, hexHere, ownerVersion } from './terramap.js';
 import { zhouAt, zhouOfCity, BIOME } from './region.js';
@@ -1901,7 +1903,8 @@ function lineHtml([who, tx], i) {
   return `<div class="sline" ${d}>${g ? portraitImg(g, 52) : ''}<div><div class="who">${esc(who)}</div><div class="tx">「${esc(tx)}」</div></div></div>`;
 }
 function storyHead(ev) {
-  return `<div class="story-head"><h3>${esc(ev.title)}</h3>${seal(ev)}<span class="yr">${R.seasonName(S)}・第${'一二三四五六'[ev.ch - 1]}章 ${esc(ST.CHAPTERS[ev.ch])}</span></div>`;
+  const art = storyArt(ev.id);
+  return `${art ? `<img class="story-art" src="${art}" alt="">` : ''}<div class="story-head"><h3>${esc(ev.title)}</h3>${seal(ev)}<span class="yr">${R.seasonName(S)}・第${'一二三四五六'[ev.ch - 1]}章 ${esc(ST.CHAPTERS[ev.ch])}</span></div>`;
 }
 function focusOn(c) {
   const f = c && c.fid && S.factions[c.fid] && R.fac(S, c.fid).alive ? c.fid : null;
@@ -2009,7 +2012,7 @@ function chronRecent() {
   if (!S.story.rec.length) return `<p class="muted">${S.opt.story === 'off' ? '本局關閉了歷史劇情。' : '還沒有發生歷史事件。事件發生後會記在這裡，可以隨時回頭查看。'}</p>`;
   return `<div class="muted">共 ${S.story.rec.length} 件，新的在上。<span class="sseal">演義</span> 出自《三國演義》，<span class="sseal z">正史</span> 出自陳壽《三國志》。</div>
     <div class="crec">${S.story.rec.map(r => { const ev = evs[r.id] || { title: r.id };
-      return `<div class="ci"><div class="ch1"><span class="t">${esc(r.t)}</span>${ev.ch ? seal(ev) : ''}<b>${esc(ev.title)}</b>${r.hist ? '' : '<span class="sseal b">改變歷史</span>'}</div>
+      return `<div class="ci">${storyArt(r.id) ? `<img class="story-art thumb" src="${storyArt(r.id)}" alt="" loading="lazy">` : ''}<div class="ch1"><span class="t">${esc(r.t)}</span>${ev.ch ? seal(ev) : ''}<b>${esc(ev.title)}</b>${r.hist ? '' : '<span class="sseal b">改變歷史</span>'}</div>
         ${r.c ? `<div class="cc">抉擇：${esc(r.c)}</div>` : ''}<div class="cx">${esc(r.txt)}</div></div>`; }).join('')}</div>`;
 }
 function chronChapters() {
@@ -2296,7 +2299,7 @@ function openCodex(tab = codexTab, pick = null) {
       <div class="glist">${IT.ITEMS.map(it => d.it[it.id] ? `<div class="grow item-row"><div>${itemChip(it)}<span class="muted">${it.kind}・${IT.bonusText(it)}</span><div class="muted">${esc(it.desc || '')}</div></div></div>` : `<div class="grow item-row lock"><div><span class="item">？？？</span><span class="muted">${it.kind}・尚未取得</span></div></div>`).join('')}</div>`;
   } else {
     body = `<div class="muted">親身經歷、或在你的時代發生過的歷史劇情。</div>
-      ${ST.CHAPTERS.slice(1).map((nm, i) => { const evs = ST.STORY.filter(e => e.ch === i + 1); return `<div class="sec">第${'一二三四五六'[i]}章 ${nm}（${evs.filter(e => d.ev[e.id]).length}/${evs.length}）</div><div class="cx-evs">${evs.map(e => `<span class="cx-ev ${d.ev[e.id] ? 'on' : ''}">${d.ev[e.id] ? esc(e.title) : '？？？'}</span>`).join('')}</div>`; }).join('')}`;
+      ${ST.CHAPTERS.slice(1).map((nm, i) => { const evs = ST.STORY.filter(e => e.ch === i + 1); return `<div class="sec">第${'一二三四五六'[i]}章 ${nm}（${evs.filter(e => d.ev[e.id]).length}/${evs.length}）</div><div class="cx-evs">${evs.map(e => `<span class="cx-ev ${d.ev[e.id] ? 'on' : ''}">${d.ev[e.id] && storyArt(e.id) ? `<img src="${storyArt(e.id)}" alt="" loading="lazy">` : ''}${d.ev[e.id] ? esc(e.title) : '？？？'}</span>`).join('')}</div>`; }).join('')}`;
   }
   openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>列傳圖鑑<small class="muted">　收錄 ${st.pct}%</small></h3>
     <div class="seg row">${tabs.map(([k, n]) => `<button class="btn small ${k === tab ? 'sel' : ''}" data-a="tab" data-k="${k}">${n}</button>`).join('')}</div>${body}`,
@@ -2513,6 +2516,7 @@ function openMenu() {
     <div class="sec">備份</div><div class="row"><button class="btn" data-a="export">匯出備份</button><button class="btn" data-a="import">匯入備份</button><span>JSON 檔，可換裝置或瀏覽器續玩</span></div>
     <div class="sec">聲音</div>
     <div class="row vol"><label>音效</label><input type="range" id="vol-sfx" min="0" max="100" value="${Math.round(AU.volume('sfx') * 100)}"><label>配樂</label><input type="range" id="vol-bgm" min="0" max="100" value="${Math.round(AU.volume('bgm') * 100)}"></div>
+    <div class="sec">戰鬥演出</div><div class="row"><span class="seg"><button class="btn small ${cutOn() ? 'sel' : ''}" data-a="cut" data-v="on">開啟</button><button class="btn small ${cutOn() ? '' : 'sel'}" data-a="cut" data-v="off">關閉</button></span><span>單挑、計策、名將必殺、特殊兵種衝鋒的過場；加速或委任時自動略過</span></div>
     <div class="sec">經營</div><div class="row"><button class="btn" data-a="items">寶物</button><button class="btn" data-a="corps">軍團</button><button class="btn" data-a="fast">連續推進</button><button class="btn" data-a="reform">制度</button><button class="btn" data-a="codex">圖鑑</button><span>寶物、軍團、一次推進數個月、制度改革、列傳圖鑑</span></div>
     <div class="sec">戰爭迷霧</div><div class="row"><span class="seg"><button class="btn small ${fogOn() ? 'sel' : ''}" data-a="fog" data-v="on">開啟</button><button class="btn small ${fogOn() ? '' : 'sel'}" data-a="fog" data-v="off">關閉</button></span><span>開啟時，遠處的敵軍與城池情報要靠斥候、細作、烽燧才看得到</span></div>
     <div class="sec">戰報</div><div class="row"><button class="btn" data-a="report">結算戰報</button><span>整理目前戰況成圖卡，可下載、分享到 Threads</span></div>
@@ -2525,6 +2529,7 @@ function openMenu() {
     if (a === 'fast') { closeModal(); openFast(); }
     if (a === 'reform') openReform();
     if (a === 'codex') openCodex();
+    if (a === 'cut') { SV.store('pxqx.cut', el.dataset.v); openMenu(); }
     if (a === 'fog') { S.opt.fog = el.dataset.v; S.intel = S.intel || {}; renderAll(); openMenu(); }
     if (a === 'report') { closeModal(); openReport('settle'); }
     if (a === 'export') exportSave(SV.pack(S));
@@ -2565,6 +2570,8 @@ function openHelp() {
     <h4>運糧與劫糧</h4><ul><li>部隊隨軍最多帶 <b>${SP.CARRY_MONTHS} 個月</b>的糧。糧草剩不到半個月時，後方最近的己方據點會自動派出<b>運糧隊</b>（地圖上的糧車），沿己方或友好勢力的據點送到軍前；也可以在部隊面板按「催糧」。</li>
       <li>運糧隊沒有護衛，被敵軍部隊（或伏兵）攔到就會被<b>劫走</b>七成。點敵方的糧車按「劫糧」可以派兵去攔；斷了糧的部隊每月逃散一成半。</li>
       <li>深入敵境、後方沒有相連的己方據點時，運糧隊過不去，只能速戰速決。</li></ul>
+    <h4>戰鬥演出與名將必殺</h4><ul><li>單挑、火計、落石、混亂與特殊兵種第一次衝鋒都有短過場；按「加速」或委任時自動略過，也可以在選單關閉。</li>
+      <li><b>名將必殺</b>：${Object.keys(SIGS).length} 位名將各有一招，每場戰鬥發動一次。猛將（關羽「青龍偃月」、呂布「天下無雙」等）第一次攻擊敵隊時傷害 +25%；謀士（諸葛亮「借東風」、周瑜「火燒赤壁」等）第一次施放火計或混亂時成功率 +20。敵方名將也會發動。</li></ul>
     <h4>戰爭迷霧與情報</h4><ul><li>開局可選迷霧開或關（遊戲中到選單也能切換）。開啟時，你只看得到<b>己方與盟友據點一站以內</b>、以及己方部隊附近的敵軍；更遠的地方蓋著薄霧，城池只剩上次探得的舊情報，敵軍部隊完全看不到。</li>
       <li><b>烽燧</b>每級讓那座據點多看一站。<b>斥候</b>（計略，金 40）探明三站內的一處，維持 3 個月。<b>細作</b>（計略，金 120）潛伏在一座敵城，12 個月內持續回報那座城與鄰近據點，但每月有機會被查獲。</li>
       <li>埋伏中的敵軍即使在視野內也看不到。電腦勢力不受迷霧限制。</li></ul>

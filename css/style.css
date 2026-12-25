@@ -836,3 +836,54 @@ body.picking #maptabs, body.picking #coach { display: none; }
 .cx-ev { padding: 3px 8px; border: 1px solid var(--line); border-radius: 3px; font-size: 12.5px; color: var(--tx3); }
 .cx-ev.on { color: var(--tx1, #e8ecf2); border-color: var(--acc); }
 .item-row.lock { opacity: .5; }
+
+/* ---------- v2 第四批：戰鬥演出 ---------- */
+.cutin { position: absolute; inset: 0; pointer-events: none; z-index: 5; overflow: hidden; animation: ci-fade var(--ms, 1050ms) linear forwards; }
+@keyframes ci-fade { 0% { opacity: 0; } 8% { opacity: 1; } 86% { opacity: 1; } 100% { opacity: 0; } }
+.ci-band { position: absolute; left: -10%; right: -10%; top: 30%; height: 40%; transform: skewY(-4deg);
+  background: linear-gradient(90deg, rgba(6,9,14,.2), rgba(6,9,14,.94) 18%, rgba(6,9,14,.94) 82%, rgba(6,9,14,.2));
+  border-top: 3px solid var(--fc); border-bottom: 3px solid var(--fc); box-shadow: 0 0 40px rgba(0,0,0,.6);
+  animation: ci-band .28s cubic-bezier(.2,.9,.3,1) both; }
+@keyframes ci-band { from { transform: skewY(-4deg) scaleY(0); } to { transform: skewY(-4deg) scaleY(1); } }
+.cutin.k-sig .ci-band { background: linear-gradient(90deg, rgba(40,6,4,.2), rgba(30,6,6,.95) 18%, rgba(12,8,10,.95) 82%, rgba(6,9,14,.2)); border-color: #e8b84a; }
+.cutin.k-sig::before { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(100deg, transparent 0 22px, rgba(255,230,160,.07) 22px 24px); animation: ci-lines .5s linear infinite; }
+@keyframes ci-lines { to { background-position: -120px 0; } }
+.ci-face { position: absolute; top: 24%; height: 52%; aspect-ratio: 1; left: 9%; object-fit: cover; border: 2px solid var(--fc); border-radius: 4px; box-shadow: 0 6px 24px rgba(0,0,0,.7);
+  animation: ci-in .34s cubic-bezier(.2,.9,.3,1) both; }
+.cutin.right .ci-face { left: auto; right: 9%; animation-name: ci-in-r; }
+.ci-face.foe { left: auto; right: 9%; animation-name: ci-in-r; border-color: #c94a32; }
+.cutin.right .ci-face.foe { right: auto; left: 9%; animation-name: ci-in; }
+@keyframes ci-in { from { transform: translateX(-140%); } to { transform: none; } }
+@keyframes ci-in-r { from { transform: translateX(140%); } to { transform: none; } }
+.ci-text { position: absolute; left: 0; right: 0; top: 30%; height: 40%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #fff; text-shadow: 0 2px 10px #000; padding: 0 30%; text-align: center; }
+.ci-text b { font-family: var(--display); font-weight: 900; font-size: clamp(24px, 6.2vw, 58px); letter-spacing: .18em; line-height: 1.1; animation: ci-pop .4s cubic-bezier(.2,1.4,.4,1) .12s both; white-space: nowrap; }
+.cutin.k-sig .ci-text b { color: #ffe9a8; text-shadow: 0 0 18px rgba(255,170,60,.8), 0 2px 10px #000; }
+.cutin.k-duel .ci-text b { color: #ffd0c4; }
+.ci-text span { font-size: clamp(11px, 2vw, 17px); color: #d8dee8; animation: ci-pop .4s ease-out .3s both; }
+.ci-text small { font-size: clamp(10px, 1.6vw, 14px); color: #9fb0c8; letter-spacing: .2em; }
+@keyframes ci-pop { from { transform: scale(1.8); opacity: 0; } to { transform: none; opacity: 1; } }
+.bfx { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; pointer-events: none; opacity: 0; z-index: 3; }
+.bfx-flame { border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%; background: radial-gradient(circle at 50% 70%, #fff3b0, #ffb030 45%, #e2441c 75%, transparent); animation: bfx-flame .9s ease-out forwards; mix-blend-mode: screen; }
+@keyframes bfx-flame { 0% { opacity: 0; transform: scale(.4); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx), -46px) scale(1.9); } }
+.bfx-rock { border-radius: 40% 55% 45% 60%; background: radial-gradient(circle at 35% 30%, #b8ab98, #6b5f52 60%, #3a322b); animation: bfx-rock .55s cubic-bezier(.5,0,.9,.6) forwards; }
+@keyframes bfx-rock { 0% { opacity: 1; transform: translate(calc(var(--dx) * -1), -120px) scale(1.5) rotate(0); } 80% { opacity: 1; transform: scale(1.3) rotate(260deg); } 100% { opacity: 0; transform: translate(var(--dx), 6px) scale(.6) rotate(320deg); } }
+.bfx-dust { border-radius: 50%; background: radial-gradient(circle, rgba(226,208,170,.9), rgba(160,140,110,.4) 60%, transparent); animation: bfx-dust .8s ease-out forwards; }
+@keyframes bfx-dust { 0% { opacity: .9; transform: scale(.5); } 100% { opacity: 0; transform: translate(var(--dx), -14px) scale(2.6); } }
+.bfx-slash { width: 90px; height: 4px; margin: -2px 0 0 -45px; background: linear-gradient(90deg, transparent, #fff, #ffd98a, transparent); transform: rotate(-35deg); animation: bfx-slash .45s ease-out forwards; }
+@keyframes bfx-slash { 0% { opacity: 0; transform: rotate(-35deg) scaleX(.1); } 30% { opacity: 1; transform: rotate(-35deg) scaleX(1.2); } 100% { opacity: 0; transform: rotate(-35deg) scaleX(1.4); } }
+#bfwrap.shake { animation: bf-shake .4s linear; }
+@keyframes bf-shake { 0%, 100% { transform: none; } 20% { transform: translate(-5px, 2px); } 40% { transform: translate(4px, -3px); } 60% { transform: translate(-3px, 2px); } 80% { transform: translate(2px, -1px); } }
+@media (prefers-reduced-motion: reduce) { #bfwrap.shake { animation: none; } .bfx { display: none; } }
+.cutin.narrow .ci-face { top: 32%; height: 36%; left: 4%; }
+.cutin.narrow.right .ci-face, .cutin.narrow .ci-face.foe { left: auto; right: 4%; }
+.cutin.narrow.right .ci-face.foe { right: auto; left: 4%; }
+.cutin.narrow .ci-text { padding: 0 3% 0 40%; }
+.cutin.narrow.right .ci-text { padding: 0 40% 0 3%; }
+.cutin.narrow.k-duel .ci-text { padding: 0 36%; }
+.cutin.narrow .ci-text b { font-size: clamp(20px, 7.5vw, 34px); letter-spacing: .08em; }
+.cutin.narrow.k-duel .ci-text b { font-size: 22px; }
+.cutin.narrow .ci-text span { white-space: normal; }
+.story-art { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); margin-bottom: 10px; background: #0c1016; }
+.story-art.thumb { width: 160px; float: right; margin: 0 0 6px 10px; }
+.cx-ev img { display: block; width: 132px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 2px; margin-bottom: 3px; }
+@media (max-width: 560px) { .story-art.thumb { width: 110px; } }
