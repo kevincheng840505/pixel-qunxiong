@@ -33,12 +33,24 @@ export const COAST = P([
   [121.95, 29.0], [121.4, 28.0], [120.6, 27.0], [119.7, 26.0], [118.7, 24.8], [117.6, 23.9], [116.2, 22.9], [115.4, 22.6], [114.6, 22.4], [114.0, 22.0],
 ]);
 const SEA_POLY = [...COAST, [MAP_W + 5, MAP_H + 5], [MAP_W + 5, -5]];
-export function isSea(x, y) {
-  let inside = false;
+// 同一列（y 相同）會連續查很多點（州界、勢力格、地貌），所以把該列與海岸線的交點快取起來；
+// 交點算法與逐邊判斷完全相同，結果不變。
+const seaRows = new Map();
+function seaRow(y) {
+  let xs = seaRows.get(y);
+  if (xs) return xs;
+  xs = [];
   for (let i = 0, j = SEA_POLY.length - 1; i < SEA_POLY.length; j = i++) {
     const [xi, yi] = SEA_POLY[i], [xj, yj] = SEA_POLY[j];
-    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    if ((yi > y) !== (yj > y)) xs.push((xj - xi) * (y - yi) / (yj - yi) + xi);
   }
+  if (seaRows.size > 4096) seaRows.clear();
+  seaRows.set(y, xs);
+  return xs;
+}
+export function isSea(x, y) {
+  let inside = false;
+  for (const xc of seaRow(y)) if (x < xc) inside = !inside;
   return inside;
 }
 
