@@ -156,7 +156,7 @@ function cleanExtras(list) {
   return list.map((g, i) => {
     if (!g || g.id !== GENERALS.length + i + 1 || typeof g.name !== 'string' || !g.name || g.name.length > 8) fail('存檔與遊戲資料不符');
     return { lock: 0, home: null, exp: 0, acted: false, violent: false, kin: null, look: '', pers: '忠義', trait: '鐵壁', ...g,
-      name: g.name.replace(/[<>&"']/g, ''), str: num(g.str, 1, 100, 50), int: num(g.int, 1, 100, 50), pol: num(g.pol, 1, 100, 50), cha: num(g.cha, 1, 100, 50),
+      name: g.name.replace(/[<>&"']/g, ''), str: num(g.str, 1, 130, 50), int: num(g.int, 1, 130, 50), pol: num(g.pol, 1, 130, 50), cha: num(g.cha, 1, 130, 50),   // 寶物加成已算在能力裡，所以上限放寬
       born: num(g.born, 100, 400, 190), died: num(g.died, 100, 500, 260), x: g.x === 'custom' ? 'custom' : 'kid' };
   });
 }
@@ -209,7 +209,7 @@ function normalize(s) {
   s.chal = sanitizeChal(s.chal);
   // 寶物：缺的補上、多的丟掉；持有者或勢力不存在就流落民間
   const cityOk = id => Number.isInteger(id) && id >= 1 && id <= CITIES.length;
-  const genOk = id => Number.isInteger(id) && id >= 1 && id <= GENERALS.length;
+  const genOk = id => Number.isInteger(id) && id >= 1 && id <= s.generals.length;   // 含子嗣與自創武將
   if (!s.items || typeof s.items !== 'object') { delete s.items; initItems(s); }
   else {
     const old = s.items; s.items = {};
@@ -257,7 +257,7 @@ function validate(s) {
   const bad = () => fail('存檔內容有誤');
   const num = (o, ...keys) => { for (const k of keys) if (!Number.isFinite(o[k])) bad(); };
   const cityOk = id => Number.isInteger(id) && id >= 1 && id <= CITIES.length;
-  const genOk = id => Number.isInteger(id) && id >= 1 && id <= GENERALS.length;
+  const genOk = id => Number.isInteger(id) && id >= 1 && id <= s.generals.length;   // 含子嗣與自創武將
   const facOk = id => id == null || (typeof id === 'string' && Object.hasOwn(s.factions, id));
   (function walk(o) {
     if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) {

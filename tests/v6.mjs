@@ -97,7 +97,7 @@ test('存檔：子嗣與自創武將、夫人、假想劇本的生卒年都能�
   if (Array.isArray(body.generals)) {
     body.generals[body.generals.length - 1].str = 9999;
     const fixed = SV.importText(JSON.stringify(raw));
-    assert.ok(fixed.generals[fixed.generals.length - 1].str <= 100);
+    assert.ok(fixed.generals[fixed.generals.length - 1].str <= 130);
   }
   // 第 10 版的存檔沒有家族資料
   const old = JSON.parse(JSON.stringify(SV.slim(newScenarioGame('190', 'cao', 2)))); old.version = 10; delete old.fam;
@@ -166,6 +166,26 @@ test('配樂：八首曲目的主題都落在音域內', async () => {
   }
   AU.music('story');   // 沒有 AudioContext 時不出錯
   assert.equal(AU.wanted(), 'story');
+});
+
+test('存檔：額外武將當君主、帶兵、持有寶物時也能存回來', async () => {
+  const IT = await import('../js/items.js');
+  const s = newScenarioGame('190', 'cao', 6);
+  const [g] = FA.addCustoms(s, 'cao', [{ name: '凱文', str: 95, int: 80, pol: 60, cha: 65, trait: '突擊' }]);
+  const it = IT.ITEMS.find(x => (x.str || (x.b && x.b.str)) ) || IT.ITEMS[0];
+  s.items[it.id] = { ...(s.items[it.id] || {}), g: null, f: 'cao' };
+  IT.give(s, 'cao', it.id, g.id);
+  const str = g.str, owned = Object.values(s.items).filter(x => x.g === g.id).length;
+  R.fac(s, 'cao').ruler = g.id;
+  const m = AR.muster(s, 'cao', g.city, [{ genId: g.id, troops: 3000, type: 'spear' }], 300, s.cities.find(c => c.name === '濮陽').id);
+  assert.ok(m && m.ok !== false, JSON.stringify(m).slice(0, 120));
+  const back = SV.importText(SV.exportText(SV.pack(s)));
+  const b = back.generals[g.id - 1];
+  assert.ok(owned >= 1, '應該持有寶物');
+  assert.ok(back.armies.some(a => a.units.some(u => u.genId === g.id)), '帶兵的部隊要存得回來');
+  assert.equal(R.fac(back, 'cao').ruler, g.id);
+  assert.equal(b.str, str);
+  assert.equal(Object.values(back.items).filter(x => x.g === g.id).length, owned);
 });
 
 let pass = 0;
