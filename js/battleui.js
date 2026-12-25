@@ -331,7 +331,9 @@ async function startDuel(u) {
 }
 
 function playDuel(mine, foe) {
-  return new Promise(res => {
+  AU.music('duel');
+  return new Promise(res0 => {
+    const res = v => { AU.music('battle'); res0(v); };
     const S = E.S, b = V.b;
     const gA = E.R.gen(S, mine.genId), gD = E.R.gen(S, foe.genId);
     const duel = createDuel(S, mine, foe);

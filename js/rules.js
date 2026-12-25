@@ -12,6 +12,7 @@ import { securityTick, secOf, SEC } from './security.js';
 import { itemTick, searchItem, seize, lifeBonus } from './items.js';
 import { fogTick } from './fog.js';
 import { reformTick, rf } from './reform.js';
+import { famTick } from './family.js';
 
 // ---------- 隨機數（可重現） ----------
 export function rand(state) {
@@ -39,7 +40,7 @@ export const edgeOf = (a, b) => EDGE[a + '-' + b];
 
 // ---------- 建立新局 ----------
 // 存檔格式版本：改動狀態結構時加一，並在 save.js 的 MIGRATIONS 補上對應的遷移
-export const SAVE_VERSION = 10;
+export const SAVE_VERSION = 11;
 export const ADULT = 15;   // 武將登場年齡
 
 export function newGame(playerFaction, seed = Date.now() >>> 0, opt = {}) {
@@ -53,6 +54,7 @@ export function newGame(playerFaction, seed = Date.now() >>> 0, opt = {}) {
     story: { done: {}, flags: {}, rec: [] },
     chal: null,   // 每週挑戰（challenge.js）
     scouts: [], spies: [], intel: {},      // 戰爭迷霧（fog.js）；名望與制度放在各勢力的 fame、reforms
+    fam: { kids: [] },                     // 子嗣（family.js）；子嗣與自創武將成年後接在 generals 後面
     bandits: [], convoys: [], corps: [],   // 盜賊（security.js）、運糧隊（supply.js）、軍團（corps.js）；寶物 items 於開局後配發
   };
   for (const f of [...FACTIONS, ...EXTRA_FACTIONS]) {
@@ -767,7 +769,7 @@ export function advanceMonth(s) {
   travelTick(s);
   s.turn++;
   s.month = (s.month + 1) % 12;
-  if (s.month === 0) { s.year++; lifeTick(s); }
+  if (s.month === 0) { s.year++; lifeTick(s); famTick(s); }
   s.season = Math.floor(s.month / 3);
   if (s.month % 3 === 0) for (const f of Object.values(s.factions)) for (const k in f.relations) {
     if (f.relations[k] > 0) f.relations[k] -= 1; else if (f.relations[k] < 0) f.relations[k] += 1;

@@ -36,6 +36,7 @@ import * as FG from './fog.js';
 import * as RF from './reform.js';
 import * as CX from './codex.js';
 import { BIOS } from './bios.js';
+import * as FA from './family.js';
 
 let S = null;
 let sel = null;
@@ -129,6 +130,7 @@ $('screen-title').addEventListener('click', e => {
   if (a === 'help') openHelp();
   if (a === 'ach') openAch();
   if (a === 'codex') openCodex();
+  if (a === 'custom') openCustom();
   if (a === 'tut') startTutorial();
   if (a === 'weekly') openWeekly();
   if (a === 'tutskip') { TU.setTutStatus('dismissed'); renderTitleExtras(); toast('之後可在「玩法說明」重新開始新手教學'); }
@@ -172,7 +174,7 @@ const getScn = () => SC.scenarioById(localStorage.getItem('pxqx.scn') || '190').
 function renderScenarios() {
   const cur = getScn();
   $('scn-list').innerHTML = SC.SCENARIOS.map(sc => `<button class="scn pixbox ${sc.id === cur ? 'on' : ''}" data-scn="${sc.id}">
-    <b>${sc.year}</b><span>${esc(sc.title)}</span><small>${esc(sc.event)}</small></button>`).join('')
+    <b>${sc.fic ? '假想' : sc.year}</b><span>${esc(sc.title)}</span><small>${esc(sc.event)}</small></button>`).join('')
     + `<p class="scn-desc">${esc(SC.scenarioById(cur).desc)}</p>`;
 }
 $('scn-list').addEventListener('click', e => {
@@ -205,6 +207,7 @@ $('faction-list').addEventListener('click', e => {
   if (!f) return;
   if (getOpt().role === 'hero') { openHeroPick(f); return; }
   S = SC.newScenarioGame(getScn(), f, undefined, getOpt());
+  FA.addCustoms(S, f, loadCustoms());
   sel = R.citiesOf(S, f)[0].id;
   startGame(true);
 });
@@ -221,6 +224,7 @@ function openHeroPick(fid) {
     if (a !== 'h') return;
     closeModal();
     S = SC.newScenarioGame(getScn(), fid, undefined, getOpt());
+    FA.addCustoms(S, fid, loadCustoms());
     HE.startHero(S, +el.dataset.g);
     sel = R.gen(S, S.hero.gid).city;
     startGame(true);
@@ -230,7 +234,7 @@ function openHeroPick(fid) {
 function startGame(intro) {
   show('screen-game');
   AC.ensureStats(S);
-  AU.music('map');
+  AU.music(mapTrack());
   selArmy = null; pickMode = null; follow = null; fx = []; disp.clear(); marchStep = -1;
   chronSeen = S.story.rec.length; chronTab = 'rec'; logKind = 'all'; chronBadge();
   setSheet('peek');
@@ -399,7 +403,10 @@ function renderAll() {
   sightMemo.at = -1; FG.observe(S);
   if (selArmy) { const u = AR.targetOf(S, selArmy); if (u && !seesArmy(u)) selArmy = null; }
   renderTop(); renderMap(); renderPanel(); renderIntel(); renderTimeline(); renderCoach();
+  if (['map', 'march'].includes(AU.wanted())) AU.music(mapTrack());
 }
+// 地圖配樂：有我軍在外行軍時換成行軍曲
+const mapTrack = () => (S && S.armies.some(a => a.faction === S.player) ? 'march' : 'map');
 
 function renderTop() {
   const f = R.fac(S, S.player);
@@ -1746,7 +1753,7 @@ async function battleHook(kind, plan, ctx) {
   AU.sfx(side === 'A' ? 'horn' : 'march');
   const k = await choose(title, body, [{ label: '親自指揮', cls: 'red' }, { label: '自動交戰' }]);
   let res;
-  if (k === 0) { AU.music('battle'); res = await runBattle(plan, side); show('screen-game'); AU.music('map'); }
+  if (k === 0) { AU.music('battle'); res = await runBattle(plan, side); show('screen-game'); AU.music(mapTrack()); }
   else {
     res = T.autoBattle(S, T.createTactical(S, plan));
     const won = res.winner === side;
@@ -1933,6 +1940,10 @@ async function runStory(list) {
 }
 
 async function storyScene(it) {
+  AU.music('story');
+  try { await storyScene0(it); } finally { if (S && !S.over) AU.music(mapTrack()); }
+}
+async function storyScene0(it) {
   const { ev, c } = it;
   focusOn(c);
   const lines = ev.lines(S, ST.helpers(S), c);
@@ -2056,7 +2067,7 @@ function runBattle(plan, mySide) {
 function gameOver() {
   const win = S.over === 'win';
   localStorage.removeItem('pxqx.auto');
-  AU.music(null); AU.sfx(win ? 'win' : 'lose');
+  AU.music(win ? 'win' : 'lose'); AU.sfx(win ? 'win' : 'lose');
   if (S.chal && WK.evalChallenge(S) === 'done') WK.awardChallenge(S.chal.id, S.chal.week);
   const fresh = AC.checkAch(S), rt = AC.rating(S);
   const tbl = `<div class="rating"><div class="grade g-${rt.grade}">${rt.grade}</div><table class="dtable">
@@ -2268,6 +2279,93 @@ function openReform() {
     if (r.ok) { AU.sfx('up'); if (el.dataset.k === 'shangshu') S.orders++; achToast(); renderAll(); }
     openReform();
   });
+}
+
+// ---------- 家族：婚姻、子嗣、立嗣 ----------
+function openFamily() {
+  const f = R.fac(S, S.player), g = R.gen(S, f.ruler), lord = !!S.hero;
+  const why = FA.canWed(S, S.player);
+  const kids = FA.kidsOf(S, g.id), grown = FA.grownKids(S, g).filter(x => x.status !== 'dead');
+  const others = Object.values(S.factions).filter(x => x.alive && x.id !== S.player);
+  const cands = FA.heirCandidates(S, S.player);
+  const wedHtml = g.spouse
+    ? `<p>夫人：<b>${esc(g.spouse.name)}</b>${g.spouse.from ? `（${esc(R.fac(S, g.spouse.from).name)}宗室，聯姻）` : ''}</p>`
+    : why ? `<p class="muted">${esc(why)}，暫時不能成婚。</p>`
+      : lord ? `<p class="muted">主公尚未成婚。</p>`
+        : `<p>尚未成婚。成婚後每年有機會得子，子女 ${R.ADULT} 歲成年後出仕，能力承自父親。</p>
+        <div class="row"><button class="btn ${f.gold >= FA.FAM.WED_COST ? 'red' : ''}" data-a="wed" ${f.gold >= FA.FAM.WED_COST ? '' : 'disabled'}>納娶・金 ${FA.FAM.WED_COST}</button><span>迎娶民間女子，名望 +2</span></div>
+        <div class="sec">與他國聯姻（聘禮金 ${FA.FAM.ALLY_COST}）</div>
+        <div class="muted">成功後關係 +${FA.FAM.ALLY_GAIN}、${FA.FAM.ALLY_TRUCE / 12} 年內互不侵犯、名望 +4，所生子女資質略高。關係要有 ${FA.FAM.ALLY_REL} 以上才談得成；失敗會折損一半聘禮。</div>
+        <div class="fam-ally">${others.map(x => { const p = FA.allyWedChance(S, S.player, x.id), ok = p > 0 && f.gold >= FA.FAM.ALLY_COST;
+          return `<button class="btn small" data-a="ally" data-f="${x.id}" ${ok ? '' : 'disabled'}>${esc(x.name)}<small>${p > 0 ? `成功率 ${p}%` : `關係 ${f.relations[x.id] || 0}`}</small></button>`; }).join('')}</div>`;
+  openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>家族</h3>
+    <div class="fam-head">${portraitImg(g, 56)}<div><b>${esc(g.name)}</b>　${S.year - g.born} 歲<br><span class="muted">${esc(R.rankTitle(S, S.player))}</span></div></div>
+    <div class="sec">婚姻</div>${wedHtml}
+    <div class="sec">子嗣</div>
+    ${kids.length || grown.length ? `<div class="fam-kids">${grown.map(k => `<div class="fam-kid on">${portraitImg(k, 40)}<div><b>${esc(k.name)}</b>　${S.year - k.born} 歲<br><span class="muted">勇${k.str} 謀${k.int} 治${k.pol} 德${k.cha}${k.faction === S.player ? '' : '・不在本國'}</span></div></div>`).join('')}
+      ${kids.map(k => `<div class="fam-kid"><div class="fam-baby">${S.year - k.born}</div><div><b>${esc(k.name)}</b>　${S.year - k.born} 歲<br><span class="muted">${FA.talentOf(k)}・${k.born + R.ADULT} 年成年</span></div></div>`).join('')}</div>`
+      : '<p class="muted">還沒有子嗣。</p>'}
+    <div class="sec">立嗣</div>
+    <p class="muted">君主身故時由嗣子繼位；沒有立嗣就照子嗣、兄弟的順序。目前：<b>${f.heir ? esc(f.heir) : '未立'}</b></p>
+    ${lord ? '' : `<div class="fam-ally">${cands.map(k => `<button class="btn small ${f.heir === k.name ? 'sel' : ''}" data-a="heir" data-g="${k.id}">${esc(k.name)}<small>勇${k.str} 謀${k.int} 治${k.pol} 德${k.cha}</small></button>`).join('') || '<span class="muted">本國沒有君主的親族可立。</span>'}${f.heir ? '<button class="btn small" data-a="heir" data-g="0">取消立嗣</button>' : ''}</div>`}`,
+  (a, el) => {
+    let r = null;
+    if (a === 'wed') r = FA.wed(S, S.player);
+    if (a === 'ally') r = FA.allyWed(S, S.player, el.dataset.f);
+    if (a === 'heir') r = FA.setHeir(S, S.player, +el.dataset.g);
+    if (!r) return;
+    toast(r.msg, 5000);
+    if (r.ok) { AU.sfx(a === 'heir' ? 'up' : 'win'); achToast(); }
+    renderAll(); openFamily();
+  });
+}
+
+// ---------- 自創武將（存在本機，開新局時加入自己的勢力） ----------
+const loadCustoms = () => { try { const a = JSON.parse(localStorage.getItem('pxqx.custom') || '[]'); return Array.isArray(a) ? a.map(FA.cleanCustom).filter(Boolean).slice(0, FA.FAM.CUSTOM_MAX) : []; } catch { return []; } };
+function openCustom(edit = null) {
+  const list = loadCustoms(), F = FA.FAM, KS = [['str', '勇'], ['int', '謀'], ['pol', '治'], ['cha', '德']];
+  const save = l => SV.store('pxqx.custom', JSON.stringify(l));
+  if (edit == null) {
+    openModal(`<button class="btn small close-x" data-a="close">✕</button><h3>自創武將</h3>
+      <div class="note">最多 ${F.CUSTOM_MAX} 位。勾選「登場」的武將會在<b>開新局時加入你的勢力</b>（每週挑戰與新手教學除外）。能力共 ${F.CUSTOM_POINTS} 點，每項 ${F.STAT_MIN}～${F.STAT_MAX}。</div>
+      <div class="fam-kids">${list.map((d, i) => `<div class="fam-kid ${d.on ? 'on' : ''}"><div class="fam-baby">${esc(d.name[0])}</div><div><b>${esc(d.name)}</b>　${esc(d.trait)}<br><span class="muted">勇${d.str} 謀${d.int} 治${d.pol} 德${d.cha}</span></div>
+        <span class="fam-ops"><button class="btn small ${d.on ? 'sel' : ''}" data-a="on" data-i="${i}">${d.on ? '登場' : '不登場'}</button><button class="btn small" data-a="edit" data-i="${i}">修改</button><button class="btn small danger" data-a="del" data-i="${i}">刪除</button></span></div>`).join('') || '<p class="muted">還沒有自創武將。</p>'}</div>
+      ${list.length < F.CUSTOM_MAX ? '<div class="row"><button class="btn red" data-a="add">新增武將</button></div>' : ''}`,
+    (a, el) => {
+      const i = +el.dataset.i;
+      if (a === 'add') openCustom(-1);
+      if (a === 'edit') openCustom(i);
+      if (a === 'on') { list[i].on = !list[i].on; save(list); openCustom(); }
+      if (a === 'del') { list.splice(i, 1); save(list); openCustom(); }
+    });
+    return;
+  }
+  const d = edit >= 0 ? { ...list[edit] } : { name: '', str: 75, int: 75, pol: 75, cha: 75, trait: '鐵壁', on: true };
+  const draw = () => {
+    const left = F.CUSTOM_POINTS - KS.reduce((n, [k]) => n + d[k], 0);
+    openModal(`<button class="btn small close-x" data-a="back">✕</button><h3>${edit >= 0 ? '修改' : '新增'}自創武將</h3>
+      <div class="row"><span>姓名</span><input id="cu-name" class="cu-in" maxlength="4" value="${esc(d.name)}" placeholder="最多四個字"></div>
+      ${KS.map(([k, n]) => `<div class="row cu-row"><span>${n}</span><button class="btn small" data-a="dec" data-k="${k}">－5</button><b>${d[k]}</b><button class="btn small" data-a="inc" data-k="${k}" ${left >= 5 && d[k] + 5 <= F.STAT_MAX ? '' : 'disabled'}>＋5</button><i class="cu-bar"><i style="width:${d[k]}%"></i></i></div>`).join('')}
+      <div class="muted">剩餘點數 <b>${left}</b></div>
+      <div class="sec">天賦</div><div class="fam-ally">${Object.entries(TRAITS).map(([k, x]) => `<button class="btn small ${d.trait === k ? 'sel' : ''}" data-a="trait" data-k="${k}">${k}<small>${esc(x.desc)}</small></button>`).join('')}</div>
+      <div class="row"><button class="btn red" data-a="ok">儲存</button><button class="btn" data-a="back">取消</button></div>`,
+    (a, el) => {
+      const inp = document.getElementById('cu-name'); if (inp) d.name = inp.value;
+      const k = el.dataset.k;
+      if (a === 'dec') { d[k] = Math.max(F.STAT_MIN, d[k] - 5); draw(); }
+      if (a === 'inc') { d[k] = Math.min(F.STAT_MAX, d[k] + 5); draw(); }
+      if (a === 'trait') { d.trait = k; draw(); }
+      if (a === 'back') openCustom();
+      if (a === 'ok') {
+        const c = FA.cleanCustom(d);
+        if (!c) { toast('請輸入姓名'); return; }
+        if (GENERALS.some(g => g.name === c.name) || list.some((x, i) => x.name === c.name && i !== edit)) { toast('已經有同名的武將'); return; }
+        if (edit >= 0) list[edit] = c; else list.push(c);
+        save(list); openCustom();
+      }
+    });
+  };
+  draw();
 }
 
 // ---------- 列傳圖鑑（跨局累積） ----------
@@ -2517,7 +2615,7 @@ function openMenu() {
     <div class="sec">聲音</div>
     <div class="row vol"><label>音效</label><input type="range" id="vol-sfx" min="0" max="100" value="${Math.round(AU.volume('sfx') * 100)}"><label>配樂</label><input type="range" id="vol-bgm" min="0" max="100" value="${Math.round(AU.volume('bgm') * 100)}"></div>
     <div class="sec">戰鬥演出</div><div class="row"><span class="seg"><button class="btn small ${cutOn() ? 'sel' : ''}" data-a="cut" data-v="on">開啟</button><button class="btn small ${cutOn() ? '' : 'sel'}" data-a="cut" data-v="off">關閉</button></span><span>單挑、計策、名將必殺、特殊兵種衝鋒的過場；加速或委任時自動略過</span></div>
-    <div class="sec">經營</div><div class="row"><button class="btn" data-a="items">寶物</button><button class="btn" data-a="corps">軍團</button><button class="btn" data-a="fast">連續推進</button><button class="btn" data-a="reform">制度</button><button class="btn" data-a="codex">圖鑑</button><span>寶物、軍團、一次推進數個月、制度改革、列傳圖鑑</span></div>
+    <div class="sec">經營</div><div class="row"><button class="btn" data-a="items">寶物</button><button class="btn" data-a="corps">軍團</button><button class="btn" data-a="fast">連續推進</button><button class="btn" data-a="reform">制度</button><button class="btn" data-a="family">家族</button><button class="btn" data-a="codex">圖鑑</button><span>寶物、軍團、一次推進數個月、制度改革、列傳圖鑑</span></div>
     <div class="sec">戰爭迷霧</div><div class="row"><span class="seg"><button class="btn small ${fogOn() ? 'sel' : ''}" data-a="fog" data-v="on">開啟</button><button class="btn small ${fogOn() ? '' : 'sel'}" data-a="fog" data-v="off">關閉</button></span><span>開啟時，遠處的敵軍與城池情報要靠斥候、細作、烽燧才看得到</span></div>
     <div class="sec">戰報</div><div class="row"><button class="btn" data-a="report">結算戰報</button><span>整理目前戰況成圖卡，可下載、分享到 Threads</span></div>
     <div class="sec">其他</div><div class="row"><button class="btn" data-a="loadm">讀取存檔</button><button class="btn" data-a="help">玩法說明</button><button class="btn danger" data-a="title">回到標題</button></div>`,
@@ -2528,6 +2626,7 @@ function openMenu() {
     if (a === 'corps') openCorps();
     if (a === 'fast') { closeModal(); openFast(); }
     if (a === 'reform') openReform();
+    if (a === 'family') openFamily();
     if (a === 'codex') openCodex();
     if (a === 'cut') { SV.store('pxqx.cut', el.dataset.v); openMenu(); }
     if (a === 'fog') { S.opt.fog = el.dataset.v; S.intel = S.intel || {}; renderAll(); openMenu(); }
@@ -2578,6 +2677,9 @@ function openHelp() {
     <h4>制度改革</h4><ul><li>每個勢力每月累積<b>名望</b>（城池、爵位、奉迎天子、攻下城池都會增加），在總覽或選單的「制度」花名望推行。</li>
       <li>三條路線：<b>農政</b>（屯田制、均田制、鹽鐵官營）、<b>軍制</b>（兵戶制、部曲制、武庫）、<b>吏治</b>（唯才是舉或九品官人法二選一，之後是尚書台）。每條制度都有好處與代價，推行後不能廢除。</li>
       <li>電腦勢力也會依個性推行制度。</li></ul>
+    <h4>家族與自創武將</h4><p>選單的「家族」可以讓君主<b>成婚</b>：納娶（金 ${FA.FAM.WED_COST}），或與關係 ${FA.FAM.ALLY_REL} 以上的勢力<b>聯姻</b>（聘禮金 ${FA.FAM.ALLY_COST}，成功後關係 +${FA.FAM.ALLY_GAIN}、${FA.FAM.ALLY_TRUCE / 12} 年互不侵犯）。婚後每年有機會得子，子女 ${R.ADULT} 歲成年出仕，能力承自父親；也可以在這裡<b>立嗣</b>。電腦君主同樣會成婚生子。標題畫面的「自創武將」可以設計最多 ${FA.FAM.CUSTOM_MAX} 位武將（能力共 ${FA.FAM.CUSTOM_POINTS} 點），開新局時加入你的勢力。</p>
+    <h4>假想劇本</h4><p>選劇本時標示「假想」的三個劇本沒有歷史劇情：<b>英雄集結</b>（各年代的名將同時登場）、<b>隨機天下</b>（群雄各據一座隨機的城）、<b>飛將未亡</b>（呂布守住了下邳，官渡之戰多了一個變數）。</p>
+    <h4>配樂</h4><p>配樂共八首，依情境切換：標題、平時、行軍、戰場、單挑、歷史劇情、勝利與敗亡。全部即時合成，不必下載音檔；音量在選單調整。</p>
     <h4>列傳圖鑑</h4><p>標題畫面或選單的「圖鑑」收錄 ${GENERALS.length} 位武將的列傳、${IT.ITEMS.length} 件寶物與 ${ST.STORY.length} 段歷史劇情，<b>跨局累積</b>：武將在你麾下效力過就解鎖能力，寶物進過你的庫房、劇情在你的時代發生過就會收錄。</p>
     <h4>活的城池</h4><p>地圖上的城池會跟著變：農田越多城外田地越多（隨季節變色），市集越熱鬧民居越多，蓋了設施城下會多出小建築，冬天積雪、夜裡點燈；被攻破的城會留下幾個月的焦土與黑煙。</p>
     <h4>迎擊、攔截與伏兵</h4><ul><li><b>迎擊</b>：點地圖上的敵軍部隊按「迎擊」（1 軍令），選一座己方據點出兵。迎擊部隊會一路追著目標，追上就打野戰，不會攻城；45 日內追不上或目標退走就自動回城。電腦也會出城迎擊來犯的部隊，或攔截要搶佔它鄰近中立城的敵軍。</li>
@@ -2631,7 +2733,7 @@ function openHelp() {
 }
 
 // 測試用：網址加上 ?debug 時開放內部狀態
-if (location.search.includes('debug')) window.__qx = { get S() { return S; }, IT, SE, SP, CP, FG, RF, CX, openReform, openCodex, openScheme, flyTo, zMin, openItems, openCorps, fastForward, endTurn, V, cityHit, handleCaptives, gameOver, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; },
+if (location.search.includes('debug')) window.__qx = { get S() { return S; }, IT, SE, SP, CP, FG, RF, CX, FA, openFamily, openCustom, openReform, openCodex, openScheme, flyTo, zMin, openItems, openCorps, fastForward, endTurn, V, cityHit, handleCaptives, gameOver, renderMap, runBattle, renderAll, R, T, AR, ST, runStory, storyScene, openChronicle, get follow() { return follow; }, get fx() { return fx; },
   get sel() { return sel; }, set sel(v) { sel = v; selArmy = null; renderAll(); }, set selArmy(v) { selArmy = v; sel = null; renderAll(); }, openMuster, pick: id => { const pm = pickMode; pickMode = null; drawMap(); sheetFor(); pm.onPick(id); } };
 
 // 手機：點日期展開／收合本年時間軸

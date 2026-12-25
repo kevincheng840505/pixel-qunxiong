@@ -1,6 +1,6 @@
 // 音效與配樂：全部以 Web Audio 即時合成，不載入任何音檔。
 // 瀏覽器規定要在使用者第一次點擊後才能發聲，所以第一次 pointerdown 時才建立 AudioContext。
-// 配樂是五聲音階的撥弦（近似古琴）＋低音持續音；戰場改成戰鼓節奏。
+// 配樂有八首（標題、治世、出師、陷陣、陣前、青史、凱旋、殘陽），依情境切換：五聲音階的撥弦與笛、低音持續音、戰鼓。
 
 const LS = { sfx: 'pxqx.sfx', bgm: 'pxqx.bgm' };
 const num = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : d; };
@@ -135,15 +135,48 @@ export function sfx(name) {
 }
 
 // ---------- 配樂 ----------
-// 宮調五聲（D 宮）：兩個八度
-const BASE = 146.83;
-const SCALE = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3];
-const noteF = i => BASE * SCALE[((i % 5) + 5) % 5] * Math.pow(2, Math.floor(i / 5));
-const STYLE = {
-  title: { beat: 0.75, density: 0.45, drone: true, drum: null },
-  map: { beat: 0.62, density: 0.55, drone: true, drum: null },
-  battle: { beat: 0.4, density: 0.35, drone: false, drum: [1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0.6, 1, 0.6] },
+// 每種情境一首曲子：各有調式、速度、主奏樂器與幾句寫好的主題。
+// 主題句之間穿插即興的走句，所以聽得出旋律但不會一成不變。
+const BASE = 146.83;   // D
+const SCALES = {
+  gong: [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3],        // 宮調：明亮開闊
+  yu: [1, 6 / 5, 4 / 3, 3 / 2, 9 / 5],          // 羽調：蒼涼肅殺
+  shang: [1, 9 / 8, 4 / 3, 3 / 2, 16 / 9],      // 商調：行進、堅毅
 };
+// 主題用音階級數寫（0 = 低八度宮音，5 = 中音宮，10 = 高音宮），_ 是休止
+const _ = null;
+export const TRACKS = {
+  title: { name: '大江東去', scale: 'gong', beat: 0.72, lead: 'flute', drone: true, drum: null, density: 0.5,
+    motifs: [[5, _, 7, 8, _, 10, 9, 8, _, 7, 5, _, _], [8, 9, 10, _, 12, 10, 9, _, 8, 7, 8, _, _], [5, 7, 8, _, 7, 5, 4, _, 3, 4, 5, _, _]] },
+  map: { name: '治世', scale: 'gong', beat: 0.6, lead: 'pluck', drone: true, drum: null, density: 0.55,
+    motifs: [[5, 7, 8, 7, 5, _, 4, 5, _, _], [8, _, 7, 8, 10, 9, 8, _, 7, _, 5, _], [3, 4, 5, _, 7, 5, 4, 3, _, 5, _, _], [10, 9, 8, 7, _, 8, 5, _, _]] },
+  march: { name: '出師', scale: 'shang', beat: 0.46, lead: 'pluck', drone: false, bass: true, drum: [1, 0, 0.5, 0, 1, 0, 0.5, 0.5], density: 0.6,
+    motifs: [[5, 5, 7, 8, _, 8, 7, 5, 7, _, _], [8, 8, 9, 10, _, 9, 8, 7, 8, _, _], [5, 7, 8, 10, 8, 7, 5, _, 4, 5, _, _]] },
+  battle: { name: '陷陣', scale: 'yu', beat: 0.38, lead: 'pluck', drone: false, bass: true, drum: [1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0.6, 1, 0.6], density: 0.45,
+    motifs: [[5, _, 5, 7, 8, _, 7, 5, _, _], [8, 8, _, 10, 9, 8, 7, _, 8, _], [10, _, 9, 8, _, 7, 8, 5, _, _]] },
+  duel: { name: '陣前', scale: 'yu', beat: 0.3, lead: 'pluck', drone: false, bass: true, drum: [1, 0.5, 0, 1, 0, 0.5, 1, 0.5], density: 0.5,
+    motifs: [[5, 7, 5, 8, 5, 7, 5, _], [10, 9, 8, 7, 8, 9, 10, _], [5, 5, 8, 8, 7, 7, 5, _]] },
+  story: { name: '青史', scale: 'yu', beat: 0.85, lead: 'flute', drone: true, drum: null, density: 0.45,
+    motifs: [[8, _, 7, 5, _, 4, 5, _, _, _], [5, 7, 8, _, 10, 8, _, 7, _, _], [10, _, 9, 8, 7, _, 5, _, _, _]] },
+  win: { name: '凱旋', scale: 'gong', beat: 0.42, lead: 'flute', drone: false, bass: true, drum: [1, 0, 1, 0, 1, 0.5, 1, 0], density: 0.7,
+    motifs: [[5, 7, 8, 10, _, 10, 9, 10, 12, _, _], [8, 10, 12, 10, 8, 10, _, 8, 7, 8, _, _]] },
+  lose: { name: '殘陽', scale: 'yu', beat: 1.0, lead: 'flute', drone: true, drum: null, density: 0.35,
+    motifs: [[8, _, 7, _, 5, _, _, 4, _, 5, _, _, _], [5, _, 4, 3, _, _, 5, _, _, _]] },
+};
+let scale = SCALES.gong;
+const noteF = i => BASE * scale[((i % 5) + 5) % 5] * Math.pow(2, Math.floor(i / 5));
+// 笛：正弦加一點三角波，慢起、帶顫音
+function flute(bus, t, f, peak = 0.1, d = 1.2) {
+  const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain();
+  o.type = 'sine'; o2.type = 'triangle'; o.frequency.setValueAtTime(f * 2, t); o2.frequency.setValueAtTime(f * 2, t);
+  lfo.frequency.value = 5.2; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(f * 0.012, t + 0.35);
+  lfo.connect(lg); lg.connect(o.frequency); lg.connect(o2.frequency);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.09); g.gain.setValueAtTime(peak, t + d * 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+  const g2 = ctx.createGain(); g2.gain.value = 0.25;
+  o.connect(g); o2.connect(g2); g2.connect(g); g.connect(bus); g.connect(verbOf(bus));
+  noise(bus, t, { a: 0.03, peak: peak * 0.12, d: 0.12, f: f * 4, q: 1.5 });
+  for (const n of [o, o2, lfo]) { n.start(t); n.stop(t + d + 0.05); }
+}
 
 export function music(m) {
   want = m;
@@ -152,44 +185,57 @@ export function music(m) {
   if (!m || vol.bgm === 0) { stopMusic(); return; }
   startMusic(m);
 }
+export const wanted = () => want;
+export const nowPlaying = () => (mode && TRACKS[mode] ? TRACKS[mode].name : '');
 function stopMusic() {
   clearInterval(timer); timer = null; mode = null;
 }
 function startMusic(m) {
   stopMusic();
-  if (!ctx || vol.bgm === 0 || !STYLE[m]) return;
-  mode = m; step = 0; phrase = []; next = ctx.currentTime + 0.2;
+  if (!ctx || vol.bgm === 0 || !TRACKS[m]) return;
+  mode = m; step = 0; phrase = []; next = ctx.currentTime + 0.25; scale = SCALES[TRACKS[m].scale]; last = 7; bar = 0;
   timer = setInterval(schedule, 120);
   schedule();
 }
+let bar = 0;
 function newPhrase() {
-  // 小段旋律：在音階上隨機走步，結尾回到宮音或徵音
+  const st = TRACKS[mode];
+  bar++;
+  // 三句裡有兩句是主題（偶爾移高一級），其餘即興
+  if (bar % 3 !== 0) {
+    const m = st.motifs[Math.floor(Math.random() * st.motifs.length)], up = Math.random() < 0.2 ? 1 : 0;
+    last = 5;
+    return m.map(n => (n === null ? null : n + up));
+  }
   const n = 4 + Math.floor(Math.random() * 5), out = [];
   for (let i = 0; i < n; i++) {
     last = Math.max(3, Math.min(12, last + [-2, -1, -1, 1, 1, 2, 0][Math.floor(Math.random() * 7)]));
-    out.push(Math.random() < (STYLE[mode].density) ? last : null);
+    out.push(Math.random() < st.density ? last : null);
   }
   last = Math.random() < 0.5 ? 5 : 8; out.push(last, null, null);
-  if (Math.random() < 0.4) out.push(null, null);
   return out;
 }
 function schedule() {
   if (!mode || !ctx) return;
-  const st = STYLE[mode];
+  const st = TRACKS[mode];
   while (next < ctx.currentTime + 0.4) {
     const t = next;
     if (!phrase.length) phrase = newPhrase();
     const n = phrase.shift();
-    if (n !== null && n !== undefined) pluck(bgmBus, t, noteF(n), 0.13, mode === 'battle' ? 1.2 : 2.6, Math.random() < 0.15);
+    if (n !== null && n !== undefined) {
+      if (st.lead === 'flute') flute(bgmBus, t, noteF(n), 0.085, st.beat * (phrase[0] === null ? 2.1 : 1.15));
+      else pluck(bgmBus, t, noteF(n), 0.13, st.drum ? 1.2 : 2.6, Math.random() < 0.15);
+      if (st.lead === 'flute' && step % 4 === 0) pluck(bgmBus, t, noteF(n - 5), 0.07, 2.2);   // 笛聲底下墊一點琴
+    }
     if (st.drone && step % 16 === 0) {
       tone(bgmBus, t, BASE / 2, { a: 1.5, peak: 0.05, d: st.beat * 15, wet: true });
-      tone(bgmBus, t, BASE * 0.75, { a: 2, peak: 0.025, d: st.beat * 14, wet: true });
+      tone(bgmBus, t, BASE / 2 * scale[3], { a: 2, peak: 0.025, d: st.beat * 14, wet: true });
     }
     if (st.drum) {
       const v = st.drum[step % st.drum.length];
       if (v) drum(bgmBus, t, 0.22 * v, step % 8 === 0 ? 80 : 105);
-      if (step % 4 === 0) pluck(bgmBus, t, BASE / 2 * (step % 16 < 8 ? 1 : 3 / 4), 0.12, 0.8);
     }
+    if (st.bass && step % 4 === 0) pluck(bgmBus, t, BASE / 2 * (step % 16 < 8 ? 1 : 3 / 4), 0.12, 0.8);
     step++;
     next += st.beat;
   }

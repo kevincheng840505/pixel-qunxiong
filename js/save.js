@@ -24,7 +24,7 @@ export function slim(state) {
   const s = clone(state);
   s.log = s.log.slice(0, LOG_KEEP);
   s.cities = s.cities.map(c => omit(c, CITY_STATIC));
-  s.generals = s.generals.map(g => omit(g, GEN_STATIC));
+  s.generals = s.generals.map(g => (g.id > GENERALS.length ? g : omit(g, GEN_STATIC)));   // 子嗣與自創武將沒有原始資料，整筆保留
   for (const f of Object.values(s.factions)) {
     for (const k in f.relations) if (!f.relations[k]) delete f.relations[k];   // 0 為預設值
     for (const k in f.truce) if (f.truce[k] <= s.turn) delete f.truce[k];      // 已到期
@@ -79,6 +79,8 @@ export const MIGRATIONS = {
     s.scouts = []; s.spies = []; s.intel = {};
     s.version = 10;
   },
+  // v10 → v11：婚姻子嗣、自創武將、假想劇本的生卒年（都是可有可無的新欄位）
+  10: s => { s.fam = { kids: [] }; s.version = 11; },
 };
 
 // 當時還沒有這些劇情的存檔：年代已過的視為開局前發生，避免一次湧出
@@ -147,9 +149,23 @@ export function migrate(raw) {
   return s;
 }
 
+// 子嗣與自創武將：存檔裡是整筆資料，逐欄檢查
+function cleanExtras(list) {
+  if (list.length > 300) fail('存檔與遊戲資料不符');
+  const num = (v, a, b, d) => (Number.isFinite(v) ? R.clamp(Math.round(v), a, b) : d);
+  return list.map((g, i) => {
+    if (!g || g.id !== GENERALS.length + i + 1 || typeof g.name !== 'string' || !g.name || g.name.length > 8) fail('存檔與遊戲資料不符');
+    return { lock: 0, home: null, exp: 0, acted: false, violent: false, kin: null, look: '', pers: '忠義', trait: '鐵壁', ...g,
+      name: g.name.replace(/[<>&"']/g, ''), str: num(g.str, 1, 130, 50), int: num(g.int, 1, 130, 50), pol: num(g.pol, 1, 130, 50), cha: num(g.cha, 1, 130, 50),   // 寶物加成已算在能力裡，所以上限放寬
+      born: num(g.born, 100, 400, 190), died: num(g.died, 100, 500, 260), x: g.x === 'custom' ? 'custom' : 'kid' };
+  });
+}
+
 // 補回瘦身時移除、或之後版本新增的資料
 function normalize(s) {
-  if (s.cities.length > CITIES.length || s.generals.length > GENERALS.length) fail('存檔與遊戲資料不符');
+  const extras = cleanExtras(s.generals.slice(GENERALS.length));
+  s.generals = s.generals.slice(0, GENERALS.length);
+  if (s.cities.length > CITIES.length) fail('存檔與遊戲資料不符');
   // id 必須對得上；名稱若有存也要相同
   for (const [list, base] of [[s.cities, CITIES], [s.generals, GENERALS]]) list.forEach((o, i) => { if (!o || o.id !== i + 1 || (o.name !== undefined && o.name !== base[i].name)) fail('存檔與遊戲資料不符'); });
   // 靜態欄位一律以目前資料為準；武將的 lock（隱居年份）劇情會改，有存就用存檔的
@@ -170,6 +186,10 @@ function normalize(s) {
     const status = b.born + R.ADULT > s.year ? 'unborn' : b.died < s.year ? 'dead' : 'hidden';
     return { ...b, status, home: b.faction, faction: null, loyalty: 0, acted: false, exp: 0 };
   });
+  s.generals.push(...extras);
+  // 假想劇本改過的生卒年（靜態欄位會被原始資料蓋回去，這裡再套一次）
+  if (s.life && typeof s.life === 'object') for (const [id, v] of Object.entries(s.life)) { const g = s.generals[id - 1]; if (g && Array.isArray(v)) { if (Number.isFinite(v[0])) g.born = v[0]; if (Number.isFinite(v[1])) g.died = v[1]; } } else delete s.life;
+  s.fam = s.fam && typeof s.fam === 'object' && Array.isArray(s.fam.kids) ? { kids: s.fam.kids.filter(k => k && typeof k.name === 'string' && Number.isFinite(k.born)).slice(0, 200) } : { kids: [] };
   s.armies = s.armies || [];
   s.armySeq = Math.max(s.armySeq || 0, ...s.armies.map(a => a.id));
   for (const a of s.armies) {
@@ -189,7 +209,7 @@ function normalize(s) {
   s.chal = sanitizeChal(s.chal);
   // 寶物：缺的補上、多的丟掉；持有者或勢力不存在就流落民間
   const cityOk = id => Number.isInteger(id) && id >= 1 && id <= CITIES.length;
-  const genOk = id => Number.isInteger(id) && id >= 1 && id <= GENERALS.length;
+  const genOk = id => Number.isInteger(id) && id >= 1 && id <= s.generals.length;   // 含子嗣與自創武將
   if (!s.items || typeof s.items !== 'object') { delete s.items; initItems(s); }
   else {
     const old = s.items; s.items = {};
@@ -237,7 +257,7 @@ function validate(s) {
   const bad = () => fail('存檔內容有誤');
   const num = (o, ...keys) => { for (const k of keys) if (!Number.isFinite(o[k])) bad(); };
   const cityOk = id => Number.isInteger(id) && id >= 1 && id <= CITIES.length;
-  const genOk = id => Number.isInteger(id) && id >= 1 && id <= GENERALS.length;
+  const genOk = id => Number.isInteger(id) && id >= 1 && id <= s.generals.length;   // 含子嗣與自創武將
   const facOk = id => id == null || (typeof id === 'string' && Object.hasOwn(s.factions, id));
   (function walk(o) {
     if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) {
