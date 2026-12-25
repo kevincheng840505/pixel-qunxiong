@@ -8,6 +8,7 @@ import { CITIES as _C } from './data.js';
 import { bl } from './facility.js';
 import { escapes as flees } from './items.js';
 import { corpsCapture } from './corps.js';
+import { rf } from './reform.js';
 import { carryCap, autoSupply, convoyStep, convoyOf } from './supply.js';
 import { routeOf, segAt, TERRAINS, ROAD_GRADE, WEATHER, weatherAt, miasma, LI_PER_UNIT, BASE_LI } from './terrain.js';
 
@@ -175,7 +176,7 @@ export function muster(s, fid, from, units, food, dest, mode = 'normal', form = 
   for (const u of units) { const g = gen(s, u.genId); if (g.city !== from || g.faction !== fid || g.status !== 'active' || g.acted) return { ok: false, msg: `${g.name}無法出陣` }; }
   const path = dest === from ? [] : findPath(s, fid, from, dest);
   if (path == null) return { ok: false, msg: '無法抵達該地' };
-  const a = { id: ++s.armySeq, faction: fid, units: units.map(u => ({ genId: u.genId, troops: Math.round(u.troops), type: u.type, ...(u.elite ? { elite: u.elite } : {}) })), food: Math.round(food), at: from, edge: null, path, dest, origin: from, last: from, mode, form, forge: bl(city(s, from), 'forge'), fat: 0, today: null };
+  const a = { id: ++s.armySeq, faction: fid, units: units.map(u => ({ genId: u.genId, troops: Math.round(u.troops), type: u.type, ...(u.elite ? { elite: u.elite } : {}) })), food: Math.round(food), at: from, edge: null, path, dest, origin: from, last: from, mode, form, forge: bl(city(s, from), 'forge') + rf(s, fid).forge, fat: 0, today: null };
   c.troops -= total; f.food -= Math.round(food);
   for (const u of units) { const g = gen(s, u.genId); g.city = null; g.army = a.id; g.acted = true; }
   s.armies.push(a);
@@ -382,6 +383,8 @@ function resolveSiege(s, a, node, res, ev) {
     }
     applyUnits(s, a, 'A', res);
     c.owner = atk; corpsCapture(s, a, c.id);
+    c.burn = 4;                                              // 城破後留下焦土與殘垣（活的城池）
+    fac(s, atk).fame = (fac(s, atk).fame || 0) + 3;          // 攻城得勝，名望上升（制度改革）
     c.troops = Math.min(troopCapOf(c), armyTroops(a));
     c.order = clamp(c.order - 10, 10, 100);
     fac(s, atk).food += Math.max(0, a.food);

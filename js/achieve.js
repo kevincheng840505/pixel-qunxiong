@@ -4,6 +4,7 @@ import { KNOWN_AT } from './intrigue.js';
 import { scenarioById } from './scenario.js';
 import { slotsOf, BLD_MAX } from './facility.js';
 import { diffOf } from './difficulty.js';
+import { codexStats } from './codex.js';
 
 const KEY = 'pxqx.ach';
 
@@ -38,6 +39,10 @@ export const ACH = [
   { id: 'build', name: '金城湯池', desc: '一座城的建設格全部蓋滿且都擴建到最高級', test: s => citiesOf(s, s.player).some(c => { const v = Object.values(c.bld || {}).filter(x => x > 0); return v.length >= slotsOf(c) && v.every(x => x >= BLD_MAX); }) },
   { id: 'indep', name: '自立為王', desc: '以武將身分起兵自立', test: s => !!s.indep },
   { id: 'minister', name: '位極人臣', desc: '以武將身分官至重臣', test: s => !!(s.hero && s.hero.rank >= 3) },
+  { id: 'reform', name: '變法圖強', desc: '推行 5 項制度', test: s => Object.keys(fac(s, s.player).reforms || {}).length >= 5 },
+  { id: 'spy', name: '知己知彼', desc: '同時有 3 名細作潛伏在敵城', test: s => (s.spies || []).filter(v => v.f === s.player && v.until > s.turn).length >= 3 },
+  { id: 'codex', name: '群英譜', desc: '圖鑑收錄 60 位曾在你麾下的武將（跨局累計）', test: () => codexStats().g2 >= 60 },
+  { id: 'relics', name: '琳瑯滿目', desc: '圖鑑收錄 12 件寶物（跨局累計）', test: () => codexStats().it >= 12 },
   { id: 'chron', name: '青史留名', desc: '經歷 30 段歷史劇情', test: s => !!(s.story && s.story.rec && s.story.rec.length >= 30) },
 ];
 

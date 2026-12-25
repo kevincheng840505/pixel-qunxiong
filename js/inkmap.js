@@ -3,6 +3,7 @@ import { ALL_FACTIONS as FACTIONS, CITIES, EDGES } from './data.js';
 import { MAP_W, MAP_H, hash, smooth, isSea, riverPaths, LAKES, COAST, elevation } from './geo.js';
 import { facColor, facDark } from './art.js';
 import { drawTerrain, drawZhouNames, ownerVersion, terrainVersion } from './terramap.js';
+import { SIZE_INFO } from './data.js';
 
 export const MK = 4;                      // 底圖倍率：1920×1200
 const W = MAP_W * MK, H = MAP_H * MK;
@@ -86,6 +87,7 @@ export function drawInkMap(ctx, s, view, opts = {}) {
   // 據點
   const sorted = [...s.cities].sort((a, b) => a.y - b.y);
   NK = nodeScale(bl, view.z); RING = Math.max(1, 0.75 / NK);
+  SEASON = s.season || 0; NIGHT = !!opts.night; SEEN = opts.fog ? opts.fog.seen : null;
   for (const c of sorted) {
     if (opts.pick && opts.pick.has(c.id)) {
       const pr = Math.max(18, nodeBox(c).hw * NK) * px * dpr; ctx.fillStyle = 'rgba(179,38,30,.18)'; ctx.beginPath(); ctx.arc(c.x, c.y, pr, 0, 7); ctx.fill();
@@ -103,6 +105,7 @@ export function drawInkMap(ctx, s, view, opts = {}) {
     ctx.restore();
   }
   if (opts.night) nightLights(ctx, s, opts, now);
+  if (opts.fog) drawFog(ctx, opts.fog, view, z, cw, ch);
   // 行軍路線：發光、流動
   for (const a of opts.armies || []) if (a.path && a.path.length >= 2) drawRoute(ctx, a, now, opts.night);
   // 戰火與部隊
@@ -281,7 +284,7 @@ function drawWeather(c, v, vw, vh, now, season, night) {
   }
 }
 
-let NOW = 0, WS = 1, ABL = 0;
+let NOW = 0, WS = 1, ABL = 0, SEASON = 0, NIGHT = false, SEEN = null;
 // 據點圖示的螢幕倍率（每個圖示單位幾個螢幕像素）：城池是地上的實物，跟地圖一起縮放，
 // 在地圖上的實際大小固定（約與州郡圖預設視角下相同），拉近變大、拉遠變小。點選另由介面層放寬判定。
 export const NODE_K = 0.17;
@@ -306,8 +309,8 @@ for (const n of SPR_LIST) {
 const pickSpr = (base, n, id) => SPR[`${base}${1 + (id % n)}`] || SPR[`${base}1`];
 // 帶陰影的圖示快取：shadowBlur 很貴，同一尺寸只算一次
 const SH_PAD = 14, shCache = new Map();
-function shadowed(im, w, h, flip) {
-  const key = `${im.src}|${w}|${h}|${flip ? 1 : 0}`;
+function shadowed(im, w, h, flip, tint = '') {
+  const key = `${im.src}|${w}|${h}|${flip ? 1 : 0}|${tint}`;
   let e = shCache.get(key);
   if (e) return e;
   if (shCache.size >= 64) shCache.clear();   // 縮放時尺寸一直變，滿了就重來
@@ -316,15 +319,23 @@ function shadowed(im, w, h, flip) {
   x.shadowColor = 'rgba(0,0,0,.5)'; x.shadowBlur = 8; x.shadowOffsetY = 3;
   if (flip) { x.translate(cv.width, 0); x.scale(-1, 1); }
   x.drawImage(im, SH_PAD, SH_PAD, w, h);
+  if (tint) {
+    // 季節與戰火：只染在圖示本身（source-atop），不動陰影以外的透明處
+    x.shadowColor = 'transparent'; x.globalCompositeOperation = 'source-atop';
+    if (tint.includes('w')) { const g = x.createLinearGradient(0, SH_PAD, 0, SH_PAD + h); g.addColorStop(0, 'rgba(244,248,252,.78)'); g.addColorStop(0.55, 'rgba(236,242,248,.38)'); g.addColorStop(1, 'rgba(230,238,246,.12)'); x.fillStyle = g; x.fillRect(0, 0, cv.width, cv.height); }
+    if (tint.includes('a')) { x.fillStyle = 'rgba(196,120,40,.14)'; x.fillRect(0, 0, cv.width, cv.height); }
+    if (tint.includes('b')) { const g = x.createLinearGradient(0, SH_PAD, 0, SH_PAD + h); g.addColorStop(0, 'rgba(18,12,8,.72)'); g.addColorStop(1, 'rgba(40,24,14,.45)'); x.fillStyle = g; x.fillRect(0, 0, cv.width, cv.height); }
+    if (tint.includes('f')) { x.fillStyle = 'rgba(28,36,52,.3)'; x.fillRect(0, 0, cv.width, cv.height); }
+  }
   e = { cv, w, h };
   shCache.set(key, e);
   return e;
 }
 // 以寬度 w（節點座標）畫圖示，底部中心在 (0, by)。據點對齊整數像素以保持銳利；部隊會移動（smooth），用小數位置避免跳動
-function sprite(c, im, w, by, flip = false, smooth = false) {
+function sprite(c, im, w, by, flip = false, smooth = false, tint = '') {
   const h = w * im.height / im.width;
   const m = c.getTransform(), dw = w * m.a, dh = h * m.d;
-  const sc = shadowed(im, Math.max(1, Math.round(dw)), Math.max(1, Math.round(dh)), flip);
+  const sc = shadowed(im, Math.max(1, Math.round(dw)), Math.max(1, Math.round(dh)), flip, tint);
   const ox = m.e, oy = m.f + (by - h) * m.d;
   c.save();
   if (smooth) c.setTransform(dw / sc.w, 0, 0, dh / sc.h, ox - dw / 2, oy);
@@ -343,9 +354,95 @@ function drawNode(c, n, selected, targeted, now = 0) {
     c.strokeStyle = selected ? `rgba(255,222,140,${0.7 * (1 - ph)})` : `rgba(226,60,40,${0.7 * (1 - ph)})`; c.lineWidth = 1.4 / NK;
     c.beginPath(); c.ellipse(0, 2 * r, (24 + ph * 10) * r, (16 + ph * 7) * r, 0, 0, 7); c.stroke();
   }
-  if (n.kind === 'pass') return drawPass(c, n);
-  if (n.kind === 'port') return drawPort(c, n);
-  drawTown(c, n);
+  const seen = !SEEN || SEEN.has(n.id);
+  if (seen && n.burn > 0) scorch(c, n);
+  if (n.kind === 'pass') drawPass(c, n);
+  else if (n.kind === 'port') drawPort(c, n);
+  else drawTown(c, n, seen);
+  if (seen) { facilities(c, n); if (n.burn > 0) smoke(c, n); }
+}
+
+// ---------- 活的城池：季節、農田市集、設施、戰火餘燼 ----------
+const tintOf = n => ((SEEN && !SEEN.has(n.id)) ? 'f' : (n.burn > 0 ? 'b' : '') + (SEASON === 3 ? 'w' : SEASON === 2 ? 'a' : ''));
+const FIELD = ['#86b45c', '#5f9a44', '#c9a53f', '#dfe5e8'];
+// 城外的田地（農田越多越多塊）與民居（市集越熱鬧越多間）
+function outskirts(c, n, w) {
+  const cap = (SIZE_INFO[n.size] || { cap: 800 }).cap;
+  const nf = Math.min(4, Math.round((n.farm || 0) / cap * 4)), nh = Math.min(4, Math.round((n.market || 0) / cap * 4));
+  const by = w * 0.34;
+  for (let i = 0; i < nf; i++) {
+    const x = -w * 0.5 - 7 - (i % 2) * 11, y = by - 3 - Math.floor(i / 2) * 8;
+    c.fillStyle = 'rgba(20,14,8,.28)'; c.beginPath(); c.moveTo(x - 5, y + 3.6); c.lineTo(x + 6.5, y + 3.6); c.lineTo(x + 4.5, y - 2.4); c.lineTo(x - 3, y - 2.4); c.closePath(); c.fill();
+    c.fillStyle = FIELD[SEASON]; c.beginPath(); c.moveTo(x - 5, y + 3); c.lineTo(x + 6, y + 3); c.lineTo(x + 4, y - 3); c.lineTo(x - 3, y - 3); c.closePath(); c.fill();
+    c.strokeStyle = SEASON === 3 ? 'rgba(120,130,140,.5)' : 'rgba(40,60,24,.45)'; c.lineWidth = 0.5;
+    for (let k = -1; k <= 1; k++) { c.beginPath(); c.moveTo(x - 4 + k * 0.4, y + k * 2); c.lineTo(x + 5 + k * 0.4, y + k * 2); c.stroke(); }
+  }
+  for (let i = 0; i < nh; i++) {
+    const x = w * 0.5 + 6 + (i % 2) * 9, y = by - 1 - Math.floor(i / 2) * 7;
+    c.fillStyle = 'rgba(20,14,8,.3)'; c.fillRect(x - 3.4, y - 0.4, 7.4, 1.6);
+    c.fillStyle = '#b79f7c'; c.fillRect(x - 3, y - 4, 6, 4);
+    c.fillStyle = SEASON === 3 ? '#e8edf0' : '#5a4636'; c.beginPath(); c.moveTo(x - 4, y - 4); c.lineTo(x, y - 7.2); c.lineTo(x + 4, y - 4); c.closePath(); c.fill();
+    if (NIGHT) { c.fillStyle = 'rgba(255,200,110,.95)'; c.fillRect(x - 0.8, y - 2.8, 1.6, 1.6); }
+  }
+}
+const BLD_GLYPH = {
+  barracks(c) { c.fillStyle = '#c9b88a'; c.beginPath(); c.moveTo(-3.5, 0); c.lineTo(0, -5.5); c.lineTo(3.5, 0); c.closePath(); c.fill(); c.fillStyle = '#5a4a36'; c.beginPath(); c.moveTo(-1, 0); c.lineTo(0, -2.6); c.lineTo(1, 0); c.closePath(); c.fill(); },
+  granary(c) { c.fillStyle = '#c8a86a'; c.fillRect(-2.6, -4, 5.2, 4); c.fillStyle = '#7a5a30'; c.beginPath(); c.moveTo(-3.4, -4); c.lineTo(0, -7); c.lineTo(3.4, -4); c.closePath(); c.fill(); },
+  mint(c) { c.fillStyle = '#9a8a70'; c.fillRect(-3, -4, 6, 4); c.fillStyle = '#4a3a2c'; c.fillRect(-3.6, -5.2, 7.2, 1.4); c.fillStyle = '#f0c040'; c.beginPath(); c.arc(0, -2, 1.2, 0, 7); c.fill(); },
+  academy(c) { c.fillStyle = '#d8d0bc'; c.fillRect(-3, -4, 6, 4); c.fillStyle = '#3a5a8a'; c.beginPath(); c.moveTo(-4, -4); c.lineTo(0, -7); c.lineTo(4, -4); c.closePath(); c.fill(); },
+  forge(c) { c.fillStyle = '#6a5a4c'; c.fillRect(-3, -4, 6, 4); c.fillStyle = '#2a2420'; c.fillRect(-3.6, -5.2, 7.2, 1.4); c.fillStyle = `rgba(255,${130 + Math.round(Math.sin(NOW / 150) * 40)},40,.95)`; c.fillRect(-1, -2.6, 2, 2.6); },
+  tower(c) { c.fillStyle = '#8a7a62'; c.fillRect(-1.6, -7, 3.2, 7); c.fillStyle = '#4a3a2c'; c.fillRect(-2.6, -8.4, 5.2, 1.6); },
+  beacon(c) { c.fillStyle = '#7a6a56'; c.beginPath(); c.moveTo(-2.4, 0); c.lineTo(-1.4, -6); c.lineTo(1.4, -6); c.lineTo(2.4, 0); c.closePath(); c.fill(); const f = 1.6 + Math.sin(NOW / 120) * 0.5; c.fillStyle = 'rgba(255,150,50,.95)'; c.beginPath(); c.moveTo(-1.3, -6); c.quadraticCurveTo(0, -6 - f * 2.4, 1.3, -6); c.closePath(); c.fill(); },
+};
+// 設施：城下一排小建築，二級的畫大一點
+function facilities(c, n) {
+  const ks = Object.keys(n.bld || {}).filter(k => n.bld[k] > 0 && BLD_GLYPH[k]);
+  if (!ks.length) return;
+  const by = n.kind === 'city' ? (n.size === '大' ? 62 : n.size === '中' ? 52 : 42) * 0.34 - 1 : 13;   // 畫在城門前（名牌上方）
+  const step = 8.5, x0 = -(ks.length - 1) * step / 2;
+  ks.forEach((k, i) => {
+    c.save(); c.translate(x0 + i * step, by); const sc = n.bld[k] > 1 ? 1.25 : 1; c.scale(sc, sc);
+    c.fillStyle = 'rgba(20,14,8,.3)'; c.beginPath(); c.ellipse(0.4, 0.3, 3.8, 1.1, 0, 0, 7); c.fill();
+    BLD_GLYPH[k](c); c.restore();
+  });
+}
+// 城破後的焦土與黑煙
+function scorch(c, n) {
+  const w = n.kind === 'city' ? (n.size === '大' ? 62 : n.size === '中' ? 52 : 42) : 40;
+  const g = c.createRadialGradient(0, w * 0.2, 2, 0, w * 0.2, w * 0.8);
+  g.addColorStop(0, 'rgba(24,16,10,.6)'); g.addColorStop(0.6, 'rgba(36,24,14,.32)'); g.addColorStop(1, 'rgba(36,24,14,0)');
+  c.fillStyle = g; c.beginPath(); c.ellipse(0, w * 0.2, w * 0.8, w * 0.42, 0, 0, 7); c.fill();
+}
+function smoke(c, n) {
+  const w = n.kind === 'city' ? (n.size === '大' ? 62 : n.size === '中' ? 52 : 42) : 40, k = Math.min(1, n.burn / 4);
+  for (let i = 0; i < 3; i++) {
+    const sx = (hash(i, n.id, 7) - 0.5) * w * 0.6, ph = ((NOW / 2600) + hash(i, n.id, 9)) % 1;
+    const y = -w * 0.15 - ph * w * 0.7, r = 2.5 + ph * 6;
+    c.fillStyle = `rgba(40,36,34,${0.5 * k * (1 - ph)})`; c.beginPath(); c.arc(sx + Math.sin(ph * 5 + i) * 3, y, r, 0, 7); c.fill();
+    if (n.burn >= 3) { c.fillStyle = `rgba(255,${120 + i * 30},40,${0.7 * (0.6 + 0.4 * Math.sin(NOW / 130 + i * 2))})`; c.beginPath(); c.arc(sx, -w * 0.08, 1.6, 0, 7); c.fill(); }
+  }
+}
+// 戰爭迷霧：整張圖蓋一層薄霧，看得到的據點與己方部隊周圍挖開
+let fogCv = null;
+function drawFog(ctx, fog, view, z, cw, ch) {
+  if (typeof document === 'undefined') return;
+  const q = 4, fw = Math.ceil(cw / q), fh = Math.ceil(ch / q);
+  if (!fogCv) fogCv = document.createElement('canvas');
+  if (fogCv.width !== fw || fogCv.height !== fh) { fogCv.width = fw; fogCv.height = fh; }
+  const x = fogCv.getContext('2d');
+  x.globalCompositeOperation = 'source-over';
+  x.clearRect(0, 0, fw, fh);
+  x.fillStyle = 'rgba(14,18,30,.5)'; x.fillRect(0, 0, fw, fh);
+  x.globalCompositeOperation = 'destination-out';
+  const r = 30 * z / q;
+  for (const [lx, ly] of fog.pts) {
+    const sx = (lx - view.x) * z / q, sy = (ly - view.y) * z / q;
+    if (sx < -r || sy < -r || sx > fw + r || sy > fh + r) continue;
+    const g = x.createRadialGradient(sx, sy, r * 0.45, sx, sy, r);
+    g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g; x.beginPath(); x.arc(sx, sy, r, 0, 7); x.fill();
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.drawImage(fogCv, 0, 0, cw, ch); ctx.restore();
 }
 
 function flag(c, x, y, owner, s = 1) {
@@ -358,11 +455,12 @@ function flag(c, x, y, owner, s = 1) {
   c.restore();
 }
 
-function drawTown(c, city) {
+function drawTown(c, city, seen = true) {
   const { size, owner, id } = city;
+  if (seen) outskirts(c, city, size === '大' ? 62 : size === '中' ? 52 : 42);
   const sp = pickSpr(size === '大' ? 'city-L' : size === '中' ? 'city-M' : 'city-S', 2, id);
   if (sp) {
-    const w = size === '大' ? 62 : size === '中' ? 52 : 42, h = sprite(c, sp, w, w * 0.34);
+    const w = size === '大' ? 62 : size === '中' ? 52 : 42, h = sprite(c, sp, w, w * 0.34, false, false, tintOf(city));
     flag(c, w * 0.36, w * 0.34 - h * 0.78, owner, 0.95);
     return;
   }
@@ -384,7 +482,7 @@ function drawTown(c, city) {
 
 function drawPass(c, n) {
   const sp = pickSpr('pass', 2, n.id);
-  if (sp) { const h = sprite(c, sp, 40, 16); flag(c, 14, 16 - h * 0.8, n.owner, 0.8); return; }
+  if (sp) { const h = sprite(c, sp, 40, 16, false, false, tintOf(n)); flag(c, 14, 16 - h * 0.8, n.owner, 0.8); return; }
   c.save(); c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 6; c.shadowOffsetY = 3;
   c.fillStyle = '#5d4c3c'; c.beginPath(); c.moveTo(-22, 5); c.lineTo(-15, -12); c.lineTo(-9, 5); c.fill();
   c.beginPath(); c.moveTo(9, 5); c.lineTo(16, -14); c.lineTo(22, 5); c.fill();
@@ -399,7 +497,7 @@ function drawPass(c, n) {
 
 function drawPort(c, n) {
   const sp = pickSpr('port', 2, n.id);
-  if (sp) { const h = sprite(c, sp, 40, 15); flag(c, 14, 15 - h * 0.8, n.owner, 0.75); return; }
+  if (sp) { const h = sprite(c, sp, 40, 15, false, false, tintOf(n)); flag(c, 14, 15 - h * 0.8, n.owner, 0.75); return; }
   c.save(); c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 5; c.shadowOffsetY = 2;
   c.fillStyle = '#6a5038'; c.fillRect(-12, -2, 24, 5); c.restore();
   c.fillStyle = '#3a2a1c'; for (let i = -10; i <= 10; i += 5) c.fillRect(i, 3, 1.5, 4);

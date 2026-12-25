@@ -10,6 +10,8 @@ import { diffOf, DIFF } from './difficulty.js';
 import { histTick, histKeep } from './history.js';
 import { securityTick, secOf, SEC } from './security.js';
 import { itemTick, searchItem, seize, lifeBonus } from './items.js';
+import { fogTick } from './fog.js';
+import { reformTick, rf } from './reform.js';
 
 // ---------- 隨機數（可重現） ----------
 export function rand(state) {
@@ -37,7 +39,7 @@ export const edgeOf = (a, b) => EDGE[a + '-' + b];
 
 // ---------- 建立新局 ----------
 // 存檔格式版本：改動狀態結構時加一，並在 save.js 的 MIGRATIONS 補上對應的遷移
-export const SAVE_VERSION = 9;
+export const SAVE_VERSION = 10;
 export const ADULT = 15;   // 武將登場年齡
 
 export function newGame(playerFaction, seed = Date.now() >>> 0, opt = {}) {
@@ -46,16 +48,17 @@ export function newGame(playerFaction, seed = Date.now() >>> 0, opt = {}) {
     player: playerFaction, orders: 0, log: [], over: null,
     factions: {}, cities: [], generals: [],
     coalition: { target: 'dong', untilTurn: 24, name: '討董聯軍' },
-    opt: { story: opt.story || 'yanyi', life: opt.life || 'hist', diff: DIFF[opt.diff] ? opt.diff : 'normal' },
+    opt: { story: opt.story || 'yanyi', life: opt.life || 'hist', diff: DIFF[opt.diff] ? opt.diff : 'normal', fog: opt.fog === 'off' ? 'off' : 'on' },
     emperor: 'dong',
     story: { done: {}, flags: {}, rec: [] },
     chal: null,   // 每週挑戰（challenge.js）
+    scouts: [], spies: [], intel: {},      // 戰爭迷霧（fog.js）；名望與制度放在各勢力的 fame、reforms
     bandits: [], convoys: [], corps: [],   // 盜賊（security.js）、運糧隊（supply.js）、軍團（corps.js）；寶物 items 於開局後配發
   };
   for (const f of [...FACTIONS, ...EXTRA_FACTIONS]) {
     state.factions[f.id] = {
       id: f.id, name: f.name, gold: f.gold, food: f.food, alive: FACTIONS.includes(f), aiType: f.aiType,
-      ruler: null, relations: {}, truce: {}, alliance: {}, realm: '', rank: 0,
+      ruler: null, relations: {}, truce: {}, alliance: {}, realm: '', rank: 0, fame: 0, reforms: {},
     };
   }
   for (const a in state.factions) for (const b in state.factions) if (a !== b) state.factions[a].relations[b] = 0;
@@ -114,7 +117,8 @@ export function calcOrders(s, fid, lord = false) {
   const n = cityCount(s, fid);
   const base = Math.min(ORDERS.max, ORDERS.base + Math.floor((ruler ? ruler.cha : 50) / ORDERS.chaPer) + ORDERS.citySteps.filter(x => n >= x).length + (s.emperor === fid ? 1 : 0) + (rk >= 2 ? 1 : 0) + (rk >= 3 ? 1 : 0));
   // 難度只調整玩家親自下令時的軍令
-  return fid === s.player && !lord ? Math.max(1, base + diffOf(s).orders) : base;
+  const all = base + rf(s, fid).orders;   // 制度：尚書台
+  return fid === s.player && !lord ? Math.max(1, all + diffOf(s).orders) : all;
 }
 
 export function atPeace(s, a, b) {
@@ -160,7 +164,7 @@ export function actionPreview(s, cid, g, act) {
   const c = city(s, cid), cap = capOf(c);
   switch (act) {
     case 'farm': case 'market': case 'wall': return `+${Math.max(0, Math.min(cap - c[act], devAmount(g)))}`;
-    case 'draft': return `兵 +${Math.max(0, Math.min(troopCapOf(c) - c.troops, draftAmount(c, g)))}`;
+    case 'draft': return `兵 +${Math.max(0, Math.min(troopCapOf(c) - c.troops, Math.round(draftAmount(c, g) * rf(s, c.owner).draft)))}`;
     case 'govern': return `民心 +${Math.max(0, Math.min(100 - c.order, Math.round((5 + g.pol / 12) * (g.trait === '仁德' ? 1.5 : 1) * offMul(g))))}`;
     default: return '';
   }
@@ -188,7 +192,7 @@ export function doCityAction(s, fid, cid, gid, act) {
     case 'draft': {
       const tc = troopCapOf(c);
       if (c.troops >= tc) return { ok: false, msg: '兵力已達上限' };
-      const add = Math.min(tc - c.troops, draftAmount(c, g));
+      const add = Math.min(tc - c.troops, Math.round(draftAmount(c, g) * rf(s, fid).draft));
       c.troops += add; c.order = clamp(c.order - 5, 0, 100); c.sec = clamp(secOf(c) - SEC.draftLoss, 0, 100);
       msg = `${g.name}在${c.name}徵兵，兵力 +${add}，民心 -5`;
       break;
@@ -254,7 +258,7 @@ export function gainExp(s, g, add) {
   g.grown = g.grown || 0;
   const up = [];
   for (const k in add) {
-    const n = Math.max(0, Math.round(add[k]));
+    const n = Math.max(0, Math.round(add[k] * (g.faction ? rf(s, g.faction).exp : 1)));
     g.exp = (g.exp || 0) + n; g.xp[k] = (g.xp[k] || 0) + n;
     while (g.grown < GROW.cap && g[k] < GROW.statMax && g.xp[k] >= growNeed(g[k])) {
       g.xp[k] -= growNeed(g[k]); g[k]++; g.grown++; up.push(k);
@@ -274,6 +278,7 @@ export function battleExp(s, res) {
     const g = gen(s, u.genId);
     if (!g || g.status === 'dead') continue;
     const won = res.winner && u.side === res.winner;
+    g.rec = g.rec || { b: 0, w: 0 }; g.rec.b++; if (won) g.rec.w++;   // 本局戰績（列傳圖鑑）
     gainExp(s, g, { str: 1 + Math.min(u.fs || 0, 5) + (won ? 2 : 0), int: Math.min(u.fi || 0, 6) + (won ? 1 : 0) });
   }
   bondBattle(s, res);
@@ -289,6 +294,7 @@ export function recruitChance(s, fid, recruiter, target) {
   if (target.pers === '野心') p += 5;
   p += bondRecruitMod(s, fid, target);
   if (hasOffice(s, fid, '侍中')) p += 10;
+  p += rf(s, fid).recruit;
   return clamp(Math.round(p), 5, 95);
 }
 
@@ -695,6 +701,7 @@ export function endMonthEconomy(s) {
   for (const f of Object.values(s.factions)) {
     if (!f.alive) continue;
     let gold = 0, food = 0, upkeep = 0;
+    const rm = rf(s, f.id);
     for (const c of citiesOf(s, f.id)) {
       const of = 0.5 + c.order / 200;
       const base = c.kind === 'city' ? 40 : c.kind === 'port' ? 25 : 0;
@@ -709,7 +716,8 @@ export function endMonthEconomy(s) {
       if (c.order < 60 && s.month % 3 === 0) c.order += 1;
       if (s.month === 2 && c.kind === 'city') c.troops = Math.min(troopCapOf(c), c.troops + Math.round(c.order * 5));
     }
-    gold -= gensOf(s, f.id).length * 4 / 3;
+    gold *= rm.gold; food *= rm.food; upkeep *= rm.upkeep;
+    gold -= gensOf(s, f.id).length * 4 / 3 * rm.salary;
     // 難度：電腦勢力的收入倍率（只放大正收入）
     if (f.id !== s.player) { const m = diffOf(s).ai; if (gold > 0) gold *= m; food *= m; }
     f.gold = Math.max(0, Math.round(f.gold + gold));
@@ -770,6 +778,9 @@ export function advanceMonth(s) {
   academyTick(s);
   itemTick(s);
   securityTick(s);
+  reformTick(s);
+  for (const c of s.cities) if (c.burn > 0 && --c.burn <= 0) delete c.burn;   // 戰火餘燼（活的城池）
+  fogTick(s, () => rand(s), log);
   aiEvents(s);
   updateCoalition(s);
   histTick(s);
