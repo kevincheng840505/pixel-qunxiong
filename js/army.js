@@ -6,6 +6,9 @@ import {
 } from './rules.js';
 import { CITIES as _C } from './data.js';
 import { bl } from './facility.js';
+import { escapes as flees } from './items.js';
+import { corpsCapture } from './corps.js';
+import { carryCap, autoSupply, convoyStep, convoyOf } from './supply.js';
 import { routeOf, segAt, TERRAINS, ROAD_GRADE, WEATHER, weatherAt, miasma, LI_PER_UNIT, BASE_LI } from './terrain.js';
 
 export const FOOD_RATE = 0.03;    // 每兵每月耗糧
@@ -167,6 +170,7 @@ export function muster(s, fid, from, units, food, dest, mode = 'normal', form = 
   const total = units.reduce((a, u) => a + u.troops, 0);
   if (total < 100) return { ok: false, msg: '兵力太少' };
   if (total > c.troops) return { ok: false, msg: '兵力不足' };
+  food = Math.min(food, carryCap(total));   // 隨軍只帶得了兩個月的糧
   if (food > f.food) return { ok: false, msg: '糧草不足' };
   for (const u of units) { const g = gen(s, u.genId); if (g.city !== from || g.faction !== fid || g.status !== 'active' || g.acted) return { ok: false, msg: `${g.name}無法出陣` }; }
   const path = dest === from ? [] : findPath(s, fid, from, dest);
@@ -192,8 +196,10 @@ function chasePoint(s, a, t) {
   if (t.edge) return t.edge.to === here ? t.edge.from : t.edge.to;
   return t.at;
 }
+// 迎擊的對象：敵軍部隊，或敵方的運糧隊（劫糧）
+export const targetOf = (s, id) => armyOf(s, id) || convoyOf(s, id);
 export function canIntercept(s, fid, from, target) {
-  const t = armyOf(s, target);
+  const t = targetOf(s, target);
   if (!t || !hostile(s, fid, t.faction)) return { ok: false, msg: '沒有可迎擊的敵軍' };
   const aim = chasePoint(s, { at: from }, t);
   if (aim === from) return { ok: true, aim };
@@ -206,9 +212,9 @@ export function intercept(s, fid, from, units, food, target, mode = 'normal', fo
   if (!c.ok) return c;
   const r = muster(s, fid, from, units, food, c.aim === from ? from : c.aim, mode, form);
   if (!r.ok) return r;
-  const t = armyOf(s, target);
+  const t = targetOf(s, target);
   r.army.icpt = target; r.army.icptLeft = ICPT_DAYS;
-  r.msg = `${leaderOf(s, r.army).name}率軍自${city(s, from).name}出城，迎擊${fac(s, t.faction).name}軍${leaderOf(s, t).name}。`;
+  r.msg = t.convoy ? `${leaderOf(s, r.army).name}率軍自${city(s, from).name}出城，去劫${fac(s, t.faction).name}的運糧隊。` : `${leaderOf(s, r.army).name}率軍自${city(s, from).name}出城，迎擊${fac(s, t.faction).name}軍${leaderOf(s, t).name}。`;
   return r;
 }
 export function ambush(s, fid, from, units, food, mode = 'normal', form = 'none') {
@@ -224,13 +230,13 @@ export const lurking = a => !!a.ambush && !a.edge && !a.path.length;
 // 每日：迎擊部隊追蹤目標；目標消失或逾期就回城
 function chaseTick(s, a) {
   if (!a.icpt) return;
-  const t = armyOf(s, a.icpt);
+  const t = targetOf(s, a.icpt);
   a.icptLeft = (a.icptLeft || 0) - 1;
   if (!t || !hostile(s, a.faction, t.faction) || a.icptLeft <= 0) { endChase(s, a); return; }
   const aim = chasePoint(s, a, t);
   if (aim !== a.dest) reroute(s, a, aim);
 }
-function endChase(s, a) {
+export function endChase(s, a) {
   a.icpt = null; a.icptLeft = 0;
   const here = a.edge ? a.edge.to : a.at;
   const home = city(s, a.origin).owner === a.faction ? a.origin : nearestOwn(s, a.faction, here);
@@ -348,7 +354,7 @@ function captureGens(s, ids, captor, where) {
     const g = gen(s, id);
     if (g.status === 'captive' || g.status === 'dead') continue;
     g.army = null; g.city = where;
-    if (!captor) { const h = g.faction && nearestOwn(s, g.faction, where); if (h != null && h !== false) g.city = h; else { g.status = 'free'; g.faction = null; } continue; }
+    if (!captor || flees(s, g)) { const h = g.faction && nearestOwn(s, g.faction, where); if (h != null && h !== false) g.city = h; else { g.status = 'free'; g.faction = null; } continue; }
     g.status = 'captive'; g.captor = captor; out.push(id);
   }
   return out;
@@ -371,10 +377,11 @@ function resolveSiege(s, a, node, res, ev) {
       const other = citiesOf(s, def).filter(x => x.id !== c.id);
       if (escapes.length && (isRuler || chance(s, 55))) g.city = pick(s, escapes);
       else if (isRuler && other.length) g.city = other[0].id;
+      else if (flees(s, g) && other.length) g.city = other[0].id;
       else { g.status = 'captive'; g.captor = atk; caps.push(g.id); }
     }
     applyUnits(s, a, 'A', res);
-    c.owner = atk;
+    c.owner = atk; corpsCapture(s, a, c.id);
     c.troops = Math.min(troopCapOf(c), armyTroops(a));
     c.order = clamp(c.order - 10, 10, 100);
     fac(s, atk).food += Math.max(0, a.food);
@@ -434,13 +441,22 @@ async function arrive(s, a, node, hooks, ev) {
   if (c.troops <= 0 && !defenders.length) {
     const old = c.owner;
     recallTravelers(s, c.id);
-    c.owner = a.faction; c.troops = Math.min(troopCapOf(c), armyTroops(a));
+    c.owner = a.faction; c.troops = Math.min(troopCapOf(c), armyTroops(a)); corpsCapture(s, a, c.id);
     for (const u of a.units) { const g = gen(s, u.genId); g.army = null; g.city = c.id; }
     fac(s, a.faction).food += a.food;
     s.armies = s.armies.filter(x => x !== a);
     log(s, `${fac(s, a.faction).name}兵不血刃取得${c.name}。`, a.faction === s.player || old === s.player ? 'big' : '');
     if (old) checkElimination(s, old, a.faction);
     return;
+  }
+  // 軍團的部隊兵臨城下時再看一次敵情：守軍已增援到沒有勝算，就收兵不打
+  if (a.corps && a.faction === s.player) {
+    const best = defenders.reduce((m, g) => Math.max(m, g.str), 45);
+    const need = c.troops * (1 + c.wall / 1000 * 0.3) * (0.75 + best / 200);
+    if (armyTroops(a) < need * 1.25) {
+      const home = city(s, a.origin).owner === a.faction ? a.origin : nearestOwn(s, a.faction, node);
+      if (home != null && reroute(s, a, home).ok) { log(s, `${leaderOf(s, a).name}見${c.name}守軍已有 ${c.troops} 人，難以攻下，收兵回${city(s, home).name}。`, 'warn'); return; }
+    }
   }
   const plan = { faction: a.faction, from: a.origin, to: node, units: a.units.map(u => ({ ...u })), armyId: a.id, fat: a.fat || 0, form: a.form || 'none', forge: a.forge || 0 };
   const res = await hooks.battle('siege', plan, { army: a, node });
@@ -547,6 +563,7 @@ function dailyUpkeep(s, a, today, warned) {
 export async function marchMonth(s, hooks) {
   const ev = [];
   const warned = new Set();
+  autoSupply(s);
   for (let day = 0; day < DAYS; day++) {
     s.day = day;
     const todays = new Map();
@@ -564,6 +581,7 @@ export async function marchMonth(s, hooks) {
         if (!t || t.rest) continue;
         await advance(s, a, 1 / SUB, t.w, hooks, ev, t);
       }
+      convoyStep(s, 1 / SUB, ev);
       await encounters(s, hooks, ev);
       if (s.over) break;
     }
@@ -622,7 +640,7 @@ async function encounters(s, hooks, ev) {
     const caps = resolveField(s, att, dfn, res, ev);
     if (hooks.captives && caps.length) await hooks.captives(caps);
     // 迎擊得手或目標已潰：迎擊部隊回城
-    for (const x of [att, dfn]) if (s.armies.includes(x) && x.icpt && !armyOf(s, x.icpt)) endChase(s, x);
+    for (const x of [att, dfn]) if (s.armies.includes(x) && x.icpt && !targetOf(s, x.icpt)) endChase(s, x);
     return encounters(s, hooks, ev);
   }
 }

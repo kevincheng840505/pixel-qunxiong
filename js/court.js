@@ -37,7 +37,7 @@ export function delegateMonth(s, fid) {
   const f = fac(s, fid);
   let n = 0, built = false;
   for (const c of citiesOf(s, fid)) {
-    if (!c.policy || !POLICIES[c.policy]) continue;
+    if (!c.policy || !POLICIES[c.policy] || (s.corps || []).some(k => k.cities.includes(c.id))) continue;   // 軍團的城由軍團長處理
     // 金充裕時每月至多委任建設一項設施
     const bk = !built && pickBuild(c, c.policy === 'mil' || c.policy === 'def');
     const bg = bk && gensIn(s, c.id, fid).filter(x => !x.acted && !x.travel && !x.army).sort((a, b) => b.pol - a.pol)[0];

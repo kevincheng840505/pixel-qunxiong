@@ -8,6 +8,8 @@ import { BLD, bl, canBuild } from './facility.js';
 import { heroTick, HERO_RANKS } from './hero.js';
 import { diffOf, DIFF } from './difficulty.js';
 import { histTick, histKeep } from './history.js';
+import { securityTick, secOf, SEC } from './security.js';
+import { itemTick, searchItem, seize, lifeBonus } from './items.js';
 
 // ---------- 隨機數（可重現） ----------
 export function rand(state) {
@@ -35,7 +37,7 @@ export const edgeOf = (a, b) => EDGE[a + '-' + b];
 
 // ---------- 建立新局 ----------
 // 存檔格式版本：改動狀態結構時加一，並在 save.js 的 MIGRATIONS 補上對應的遷移
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 export const ADULT = 15;   // 武將登場年齡
 
 export function newGame(playerFaction, seed = Date.now() >>> 0, opt = {}) {
@@ -48,6 +50,7 @@ export function newGame(playerFaction, seed = Date.now() >>> 0, opt = {}) {
     emperor: 'dong',
     story: { done: {}, flags: {}, rec: [] },
     chal: null,   // 每週挑戰（challenge.js）
+    bandits: [], convoys: [], corps: [],   // 盜賊（security.js）、運糧隊（supply.js）、軍團（corps.js）；寶物 items 於開局後配發
   };
   for (const f of [...FACTIONS, ...EXTRA_FACTIONS]) {
     state.factions[f.id] = {
@@ -186,17 +189,20 @@ export function doCityAction(s, fid, cid, gid, act) {
       const tc = troopCapOf(c);
       if (c.troops >= tc) return { ok: false, msg: '兵力已達上限' };
       const add = Math.min(tc - c.troops, draftAmount(c, g));
-      c.troops += add; c.order = clamp(c.order - 5, 0, 100);
+      c.troops += add; c.order = clamp(c.order - 5, 0, 100); c.sec = clamp(secOf(c) - SEC.draftLoss, 0, 100);
       msg = `${g.name}在${c.name}徵兵，兵力 +${add}，民心 -5`;
       break;
     }
     case 'govern': {
       const add = Math.round((5 + g.pol / 12) * (g.trait === '仁德' ? 1.5 : 1) * offMul(g));
-      c.order = clamp(c.order + add, 0, 100);
-      msg = `${g.name}在${c.name}施政，民心 +${add}`;
+      c.order = clamp(c.order + add, 0, 100); c.sec = clamp(secOf(c) + SEC.governGain, 0, 100);
+      msg = `${g.name}在${c.name}施政，民心 +${add}、治安 +${SEC.governGain}`;
       break;
     }
     case 'search': {
+      // 流落此地的寶物有機會先被尋獲
+      const found = searchItem(s, fid, cid, g);
+      if (found) { msg = found; break; }
       const r = searchTalent(s, fid, cid, g);
       if (!r.ok) return r;
       msg = r.msg;
@@ -596,7 +602,7 @@ export function lifeTick(s) {
   const ext = life === 'long' ? 10 : 0;
   for (const g of s.generals) {
     if (!['active', 'hidden', 'free'].includes(g.status)) continue;
-    const d = g.died + (g.violent ? 15 : 0) + ext;
+    const d = g.died + (g.violent ? 15 : 0) + ext + lifeBonus(s, g);
     const p = s.year < d - 1 ? 0 : s.year === d - 1 ? 15 : s.year === d ? 55 : s.year === d + 1 ? 80 : 100;
     if (p && !lifeHold(s, g) && chance(s, p)) killGen(s, g, `${g.name}病逝，享年 ${s.year - g.born} 歲。`);
   }
@@ -629,6 +635,7 @@ export function persuadeChance(s, fid, g) {
 export function handleCaptive(s, fid, gid, how) {
   const g = gen(s, gid);
   const owner = g.faction;
+  seize(s, fid, g);   // 繳獲俘虜身上的寶物
   if (how === 'persuade') {
     const p = persuadeChance(s, fid, g);
     if (chance(s, p)) {
@@ -761,6 +768,8 @@ export function advanceMonth(s) {
   officeTick(s);
   tribeTick(s);
   academyTick(s);
+  itemTick(s);
+  securityTick(s);
   aiEvents(s);
   updateCoalition(s);
   histTick(s);

@@ -8,13 +8,14 @@ import { pickBuild } from './facility.js';
 import { DOMINANCE as DOM } from './balance.js';
 import { prefType } from './battle.js';
 import { muster, reroute, findPath, FOOD_RATE, armiesOf, transfer, transferRoute, intercept, ambush, leaderOf } from './army.js';
-import { armyTroops } from './rules.js';
+import { armyTroops, totalTroops } from './rules.js';
 import { routeOf } from './terrain.js';
 import { aiIntrigue, aiSubmit, aiRewards } from './intrigue.js';
 import { aiOffices, aiEdicts, outlawed } from './court.js';
 import { aiElite, aiForm, aiTribes } from './elite.js';
 import { diffOf } from './difficulty.js';
 import { histPlan, histAttack } from './history.js';
+import { aiSecurity, banditAt } from './security.js';
 
 const THRESH = { 擴張: 0.95, 穩健: 1.15, 投機: 1.0, 守成: 1.4 };
 
@@ -44,12 +45,15 @@ function antiBonus(s, fid, dom, t) {
 }
 
 // 規劃一個勢力本季的行動；出征以 plan 形式回傳，由呼叫端執行戰鬥
-export function planTurn(s, fid) {
+// opt（玩家的軍團）：{ cities: Set, orders, aim: 'grow'|'guard'|'attack', th, reserve }，只動這些城、只花保留額以上的金，不做外交
+export function planTurn(s, fid, opt = null) {
   const f = fac(s, fid);
-  let orders = calcOrders(s, fid, true);
+  let orders = opt ? opt.orders : calcOrders(s, fid, true);
   const attacks = [];
-  const th = THRESH[f.aiType] || 1.5;
-  const myCities = citiesOf(s, fid);
+  const th = opt ? opt.th : THRESH[f.aiType] || 1.5;
+  const myCities = citiesOf(s, fid).filter(c => !opt || opt.cities.has(c.id));
+  const gold = () => f.gold - (opt ? opt.reserve : 0);
+  const w = opt ? ({ grow: { dev: 1.6, mil: 0.5 }, guard: { dev: 0.8, mil: 1.6 }, attack: { dev: 1, mil: 1.3 } })[opt.aim] : { dev: 1, mil: 1 };
   const targeted = new Set(armiesOf(s, fid).map(a => a.dest));
   if (armiesOf(s, fid).length >= 3) orders = Math.min(orders, 2);
 
@@ -61,7 +65,8 @@ export function planTurn(s, fid) {
   const hp = histPlan(s, fid);
   const cand = [];
   for (const c of myCities) {
-    const gens = gensIn(s, c.id, fid).filter(g => !g.acted);
+    if (opt && opt.aim !== 'attack') break;
+    const gens = gensIn(s, c.id, fid).filter(g => !g.acted && !g.travel);
     if (!gens.length || c.troops < 3000) continue;
     for (const tid of ADJ[c.id]) {
       const t = city(s, tid);
@@ -80,7 +85,7 @@ export function planTurn(s, fid) {
       const hx = histAttack(s, fid, hp, myCities.length, t);
       if (!hx) continue;
       need *= hx.need;
-      const avail = c.troops * (frontline(s, fid, c) && threat(s, fid, c) > c.troops * 0.5 ? 0.6 : 0.8);
+      const avail = c.troops * (frontline(s, fid, c) && threat(s, fid, c) > c.troops * 0.5 ? 0.6 : 0.8) * (opt ? opt.send : 1);
       if (avail > need) cand.push({ c, t, avail, score: avail / need + (t.owner ? 0 : 0.1) + (t.size === '大' ? 0.2 : 0) - rt.days / 60 + rand(s) * 0.3 + (anti ? antiBonus(s, fid, dom, t) : 0) + hx.score });
     }
   }
@@ -90,7 +95,8 @@ export function planTurn(s, fid) {
     if (targeted.has(k.t.id)) continue;
     if (attacks.some(a => a.from === k.c.id)) continue;
     if (f.food < k.avail * FOOD_RATE * 4) continue;
-    const gens = gensIn(s, k.c.id, fid).filter(g => !g.acted).sort((a, b) => b.str + b.int / 3 - (a.str + a.int / 3)).slice(0, 3);
+    const gens = gensIn(s, k.c.id, fid).filter(g => !g.acted && !g.travel && !(opt && g.id === f.ruler)).sort((a, b) => b.str + b.int / 3 - (a.str + a.int / 3)).slice(0, 3);
+    if (!gens.length || (opt && gens[0].str < 65)) continue;   // 軍團不讓庸將領兵
     // 君主留守機率
     const units = [];
     const n = gens.length;
@@ -115,17 +121,19 @@ export function planTurn(s, fid) {
   work.sort(() => rand(s) - 0.5);
   for (const { c, g } of work) {
     if (orders <= 0) break;
+    if (opt && (g.travel || g.army)) continue;
+    if (aiSecurity(s, fid, c, g)) { orders--; continue; }
     const front = frontline(s, fid, c);
     const thr = threat(s, fid, c);
     const opts = [];
-    if (c.troops < troopCapOf(c) && f.gold >= 100 && f.food > 800) opts.push(['draft', (front ? 3 : 1) * (thr > c.troops ? 2 : 1) + (c.order > 50 ? 0.5 : -1)]);
+    if (c.troops < troopCapOf(c) && gold() >= 100 && f.food > (opt ? Math.max(1500, totalTroops(s, fid) * 0.11) : 800) && c.order >= (opt ? 40 : 0)) opts.push(['draft', ((front ? 3 : 1) * (thr > c.troops ? 2 : 1) + (c.order > 50 ? 0.5 : -1)) * w.mil]);
     if (c.order < 75) opts.push(['govern', (80 - c.order) / 10]);
-    if (c.farm < capOf(c) && f.gold >= 50) opts.push(['farm', f.food < 3000 ? 2.5 : 1.2]);
-    if (c.market < capOf(c) && f.gold >= 50) opts.push(['market', f.gold < 600 ? 2.5 : 1.2]);
-    if (c.wall < capOf(c) && f.gold >= 60 && front) opts.push(['wall', f.aiType === '守成' ? 1.8 : 0.8]);
+    if (c.kind === 'city' && c.farm < capOf(c) && gold() >= 50) opts.push(['farm', (f.food < 3000 ? 2.5 : 1.2) * w.dev]);
+    if (c.kind !== 'pass' && c.market < capOf(c) && gold() >= 50) opts.push(['market', (f.gold < 600 ? 2.5 : 1.2) * w.dev]);
+    if (c.wall < capOf(c) && gold() >= 60 && front) opts.push(['wall', (f.aiType === '守成' ? 1.8 : 0.8) * w.mil]);
     if (s.generals.some(x => x.city === c.id && (x.status === 'hidden' || x.status === 'free')) && chance(s, 30)) opts.push(['search', 2]);
-    const bk = f.gold >= 700 && pickBuild(c, front);
-    if (bk && f.gold >= buildCost(c, bk, g) + 400) opts.push(['build', 1.4 + f.gold / 2000]);
+    const bk = gold() >= 700 && pickBuild(c, front);
+    if (bk && gold() >= buildCost(c, bk, g) + 400) opts.push(['build', 1.4 + gold() / 2000]);
     if (!opts.length) continue;
     opts.sort((a, b) => b[1] - a[1]);
     const act = opts[0][0];
@@ -137,9 +145,11 @@ export function planTurn(s, fid) {
   for (const c of myCities) {
     if (frontline(s, fid, c) || c.troops < 4000) continue;
     if (s.hero && fid === s.player && s.hero.fief.includes(c.id)) continue;   // 不動玩家封地的兵
-    const dest = ADJ[c.id].map(id => city(s, id)).filter(x => x.owner === fid && frontline(s, fid, x)).sort((a, b) => a.troops - b.troops)[0];
+    const dest = ADJ[c.id].map(id => city(s, id)).filter(x => x.owner === fid && frontline(s, fid, x) && (!opt || opt.cities.has(x.id))).sort((a, b) => a.troops - b.troops)[0];
     if (dest) moveUnits(s, fid, c.id, dest.id, [], Math.floor(c.troops * 0.6));
   }
+
+  if (opt) return attacks;
 
   // 4) 外交
   if (chance(s, 20) && f.gold > 900) {
@@ -185,7 +195,9 @@ function aiTransfers(s, fid, myCities) {
   const f = fac(s, fid);
   const idle = c => gensIn(s, c.id, fid).filter(g => !g.acted && g.id !== f.ruler);
   const staff = c => gensIn(s, c.id, fid).length;
-  const need = myCities.filter(c => frontline(s, fid, c) && staff(c) < 2)
+  // 缺將的前線，以及鬧盜賊卻無人坐鎮的後方
+  const trouble = c => { const b = banditAt(s, c.id); return !!b && b.troops >= 1500 && staff(c) < 1; };
+  const need = myCities.filter(c => (frontline(s, fid, c) && staff(c) < 2) || trouble(c))
     .sort((a, b) => staff(a) - staff(b) || threat(s, fid, b) - threat(s, fid, a));
   let moves = 0;
   for (const t of need) {
@@ -222,7 +234,9 @@ export function aiMilitary(s, fid) {
     const tot = p.units.reduce((a, u) => a + u.troops, 0);
     for (const u of p.units) gen(s, u.genId).acted = false;
     aiElite(s, fid, p.units);
-    const r = muster(s, fid, p.from, p.units, Math.round(tot * FOOD_RATE * 4), p.to, 'normal', aiForm(s, p.units));
+    // 糧草只帶路程所需再多二十日（上限兩個月），不夠時由後方運糧
+    const days = routeOf(p.from, p.to).days * 1.25 + 20;
+    const r = muster(s, fid, p.from, p.units, Math.round(tot * FOOD_RATE * Math.max(1, days / 30)), p.to, 'normal', aiForm(s, p.units));
     if (r.ok) out.push(r.army);
   }
   if (lord) { aiIntrigue(s, fid); const d = aiDefense(s, fid); if (d) out.push(d); }
@@ -242,18 +256,24 @@ export function aiMilitary(s, fid) {
 }
 
 // 迎擊與伏兵：敵軍來犯己方據點時，兵力足夠就出城迎擊；智將坐鎮時改設伏兵（每月至多一次，不耗軍令）
-function aiDefense(s, fid) {
-  const mine = new Set(citiesOf(s, fid).map(c => c.id));
+export function aiDefense(s, fid, only = null) {
+  const mine = new Set(citiesOf(s, fid).filter(c => !only || only.has(c.id)).map(c => c.id));
   const busy = new Set(armiesOf(s, fid).filter(a => a.icpt).map(a => a.icpt));
   const lurk = new Set(armiesOf(s, fid).filter(a => a.ambush).map(a => a.at));
   // 來犯己方據點的敵軍，以及要搶佔我方鄰近中立據點的敵軍（攔截）
   const near = id => mine.has(id) || (!city(s, id).owner && ADJ[id].some(n => mine.has(n)));
   const foes = s.armies.filter(a => a.faction !== fid && !atPeace(s, fid, a.faction) && !a.icpt && near(a.dest) && !busy.has(a.id))
     .map(a => ({ a, n: armyTroops(a), c: city(s, a.dest) })).sort((x, y) => y.n - x.n);
-  for (const { a, n, c } of foes) {
+  // 經過我方據點旁的敵方運糧隊：派小隊去劫
+  for (const v of s.convoys || []) {
+    if (v.faction === fid || atPeace(s, fid, v.faction) || busy.has(v.id)) continue;
+    const next = v.edge ? v.edge.to : v.path.length ? v.path[0] : v.at;
+    if (mine.has(next)) foes.push({ a: v, n: 900, c: city(s, next), cv: true });
+  }
+  for (const { a, n, c, cv } of foes) {
     if (lurk.has(c.id)) continue;
     // 出兵處：被攻的城本身，或相鄰的己方據點（援軍）
-    const bases = [c, ...ADJ[c.id].map(id => city(s, id))].filter(x => x.owner === fid);
+    const bases = [c, ...ADJ[c.id].map(id => city(s, id))].filter(x => x.owner === fid && mine.has(x.id));
     for (const b of bases) {
       const spare = b === c ? b.troops * 0.7 : b.troops * 0.6;
       if (spare < n * 0.6 || spare < 2500) continue;
@@ -263,10 +283,10 @@ function aiDefense(s, fid) {
       const units = gens.map((g, i) => ({ genId: g.id, troops: Math.floor(troops / gens.length), type: prefType(s, g), lane: i }));
       const food = Math.round(troops * FOOD_RATE * 2);
       if (fac(s, fid).food < food) continue;
-      const smart = b === c && gens.some(g => g.int >= 75) && chance(s, 50);
+      const smart = !cv && b === c && gens.some(g => g.int >= 75) && chance(s, 50);
       const r = smart ? ambush(s, fid, c.id, units, food) : intercept(s, fid, b.id, units, food, a.id);
       if (!r.ok) continue;
-      if (a.faction === s.player) s.log.unshift({ t: '', text: smart ? `${c.name}的守軍似乎有所動作……` : `${fac(s, fid).name}軍自${b.name}出城迎擊你的部隊！`, kind: 'warn' });
+      if (a.faction === s.player) s.log.unshift({ t: '', text: smart ? `${c.name}的守軍似乎有所動作……` : cv ? `${fac(s, fid).name}軍自${b.name}出城，要劫你的運糧隊！` : `${fac(s, fid).name}軍自${b.name}出城迎擊你的部隊！`, kind: 'warn' });
       return r.army;
     }
   }

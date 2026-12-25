@@ -3,6 +3,8 @@ import { CITIES, GENERALS, FACTIONS, EXTRA_FACTIONS } from './data.js';
 import * as R from './rules.js';
 import { STORY } from './story.js';
 import { sanitizeChal } from './challenge.js';
+import { ITEMS, initItems } from './items.js';
+import { AIMS } from './corps.js';
 
 export const SAVE_VERSION = R.SAVE_VERSION;
 export const SLOTS = ['auto', 1, 2, 3];
@@ -63,6 +65,11 @@ export const MIGRATIONS = {
   7: s => {
     s.chal = null;
     s.version = 8;
+  },
+  // v8 → v9：寶物、治安與盜賊、運糧隊、軍團（寶物依存檔當下的年代配發，由 normalize 補上）
+  8: s => {
+    s.bandits = []; s.convoys = []; s.corps = [];
+    s.version = 9;
   },
 };
 
@@ -172,6 +179,32 @@ function normalize(s) {
   s.month = Number.isInteger(s.month) ? s.month : (s.season || 0) * 3;
   s.season = Math.floor(s.month / 3);
   s.chal = sanitizeChal(s.chal);
+  // 寶物：缺的補上、多的丟掉；持有者或勢力不存在就流落民間
+  const cityOk = id => Number.isInteger(id) && id >= 1 && id <= CITIES.length;
+  const genOk = id => Number.isInteger(id) && id >= 1 && id <= GENERALS.length;
+  if (!s.items || typeof s.items !== 'object') { delete s.items; initItems(s); }
+  else {
+    const old = s.items; s.items = {};
+    for (const it of ITEMS) {
+      const x = old[it.id] && typeof old[it.id] === 'object' ? old[it.id] : {};
+      const g = genOk(x.g) ? x.g : null, f = typeof x.f === 'string' && s.factions[x.f] ? x.f : null;
+      const b = g && x.b && typeof x.b === 'object' ? Object.fromEntries(['str', 'int', 'pol', 'cha'].filter(k => Number.isFinite(x.b[k])).map(k => [k, x.b[k]])) : null;
+      s.items[it.id] = { g, f, at: !g && !f ? (cityOk(x.at) ? x.at : CITIES.findIndex(c => c.name === it.at) + 1 || 1) : null, b, ...(x.sf ? { sf: String(x.sf) } : {}), ...(x.ev ? { ev: 1 } : {}) };
+    }
+  }
+  // 治安、盜賊、運糧隊、軍團
+  for (const c of s.cities) if (c.sec != null && !Number.isFinite(c.sec)) delete c.sec;
+  s.bandits = (Array.isArray(s.bandits) ? s.bandits : []).filter(b => b && cityOk(b.city) && Number.isFinite(b.troops) && b.troops > 0)
+    .map(b => ({ id: +b.id || 0, city: b.city, troops: Math.round(b.troops), name: typeof b.name === 'string' ? b.name.slice(0, 8) : '盜賊', age: +b.age || 0, loot: +b.loot || 0 }));
+  s.banditSeq = Math.max(+s.banditSeq || 0, ...s.bandits.map(b => b.id));
+  s.convoys = (Array.isArray(s.convoys) ? s.convoys : []).filter(v => v && Number.isInteger(v.id) && typeof v.faction === 'string' && s.factions[v.faction] && Number.isFinite(v.food)
+    && s.armies.some(a => a.id === v.to) && Array.isArray(v.path) && v.path.every(cityOk) && cityOk(v.origin) && (v.edge ? !!R.edgeOf(v.edge.from, v.edge.to) && Number.isFinite(v.edge.prog) : cityOk(v.at)));
+  for (const v of s.convoys) { v.convoy = true; v.dest = cityOk(v.dest) ? v.dest : v.origin; }
+  s.armySeq = Math.max(s.armySeq, ...s.convoys.map(v => v.id));
+  s.corps = (Array.isArray(s.corps) ? s.corps : []).filter(k => k && Number.isInteger(k.id) && genOk(k.leader) && Array.isArray(k.cities) && AIMS[k.aim])
+    .map(k => ({ id: k.id, name: typeof k.name === 'string' ? k.name.slice(0, 8) : '軍團', leader: k.leader, cities: k.cities.filter(cityOk), aim: k.aim, rep: null }));
+  s.corpsSeq = Math.max(+s.corpsSeq || 0, ...s.corps.map(k => k.id));
+  for (const a of s.armies) if (a.corps != null && !s.corps.some(k => k.id === a.corps)) a.corps = null;
 }
 
 // 檢查載入的資料不會讓遊戲當掉，並濾掉能被當成 HTML 的字元（匯入的檔案可能來自別人）
