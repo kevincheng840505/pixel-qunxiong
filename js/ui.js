@@ -1744,9 +1744,14 @@ async function battleHook(kind, plan, ctx) {
       ${plan.day != null ? `<p class="muted">${R.seasonName(S)}第 ${plan.day + 1} 日</p>` : ''}`;
   }
   AU.sfx(side === 'A' ? 'horn' : 'march');
-  const k = await choose(title, body, [{ label: '親自指揮', cls: 'red' }, { label: '自動交戰' }]);
+  // 陸上野戰可選即時會戰（試玩版）；攻城與水戰仍用棋盤
+  const rt = kind !== 'siege' && !plan.water;
+  const opts = rt ? [{ label: '即時會戰', cls: 'red' }, { label: '棋盤指揮' }, { label: '自動交戰' }] : [{ label: '親自指揮', cls: 'red' }, { label: '自動交戰' }];
+  let k = await choose(title, body + (rt ? '<p class="muted">即時會戰：兩軍同時行動，可隨時暫停下令（試玩版）。</p>' : ''), opts);
+  if (!rt && k === 1) k = 2;
   let res;
-  if (k === 0) { AU.music('battle'); res = await runBattle(plan, side); show('screen-game'); AU.music(mapTrack()); }
+  if (k === 0 && rt) { res = await runRealtime(plan, side); show('screen-game'); AU.music(mapTrack()); }
+  else if (k <= 1) { AU.music('battle'); res = await runBattle(plan, side); show('screen-game'); AU.music(mapTrack()); }
   else {
     res = T.autoBattle(S, T.createTactical(S, plan));
     const won = res.winner === side;
@@ -2054,6 +2059,34 @@ function runBattle(plan, mySide) {
     S, R, A, esc, fmt, bar, show, toast, choose, openModal, closeModal, facName, portraitImg,
     portraitSrc: g => A.portrait(g, g.faction || g.captor),
   }, plan, mySide);
+}
+
+// 即時會戰：第一次才載入 three.js；瀏覽器不支援 WebGL 時改用棋盤
+async function runRealtime(plan, mySide, opts = {}) {
+  try {
+    const M = await import('./rtbattleui.js');
+    return await M.runRT({ S, R, A, AC, esc, fmt, show, toast, choose, facName, portraitSrc: g => A.portrait(g, g.faction || g.captor) }, plan, mySide, opts);
+  } catch (e) {
+    console.warn('即時會戰無法啟動，改用棋盤', e);
+    toast('這台裝置無法顯示即時會戰，改用棋盤指揮', 3500);
+    if (opts.demo) { show('screen-game'); return null; }
+    AU.music('battle');
+    return runBattle(plan, mySide);
+  }
+}
+// 試玩：我方最強五將對上最強的鄰國，打完不影響本局
+async function rtDemo() {
+  const strongest = fid => S.generals.filter(g => g.faction === fid && g.status === 'active').sort((a, b) => (b.str + b.int / 3) - (a.str + a.int / 3)).slice(0, 5);
+  const mine = strongest(S.player);
+  const foe = Object.values(S.factions).filter(f => f.id !== S.player && R.citiesOf(S, f.id).length).sort((a, b) => strongest(b.id).reduce((x, g) => x + g.str, 0) - strongest(a.id).reduce((x, g) => x + g.str, 0))[0];
+  if (!mine.length || !foe) { toast('沒有可出戰的武將', 2500); return; }
+  const types = list => list.map((g, i) => (i === list.length - 1 && list.length >= 4 ? 'bow' : B.prefType(S, g) === 'bow' && i === 0 ? 'spear' : B.prefType(S, g)));
+  const plan = { field: true, terrain: 'P', faction: S.player, defFaction: foe.id, seed: 1 + Math.floor(Math.random() * 999), name: '平原',
+    units: mine.map((g, i) => ({ genId: g.id, troops: 5000, type: types(mine)[i] })), defUnits: strongest(foe.id).map((g, i, l) => ({ genId: g.id, troops: 5000, type: types(l)[i] })) };
+  const rng = S.rng;
+  await runRealtime(plan, 'A', { demo: true });
+  S.rng = rng;
+  show('screen-game'); AU.music(mapTrack()); renderAll();
 }
 
 
@@ -2612,6 +2645,7 @@ function openMenu() {
     <div class="sec">戰鬥演出</div><div class="row"><span class="seg"><button class="btn small ${cutOn() ? 'sel' : ''}" data-a="cut" data-v="on">開啟</button><button class="btn small ${cutOn() ? '' : 'sel'}" data-a="cut" data-v="off">關閉</button></span><span>單挑、計策、名將必殺、特殊兵種衝鋒的過場；加速或委任時自動略過</span></div>
     <div class="sec">經營</div><div class="row"><button class="btn" data-a="items">寶物</button><button class="btn" data-a="corps">軍團</button><button class="btn" data-a="fast">連續推進</button><button class="btn" data-a="reform">制度</button><button class="btn" data-a="family">家族</button><button class="btn" data-a="codex">圖鑑</button><span>寶物、軍團、一次推進數個月、制度改革、列傳圖鑑</span></div>
     <div class="sec">戰爭迷霧</div><div class="row"><span class="seg"><button class="btn small ${fogOn() ? 'sel' : ''}" data-a="fog" data-v="on">開啟</button><button class="btn small ${fogOn() ? '' : 'sel'}" data-a="fog" data-v="off">關閉</button></span><span>開啟時，遠處的敵軍與城池情報要靠斥候、細作、烽燧才看得到</span></div>
+    <div class="sec">即時會戰</div><div class="row"><button class="btn red" data-a="rtdemo">試玩即時會戰</button><span>我方最強五將對上最強的敵國，在平原上即時廝殺；打完不影響本局</span></div>
     <div class="sec">戰報</div><div class="row"><button class="btn" data-a="report">結算戰報</button><span>整理目前戰況成圖卡，可下載、分享到 Threads</span></div>
     <div class="sec">其他</div><div class="row"><button class="btn" data-a="loadm">讀取存檔</button><button class="btn" data-a="help">玩法說明</button><button class="btn danger" data-a="title">回到標題</button></div>`,
   (a, el) => {
@@ -2626,6 +2660,7 @@ function openMenu() {
     if (a === 'cut') { SV.store('pxqx.cut', el.dataset.v); openMenu(); }
     if (a === 'fog') { S.opt.fog = el.dataset.v; S.intel = S.intel || {}; renderAll(); openMenu(); }
     if (a === 'report') { closeModal(); openReport('settle'); }
+    if (a === 'rtdemo') { closeModal(); rtDemo(); }
     if (a === 'export') exportSave(SV.pack(S));
     if (a === 'import') importSave();
     if (a === 'help') openHelp();

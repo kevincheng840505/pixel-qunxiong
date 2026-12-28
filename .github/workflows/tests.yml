@@ -33,6 +33,8 @@ jobs:
         run: node tests/v5.mjs
       - name: 婚姻子嗣、自創武將、假想劇本、配樂
         run: node tests/v6.mjs
+      - name: 即時會戰
+        run: node tests/rt.mjs
       - name: 介面美術圖齊全
         run: node tests/art.mjs
       - name: 無畫面模擬（2 局 × 36 個月）

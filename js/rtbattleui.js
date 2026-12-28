@@ -1,0 +1,1000 @@
+// 即時會戰（試玩版）畫面：three.js 立體戰場、幾百名漢末士卒、塵土箭雨火光與旗海。
+// 規則在 rtbattle.js；這裡只負責畫面、鏡頭與操作。第一次開戰時才載入（three.js 約 670 KB）。
+import * as THREE from './vendor/three.module.min.js';
+import { GLTFLoader } from './vendor/GLTFLoader.js';
+import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
+import * as RT from './rtbattle.js';
+import * as AU from './audio.js';
+
+const $ = id => document.getElementById(id);
+const TYPE_NAME = { spear: '步兵', cav: '騎兵', bow: '弓弩', siege: '衝車' };
+const COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+const BUDGET = COARSE ? 380 : 820;       // 全場士卒模型上限
+const SPEEDS = [1, 2, 3];
+const hash = (a, b = 0, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+
+// ---------- 模型 ----------
+let MODELS = null;
+function loadModels() {
+  if (MODELS) return MODELS;
+  const L = new GLTFLoader();
+  MODELS = Promise.all(['unit_ji', 'unit_dao', 'unit_nu', 'unit_general'].map(n => L.loadAsync(`img/models/${n}.glb`).then(g => {
+    g.scene.updateMatrixWorld(true);
+    const body = [], tab = [];
+    g.scene.traverse(o => {
+      if (!o.isMesh) return;
+      let geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+      for (const k of Object.keys(geo.attributes)) if (!['position', 'normal', 'color'].includes(k)) geo.deleteAttribute(k);
+      if (geo.index) geo = geo.toNonIndexed();
+      if (!geo.attributes.color) { const c = new Float32Array(geo.attributes.position.count * 3).fill(1); geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
+      else if (geo.attributes.color.itemSize === 4 || geo.attributes.color.normalized) {
+        const src = geo.attributes.color, c = new Float32Array(src.count * 3);
+        for (let i = 0; i < src.count; i++) { c[i * 3] = src.getX(i); c[i * 3 + 1] = src.getY(i); c[i * 3 + 2] = src.getZ(i); }
+        geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+      }
+      (/tab/.test(o.material.name) ? tab : body).push(geo);
+    });
+    return [n.replace('unit_', ''), { body: mergeGeometries(body), tab: mergeGeometries(tab) }];
+  }))).then(Object.fromEntries);
+  return MODELS;
+}
+
+// ---------- 狀態 ----------
+let E = null, V = null;
+
+export async function runRT(env, plan, mySide, opts = {}) {
+  E = env;
+  const models = await loadModels();
+  return new Promise(resolve => {
+    const rb = RT.createRT(E.S, plan);
+    rb.auto[mySide] = false; rb.auto[mySide === 'A' ? 'D' : 'A'] = true;
+    V = { rb, mySide, resolve, opts, sel: null, mode: null, paused: true, speed: 1, slow: 1, slowT: 0, acc: 0, raf: 0, started: false, ended: false, lastLog: 0, clashT: 0, numT: 0, focus: null, shake: 0 };
+    build(models, plan);
+    hud(plan);
+    E.show('screen-rt');
+    AU.music('battle'); AU.sfx('horn');
+    onResize();
+    if (rb.over) { V.paused = false; }
+    V.raf = requestAnimationFrame(frame);
+  });
+}
+
+// ---------- 建場景 ----------
+function build(models, plan) {
+  const scr = $('screen-rt');
+  scr.innerHTML = `<div id="rt-wrap"><canvas id="rtc"></canvas><div id="rt-plq"></div><div id="rt-ov"></div></div>
+    <div id="rt-top"></div><div id="rt-ctl"></div><div id="rt-log"></div><div id="rt-bottom"><div id="rt-cmd"></div><div id="rt-cards"></div></div>`;
+  const cv = $('rtc');
+  const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: !COARSE, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, COARSE ? 1.5 : 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = !COARSE; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const fogC = new THREE.Color('#b9b6a4');
+  scene.fog = new THREE.Fog(fogC, 140, 380);
+  scene.background = skyTex();
+  const cam = new THREE.PerspectiveCamera(38, 1, 0.5, 900);
+  scene.add(new THREE.HemisphereLight('#e6ecf2', '#6d5a3e', 1.35));
+  const sun = new THREE.DirectionalLight('#ffe7c4', 2.4);
+  sun.position.set(-60, 90, 50);
+  if (!COARSE) {
+    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+    const sc = sun.shadow.camera; sc.left = -90; sc.right = 90; sc.top = 70; sc.bottom = -70; sc.near = 10; sc.far = 260;
+    sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.6;
+  }
+  scene.add(sun); scene.add(sun.target);
+  V.three = { renderer, scene, cam, sun };
+  V.H = heightField(V.rb.b);
+  scene.add(ground(V.rb.b));
+  scene.add(farHills());
+  const tr = trees(V.rb.b); if (tr) scene.add(tr);
+  const rv = rivers(V.rb.b); if (rv) scene.add(rv);
+  soldiers(models);
+  V.fx = { dust: new Particles(scene, COARSE ? 700 : 1400, false), fire: new Particles(scene, 500, true), arrows: arrows(scene), scorch: [] };
+  V.ring = selRing(scene, '#7fb4ff'); V.tring = selRing(scene, '#ff6a4a');
+  V.marker = selRing(scene, '#cfe3ff'); V.marker.visible = false;
+  V.line = orderLine(scene);
+  V.fireLights = [0, 1, 2].map(() => { const l = new THREE.PointLight('#ff8a3a', 0, 40, 1.6); scene.add(l); return l; });
+  // 鏡頭：從我軍後方斜看全場，開場由高處降下
+  // 直式手機：鏡頭轉到我軍正後方，兩軍沿螢幕長邊對陣
+  const tall = innerHeight > innerWidth;
+  const yaw = (V.mySide === 'A' ? -1 : 1) * (tall ? 1.45 : 0.7);
+  const myX = V.rb.units.filter(u => u.side === V.mySide).reduce((a, u, i, l) => a + u.x / l.length, 0);
+  V.camS = { tx: myX * 0.4, tz: 0, yaw, pitch: 0.95, dist: 150 };
+  V.camT = tall ? { tx: myX * 0.5, tz: 0, yaw, pitch: 0.6, dist: 74 } : { tx: myX * 0.55, tz: 6, yaw, pitch: 0.5, dist: 70 };
+  input(cv);
+  V.ro = new ResizeObserver(onResize); V.ro.observe($('rt-wrap'));
+}
+
+function skyTex() {
+  const c = document.createElement('canvas'); c.width = 4; c.height = 256;
+  const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256);
+  gr.addColorStop(0, '#6f8ea6'); gr.addColorStop(0.55, '#b5b9b0'); gr.addColorStop(1, '#cfc4a6');
+  g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// 地形高度：丘陵隆起、山岳高聳、河道下陷，加一點起伏
+function heightField(b) {
+  const W = 320, D = 240, S = 2, nx = W / S + 1, nz = D / S + 1, h = new Float32Array(nx * nz);
+  const bumps = [];
+  for (const t of b.tiles) {
+    const p = RT.hexXZ(t.q, t.r);
+    if (t.t === 'hill') bumps.push([p.x, p.z, 2.4, 4.6]);
+    else if (t.t === 'mountain') bumps.push([p.x, p.z, 7, 5]);
+    else if (t.t === 'river') bumps.push([p.x, p.z, -1.2, 3.4]);
+  }
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const x = -W / 2 + i * S, z = -D / 2 + j * S;
+    let v = Math.sin(x * 0.045 + 1.3) * Math.cos(z * 0.06) * 0.45 + Math.sin(x * 0.13 + z * 0.09) * 0.18;
+    for (const [bx, bz, a, s] of bumps) { const d2 = (x - bx) ** 2 + (z - bz) ** 2; if (d2 < s * s * 9) v += a * Math.exp(-d2 / (2 * s * s)); }
+    // 戰場外圍緩緩升起，收住視野
+    const ex = Math.max(0, Math.abs(x) - 82), ez = Math.max(0, Math.abs(z) - 52);
+    v += (ex * ex + ez * ez) * 0.004;
+    h[j * nx + i] = v;
+  }
+  const at = (x, z) => {
+    const fx = clampN((x + W / 2) / S, 0, nx - 1.001), fz = clampN((z + D / 2) / S, 0, nz - 1.001);
+    const i = fx | 0, j = fz | 0, u = fx - i, w = fz - j;
+    const a = h[j * nx + i], b2 = h[j * nx + i + 1], c = h[(j + 1) * nx + i], d = h[(j + 1) * nx + i + 1];
+    return (a * (1 - u) + b2 * u) * (1 - w) + (c * (1 - u) + d * u) * w;
+  };
+  return { W, D, at };
+}
+const clampN = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+function ground(b) {
+  const { W, D, at } = V.H;
+  const geo = new THREE.PlaneGeometry(W, D, W / 2, D / 2); geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position, col = new Float32Array(pos.count * 3);
+  const cGrass = new THREE.Color('#7d8a4e'), cGrass2 = new THREE.Color('#9a9358'), cDirt = new THREE.Color('#a48a5e'), cHill = new THREE.Color('#8c7a4c'), cSand = new THREE.Color('#b9a57a'), cForest = new THREE.Color('#556a3a'), tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i), y = at(x, z);
+    pos.setY(i, y);
+    const t = RT.tileXZ(b, x, z).t, n = hash(Math.round(x * 0.35), Math.round(z * 0.35), 3), n2 = Math.sin(x * 0.07) * Math.cos(z * 0.05);
+    tmp.copy(cGrass).lerp(cGrass2, clampN(0.5 + n2 * 0.5 + (n - 0.5) * 0.3, 0, 1));
+    if (Math.abs(x) <= 68 && Math.abs(z) <= 42) {
+      if (t === 'forest') tmp.lerp(cForest, 0.6);
+      if (t === 'hill' || t === 'mountain') tmp.lerp(cHill, clampN(y / 4, 0, 0.8));
+      if (t === 'river') tmp.lerp(cSand, 0.7);
+      // 兩軍之間：踩踏出的黃土
+      tmp.lerp(cDirt, clampN(0.25 - Math.abs(z) / 220 + (n - 0.5) * 0.2, 0, 0.35));
+    }
+    col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, map: detailTex() });
+  const mesh = new THREE.Mesh(geo, m); mesh.receiveShadow = true;
+  return mesh;
+}
+// 草地細紋：灰階雜點，重複貼滿
+function detailTex() {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'); g.fillStyle = '#d8d8d8'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 5000; i++) {
+    const v = 150 + Math.floor(hash(i, 1) * 105);
+    g.fillStyle = `rgb(${v},${v},${v})`;
+    const x = hash(i, 2) * 256, y = hash(i, 3) * 256;
+    g.fillRect(x, y, 1 + hash(i, 4) * 2, 2 + hash(i, 5) * 4);
+  }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(48, 36); t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+// 遠山：一圈青綠山巒，霧色收進天際
+function farHills() {
+  const g = new THREE.Group(), mat = new THREE.MeshLambertMaterial({ color: '#6f8a7c', flatShading: true });
+  const mat2 = new THREE.MeshLambertMaterial({ color: '#8aa092', flatShading: true });
+  for (let i = 0; i < 46; i++) {
+    const a = i / 46 * Math.PI * 2 + hash(i, 9) * 0.1, r = 230 + hash(i, 10) * 90;
+    const h = 22 + hash(i, 11) * 48, w = 30 + hash(i, 12) * 40;
+    const m = new THREE.Mesh(new THREE.ConeGeometry(w, h, 6 + (i % 3), 1), i % 2 ? mat : mat2);
+    m.position.set(Math.cos(a) * r, h / 2 - 4, Math.sin(a) * r * 0.8); m.rotation.y = hash(i, 13) * 3;
+    g.add(m);
+  }
+  return g;
+}
+// 林地：松樹（三層錐）
+function trees(b) {
+  const pts = [];
+  for (const t of b.tiles) {
+    if (t.t !== 'forest') continue;
+    const p = RT.hexXZ(t.q, t.r);
+    for (let i = 0; i < 5; i++) pts.push([p.x + (hash(t.q, t.r, i) - 0.5) * 7, p.z + (hash(t.r, t.q, i + 40) - 0.5) * 6, 0.8 + hash(i, t.q, t.r) * 0.5]);
+  }
+  // 戰場邊緣零星樹叢
+  for (let i = 0; i < 70; i++) {
+    const x = (hash(i, 71) - 0.5) * 230, z = (hash(i, 72) > 0.5 ? 1 : -1) * (46 + hash(i, 73) * 40);
+    pts.push([x, z, 1 + hash(i, 74) * 0.9]);
+  }
+  for (let i = 0; i < 30; i++) pts.push([(hash(i, 75) > 0.5 ? 1 : -1) * (74 + hash(i, 76) * 30), (hash(i, 77) - 0.5) * 120, 1 + hash(i, 78) * 0.8]);
+  if (!pts.length) return null;
+  const parts = [];
+  const paint = (geo, hex) => { const c = new THREE.Color(hex), a = new Float32Array(geo.attributes.position.count * 3); for (let i = 0; i < a.length; i += 3) { a[i] = c.r; a[i + 1] = c.g; a[i + 2] = c.b; } geo.setAttribute('color', new THREE.BufferAttribute(a, 3)); return geo.toNonIndexed ? (geo.index ? geo.toNonIndexed() : geo) : geo; };
+  parts.push(paint(new THREE.CylinderGeometry(0.14, 0.2, 1.6, 5).translate(0, 0.8, 0), '#4a3626'));
+  parts.push(paint(new THREE.ConeGeometry(1.5, 2.0, 7).translate(0, 2.1, 0), '#34502e'));
+  parts.push(paint(new THREE.ConeGeometry(1.15, 1.7, 7).translate(0, 3.0, 0), '#3d5c33'));
+  parts.push(paint(new THREE.ConeGeometry(0.75, 1.4, 7).translate(0, 3.8, 0), '#48693a'));
+  for (const p of parts) for (const k of Object.keys(p.attributes)) if (!['position', 'normal', 'color'].includes(k)) p.deleteAttribute(k);
+  const geo = mergeGeometries(parts);
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), pts.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+  pts.forEach(([x, z, k], i) => { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(i, 80) * 6); m.compose(p.set(x, V.H.at(x, z) - 0.2, z), q, s.set(k * 0.85, k * (0.7 + hash(i, 81) * 0.3), k * 0.85)); mesh.setMatrixAt(i, m); });
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  return mesh;
+}
+function rivers(b) {
+  const geos = [];
+  for (const t of b.tiles) if (t.t === 'river') { const p = RT.hexXZ(t.q, t.r); geos.push(new THREE.CircleGeometry(4.2, 6).rotateX(-Math.PI / 2).rotateY(Math.PI / 6).translate(p.x, -0.35, p.z)); }
+  if (!geos.length) return null;
+  return new THREE.Mesh(mergeGeometries(geos), new THREE.MeshLambertMaterial({ color: '#4d7486', transparent: true, opacity: 0.85 }));
+}
+
+// ---------- 士卒 ----------
+// 每兵種、每陣營一組 InstancedMesh（身體＋染勢力色的戰袍）。死者倒地後留在原地成為屍體。
+function soldiers(models) {
+  const rb = V.rb, sumN = rb.units.reduce((a, ru) => a + ru.f.n, 0);
+  const k = Math.min(1, BUDGET / Math.max(1, sumN));
+  const kinds = { dao: [], ji: [], nu: [], general: [] };
+  V.vis = [];
+  for (const ru of rb.units) {
+    const n = Math.max(6, Math.round(ru.f.n * k));
+    const cols = Math.max(2, Math.round(ru.f.cols * Math.sqrt(k))), rows = Math.ceil(n / cols);
+    // 間距放大，讓排出來的方陣與規則層的隊形一樣大
+    const sx = ru.f.cols * ru.f.sx / cols, sz = ru.f.rows * ru.f.sz / rows;
+    const vis = { ru, n, cols, rows, sx, sz, per: ru.max / n, sold: [], slots: [], aliveN: n, flags: [], dmgSec: 0, lastTroops: ru.troops };
+    for (let i = 0; i < n; i++) {
+      const row = Math.floor(i / cols);
+      const kind = ru.type === 'cav' ? 'general' : ru.type === 'bow' ? 'nu' : row === 0 ? 'dao' : 'ji';
+      const s = { vis, kind, slot: i, idx: kinds[kind].length, side: ru.side, x: 0, z: 0, yaw: 0, ph: hash(ru.id, i) * 6.28, jx: (hash(ru.id, i, 1) - 0.5) * 0.35, jz: (hash(ru.id, i, 2) - 0.5) * 0.35, dead: false, dieT: -1, sc: ru.type === 'cav' ? 1.25 : 1.45, pitch: 0, roll: 0, y: 0, lunge: hash(ru.id, i, 3) };
+      kinds[kind].push(s); vis.sold.push(s);
+    }
+    vis.gen = ru.genId ? { kind: 'general', idx: kinds.general.length, x: 0, z: 0, yaw: 0, ph: 0, sc: 1.6, dead: false, dieT: -1, pitch: 0, roll: 0, y: 0, lead: true, vis, side: ru.side } : null;
+    if (vis.gen) kinds.general.push(vis.gen);
+    vis.flags = banners(ru);
+    V.vis.push(vis);
+    placeInit(vis);
+  }
+  V.meshes = [];
+  const colOf = side => new THREE.Color(E.A.facColor(side === 'A' ? rb.b.atk : rb.b.def));
+  for (const [kind, list] of Object.entries(kinds)) {
+    for (const side of ['A', 'D']) {
+      const L = list.filter(s => s.side === side);
+      if (!L.length) continue;
+      const g = models[kind];
+      const body = new THREE.InstancedMesh(g.body, new THREE.MeshLambertMaterial({ vertexColors: true }), L.length);
+      const tab = new THREE.InstancedMesh(g.tab, new THREE.MeshLambertMaterial({ vertexColors: true, color: colOf(side) }), L.length);
+      for (const m of [body, tab]) { m.castShadow = !COARSE; m.receiveShadow = false; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); V.three.scene.add(m); }
+      L.forEach((s, i) => { s.mi = i; s.meshes = [body, tab]; body.setColorAt(i, WHITE); tab.setColorAt(i, WHITE); });
+      V.meshes.push({ list: L, body, tab });
+    }
+  }
+}
+const WHITE = new THREE.Color(1, 1, 1), CORPSE = new THREE.Color(0.5, 0.47, 0.44);
+
+// 陣中旗幟：主將大纛（姓氏）與兩面隊旗，布面隨風飄動
+function banners(ru) {
+  const col = E.A.facColor(ru.side === 'A' ? V.rb.b.atk : V.rb.b.def);
+  const mk = (w, h, ch) => {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 96;
+    const g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, 64, 96);
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(0, 0, 64, 7); g.fillRect(0, 89, 64, 7);
+    // 旗邊火焰齒
+    g.fillStyle = 'rgba(255,255,255,.18)'; for (let y = 0; y < 96; y += 12) { g.beginPath(); g.moveTo(64, y); g.lineTo(56, y + 6); g.lineTo(64, y + 12); g.fill(); }
+    if (ch) { g.fillStyle = '#f4efe4'; g.font = '900 44px "Noto Serif TC", "Songti TC", serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(ch, 30, 50); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    const geo = new THREE.PlaneGeometry(w, h, 6, 3); geo.translate(w / 2, 0, 0);
+    const cloth = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: t, side: THREE.FrontSide }));
+    // 背面另貼一張左右翻轉的布，字才不會反過來
+    const t2 = t.clone(); t2.wrapS = THREE.RepeatWrapping; t2.repeat.x = -1; t2.needsUpdate = true;
+    cloth.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: t2, side: THREE.BackSide })));
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, h + 3.2, 4), new THREE.MeshLambertMaterial({ color: '#3a2a1c' }));
+    const grp = new THREE.Group(); pole.position.y = (h + 3.2) / 2; cloth.position.y = 3.2 + h / 2 - 0.2; grp.add(pole, cloth);
+    cloth.castShadow = !COARSE;
+    grp.userData = { cloth, base: geo.attributes.position.array.slice(), w };
+    V.three.scene.add(grp);
+    return grp;
+  };
+  const out = [];
+  if (ru.genId) out.push(mk(1.7, 2.5, ru.name[0]));
+  out.push(mk(1.1, 1.5, null)); out.push(mk(1.1, 1.5, null));
+  return out;
+}
+
+// 方陣槽位（隊形座標：fwd 往前、lat 往右），前排在前；陣亡從後排補位
+function slotLocal(vis, i) {
+  const alive = vis.aliveN, rows = Math.max(1, Math.ceil(alive / vis.cols));
+  const row = Math.floor(i / vis.cols), col = i % vis.cols;
+  const inRow = row === rows - 1 ? alive - row * vis.cols : vis.cols;
+  const fwd = (rows - 1) * vis.sz / 2 - row * vis.sz;
+  const lat = (col - (Math.max(1, inRow) - 1) / 2) * vis.sx;
+  return { fwd, lat };
+}
+function placeInit(vis) {
+  const ru = vis.ru, fx = Math.cos(ru.face), fz = Math.sin(ru.face);
+  for (const s of vis.sold) { const l = slotLocal(vis, s.slot); s.x = ru.x + fx * l.fwd - fz * l.lat + s.jx; s.z = ru.z + fz * l.fwd + fx * l.lat + s.jz; s.yaw = ru.face; }
+  if (vis.gen) { const back = -ru.depth / 2 - 1.6; vis.gen.x = ru.x + fx * back; vis.gen.z = ru.z + fz * back; vis.gen.yaw = ru.face; }
+}
+
+// 兵力下降時讓士卒倒下：近戰倒前排，中箭著火隨機
+function casualties(vis) {
+  const ru = vis.ru;
+  const target = ru.state === 'dead' ? 0 : Math.ceil(vis.n * Math.max(0, ru.troops) / ru.max - 0.15);
+  let k = 0;
+  while (vis.aliveN > target && k < (ru.state === 'dead' ? 4 : 2)) {
+    const alive = vis.sold.filter(s => !s.dead);
+    if (!alive.length) break;
+    alive.sort((a, b) => a.slot - b.slot);
+    const front = ru.engaged.length && hash(vis.aliveN, ru.id) < 0.8;
+    const v = front ? alive[Math.floor(hash(vis.aliveN, ru.id, 5) * Math.min(vis.cols, alive.length))] : alive[Math.floor(hash(vis.aliveN, ru.id, 6) * alive.length)];
+    v.dead = true; v.dieT = 0; v.fallYaw = v.yaw; v.fallDir = hash(v.slot, ru.id) < 0.5 ? 1 : -1;
+    // 最後一排的人補上空位
+    const last = alive[alive.length - 1];
+    if (last !== v && last.slot > v.slot) last.slot = v.slot;
+    vis.aliveN--;
+    k++;
+  }
+  if (vis.aliveN <= 0 && vis.gen && !vis.gen.dead && ru.state === 'dead') { vis.gen.dead = true; vis.gen.dieT = 0; vis.gen.fallDir = 1; }
+}
+
+const M4 = new THREE.Matrix4(), Q4 = new THREE.Quaternion(), EU = new THREE.Euler(0, 0, 0, 'YXZ'), P3 = new THREE.Vector3(), S3 = new THREE.Vector3();
+function animSoldiers(dt, simDt, t) {
+  for (const vis of V.vis) {
+    casualties(vis);
+    const ru = vis.ru, fx = Math.cos(ru.face), fz = Math.sin(ru.face);
+    const rout = ru.state === 'rout' || ru.state === 'gone', fight = ru.engaged.length > 0 && !rout && ru.conf <= 0;
+    const spd = (RT.KINDS[ru.type] || RT.KINDS.spear).speed;
+    const foe = fight ? RT.unitById(V.rb, ru.engaged[0]) : null;
+    for (const s of vis.sold) {
+      if (s.dead) { dieStep(s, dt); continue; }
+      const l = slotLocal(vis, s.slot), row = Math.floor(s.slot / vis.cols);
+      let tx = ru.x + fx * l.fwd - fz * l.lat + s.jx, tz = ru.z + fz * l.fwd + fx * l.lat + s.jz;
+      if (rout) { tx += (hash(s.slot, ru.id, 9) - 0.5) * 10 - fx * hash(s.slot, 7) * 6; tz += (hash(s.slot, ru.id, 10) - 0.5) * 10; }
+      // 前兩排壓上去接戰
+      let lunge = 0;
+      if (fight && row <= 1) {
+        const ph = t * (ru.type === 'cav' ? 3.2 : 4.2) + s.ph;
+        lunge = (Math.sin(ph) * 0.5 + 0.5) * (row === 0 ? 0.7 : 0.35);
+        const push = row === 0 ? 1.5 : 0.9;
+        tx += fx * (push + lunge); tz += fz * (push + lunge);
+        if (foe) { tx += (foe.x - ru.x) * 0.012; tz += (foe.z - ru.z) * 0.012; }
+      }
+      const dx = tx - s.x, dz = tz - s.z, d = Math.hypot(dx, dz);
+      const v = (spd * 1.5 + 1.2) * simDt;
+      let moving = false;
+      if (d > 0.04) { const st = Math.min(d, v + d * 0.05 * (simDt > 0 ? 1 : 0)); s.x += dx / d * st; s.z += dz / d * st; moving = st > 0.004 && simDt > 0; }
+      const wantYaw = rout ? Math.atan2(dz, dx) : d > 1.2 && !fight ? Math.atan2(dz, dx) : ru.face;
+      s.yaw += angD(s.yaw, wantYaw) * Math.min(1, dt * 6);
+      // 步伐起伏
+      if (moving) s.ph += simDt * (ru.type === 'cav' ? 11 : 8) * (rout ? 1.4 : 1);
+      s.y = moving ? Math.abs(Math.sin(s.ph)) * (ru.type === 'cav' ? 0.16 : 0.08) : 0;
+      s.pitch = fight && row <= 1 ? -lunge * 0.35 : moving ? 0.05 : ru.conf > 0 ? Math.sin(t * 3 + s.ph) * 0.12 : 0;
+      s.roll = moving ? Math.sin(s.ph) * 0.05 : ru.conf > 0 ? Math.sin(t * 2 + s.ph) * 0.15 : 0;
+      if (ru.type === 'bow' && vis.shootT > 0) s.pitch = 0.22;
+    }
+    if (vis.shootT > 0) vis.shootT -= simDt;
+    // 主將在陣後
+    const g = vis.gen;
+    if (g && !g.dead) {
+      const back = -ru.depth / 2 - 1.6;
+      const tx = ru.x + fx * back, tz = ru.z + fz * back, dx = tx - g.x, dz = tz - g.z, d = Math.hypot(dx, dz);
+      if (d > 0.05) { const st = Math.min(d, (spd * 1.6 + 1) * simDt); g.x += dx / d * st; g.z += dz / d * st; if (simDt > 0 && st > 0.01) g.ph += simDt * 9; }
+      g.yaw += angD(g.yaw, d > 2 && rout ? Math.atan2(dz, dx) : ru.face) * Math.min(1, dt * 4);
+      g.y = Math.abs(Math.sin(g.ph)) * 0.12;
+      if (ru.sigT > 0) { g.pitch = Math.sin(t * 10) * 0.1; }
+    } else if (g) dieStep(g, dt);
+    // 旗幟：在陣後一排，跟著隊形走；潰逃時歪倒
+    vis.flags.forEach((f, i) => {
+      const back = -ru.depth / 2 - (i === 0 ? 2.8 : 0.8), lat = i === 0 ? 0 : (i === 1 ? -1 : 1) * ru.width * 0.38;
+      const x = ru.x + fx * back - fz * lat, z = ru.z + fz * back + fx * lat;
+      f.position.x += (x - f.position.x) * Math.min(1, dt * 3); f.position.z += (z - f.position.z) * Math.min(1, dt * 3);
+      f.position.y = V.H.at(f.position.x, f.position.z) - 0.1;
+      f.rotation.y = Math.PI - ru.face + Math.PI / 2 + 0.6;
+      const tilt = ru.state === 'dead' ? 1.45 : rout ? 0.5 : 0;
+      f.rotation.z += (tilt * (i === 2 ? -1 : 1) - f.rotation.z) * Math.min(1, dt * 2);
+      wave(f, t + i * 1.7 + ru.id);
+    });
+  }
+  // 寫入 InstancedMesh
+  for (const m of V.meshes) {
+    for (const s of m.list) {
+      const y = V.H.at(s.x, s.z) + s.y - (s.dead ? s.sink || 0 : 0);
+      EU.set(s.pitch, Math.PI / 2 - s.yaw, s.roll); Q4.setFromEuler(EU);
+      M4.compose(P3.set(s.x, y, s.z), Q4, S3.setScalar(s.sc));
+      m.body.setMatrixAt(s.mi, M4); m.tab.setMatrixAt(s.mi, M4);
+      if (s.dead && !s.dark && s.dieT >= 1) { s.dark = true; m.body.setColorAt(s.mi, CORPSE); m.tab.setColorAt(s.mi, CORPSE); m.body.instanceColor.needsUpdate = m.tab.instanceColor.needsUpdate = true; }
+    }
+    m.body.instanceMatrix.needsUpdate = m.tab.instanceMatrix.needsUpdate = true;
+  }
+}
+function dieStep(s, dt) {
+  if (s.dieT < 0 || s.dieT >= 1) return;
+  s.dieT = Math.min(1, s.dieT + dt * 1.8);
+  const e = 1 - (1 - s.dieT) ** 3;
+  if (s.kind === 'general') { s.roll = e * 1.45 * (s.fallDir || 1); s.pitch = 0; s.sink = e * 0.25; }
+  else { s.pitch = e * 1.5; s.roll = e * 0.2 * (s.fallDir || 1); s.sink = e * 0.12; }
+  s.y = 0;
+}
+const angD = (a, b) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
+function wave(f, t) {
+  const { cloth, base, w } = f.userData, a = cloth.geometry.attributes.position;
+  for (let i = 0; i < a.count; i++) { const x = base[i * 3], y = base[i * 3 + 1]; a.setZ(i, Math.sin(t * 4.2 + x * 2.4 + y * 0.6) * 0.18 * (x / w)); a.setY(i, y - (x / w) * 0.15); }
+  a.needsUpdate = true;
+}
+
+// ---------- 特效 ----------
+class Particles {
+  constructor(scene, max, add) {
+    this.max = max; this.n = 0; this.i = 0;
+    const g = new THREE.BufferGeometry();
+    this.pos = new Float32Array(max * 3); this.col = new Float32Array(max * 3); this.al = new Float32Array(max); this.sz = new Float32Array(max);
+    this.vel = new Float32Array(max * 3); this.life = new Float32Array(max); this.age = new Float32Array(max); this.grow = new Float32Array(max); this.a0 = new Float32Array(max);
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setAttribute('aCol', new THREE.BufferAttribute(this.col, 3));
+    g.setAttribute('aAl', new THREE.BufferAttribute(this.al, 1)); g.setAttribute('aSz', new THREE.BufferAttribute(this.sz, 1));
+    const m = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending,
+      uniforms: { uScale: { value: 400 } },
+      vertexShader: `attribute vec3 aCol; attribute float aAl; attribute float aSz; varying vec3 vC; varying float vA; uniform float uScale;
+        void main(){ vC=aCol; vA=aAl; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*mv; gl_PointSize=aSz*uScale/(-mv.z); }`,
+      fragmentShader: `varying vec3 vC; varying float vA; void main(){ vec2 p=gl_PointCoord-.5; float d=dot(p,p)*4.0; if(d>1.0) discard; gl_FragColor=vec4(vC, vA*(1.0-d)*(1.0-d)); }`,
+    });
+    this.pts = new THREE.Points(g, m); this.pts.frustumCulled = false; scene.add(this.pts); this.mat = m;
+  }
+  emit(x, y, z, vx, vy, vz, life, size, grow, col, a) {
+    const i = this.i; this.i = (this.i + 1) % this.max;
+    this.pos.set([x, y, z], i * 3); this.vel.set([vx, vy, vz], i * 3); this.col.set([col.r, col.g, col.b], i * 3);
+    this.life[i] = life; this.age[i] = 0; this.sz[i] = size; this.grow[i] = grow; this.a0[i] = a; this.al[i] = a;
+  }
+  update(dt) {
+    for (let i = 0; i < this.max; i++) {
+      if (this.age[i] >= this.life[i]) { this.al[i] = 0; continue; }
+      this.age[i] += dt;
+      const k = this.age[i] / this.life[i];
+      this.pos[i * 3] += this.vel[i * 3] * dt; this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt; this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
+      this.vel[i * 3] *= 0.98; this.vel[i * 3 + 2] *= 0.98;
+      this.sz[i] += this.grow[i] * dt;
+      this.al[i] = this.a0[i] * (k < 0.15 ? k / 0.15 : 1 - (k - 0.15) / 0.85);
+    }
+    const g = this.pts.geometry;
+    g.attributes.position.needsUpdate = g.attributes.aAl.needsUpdate = g.attributes.aSz.needsUpdate = g.attributes.aCol.needsUpdate = true;
+  }
+}
+const DUST = new THREE.Color('#b8a27c'), DUST2 = new THREE.Color('#9c8866'), SMOKE = new THREE.Color('#3b3632'), FLAME = new THREE.Color('#ff7a26'), FLAME2 = new THREE.Color('#ffc04a'), GLOW = new THREE.Color('#ffd98a');
+
+function arrows(scene) {
+  const geo = new THREE.BoxGeometry(0.022, 0.022, 0.7);
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: '#2a2118' }), 420);
+  mesh.frustumCulled = false; mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(mesh);
+  const list = [];
+  for (let i = 0; i < 420; i++) { list.push({ on: false }); mesh.setMatrixAt(i, HIDE); }
+  return { mesh, list, i: 0 };
+}
+const HIDE = new THREE.Matrix4().makeScale(0, 0, 0);
+function volley(ev) {
+  const a = V.vis.find(v => v.ru.id === ev.id), e = RT.unitById(V.rb, ev.tid);
+  if (!a || !e) return;
+  a.shootT = 0.6;
+  const shooters = a.sold.filter(s => !s.dead);
+  const n = Math.min(COARSE ? 10 : 18, shooters.length);
+  const fx = Math.cos(e.face), fz = Math.sin(e.face);
+  for (let k = 0; k < n; k++) {
+    const s = shooters[Math.floor(Math.random() * shooters.length)];
+    const fw = (Math.random() - 0.5) * e.depth, lt = (Math.random() - 0.5) * e.width;
+    const A = V.fx.arrows, ar = A.list[A.i]; A.i = (A.i + 1) % A.list.length;
+    Object.assign(ar, { on: true, x0: s.x, y0: V.H.at(s.x, s.z) + 0.9, z0: s.z, x1: e.x + fx * fw - fz * lt, z1: e.z + fz * fw + fx * lt, t0: V.rb.t + Math.random() * 0.25, dur: ev.flight * (0.9 + Math.random() * 0.15), stick: 0 });
+    ar.y1 = V.H.at(ar.x1, ar.z1) + 0.1; ar.h = Math.hypot(ar.x1 - ar.x0, ar.z1 - ar.z0) * 0.16 + 2;
+  }
+  AU.sfx('arrow');
+}
+const AQ = new THREE.Quaternion(), AV = new THREE.Vector3(), AF = new THREE.Vector3(0, 0, 1);
+function animArrows(dt) {
+  const A = V.fx.arrows;
+  for (let i = 0; i < A.list.length; i++) {
+    const ar = A.list[i];
+    if (!ar.on) continue;
+    const k = (V.rb.t - ar.t0) / ar.dur;
+    if (k < 0) { A.mesh.setMatrixAt(i, HIDE); continue; }
+    if (k >= 1) {
+      ar.stick += dt;
+      if (ar.stick > 1.6) { ar.on = false; A.mesh.setMatrixAt(i, HIDE); continue; }
+      if (ar.stick === dt && Math.random() < 0.2) V.fx.dust.emit(ar.x1, ar.y1, ar.z1, 0, 0.4, 0, 0.7, 0.5, 0.6, DUST, 0.35);
+      continue;
+    }
+    const x = ar.x0 + (ar.x1 - ar.x0) * k, z = ar.z0 + (ar.z1 - ar.z0) * k, y = ar.y0 + (ar.y1 - ar.y0) * k + ar.h * 4 * k * (1 - k);
+    // 太靠近鏡頭的箭不畫，免得變成一根大黑棍
+    if (V.three.cam.position.distanceToSquared(P3.set(x, y, z)) < 100) { A.mesh.setMatrixAt(i, HIDE); continue; }
+    AV.set(ar.x1 - ar.x0, (ar.y1 - ar.y0) + ar.h * 4 * (1 - 2 * k), ar.z1 - ar.z0).normalize();
+    AQ.setFromUnitVectors(AF, AV);
+    M4.compose(P3.set(x, y, z), AQ, S3.set(1, 1, 1));
+    A.mesh.setMatrixAt(i, M4);
+  }
+  A.mesh.instanceMatrix.needsUpdate = true;
+}
+function emitFx(simDt, dt) {
+  const D = V.fx.dust, F = V.fx.fire, t = performance.now() / 1000;
+  if (simDt > 0) for (const vis of V.vis) {
+    const ru = vis.ru;
+    if (ru.state === 'dead' || ru.state === 'gone') continue;
+    // 行軍揚塵：騎兵最多
+    if (ru.moving) {
+      const rate = (ru.type === 'cav' ? 26 : 7) * simDt * (COARSE ? 0.5 : 1);
+      for (let k = 0; k < rate + Math.random() - 0.5; k++) {
+        const s = vis.sold[Math.floor(Math.random() * vis.sold.length)];
+        if (s.dead) continue;
+        D.emit(s.x + (Math.random() - 0.5), V.H.at(s.x, s.z) + 0.2, s.z + (Math.random() - 0.5), (Math.random() - 0.5) * 0.6, 0.5 + Math.random() * 0.5, (Math.random() - 0.5) * 0.6, 1.6 + Math.random() * 1.4, ru.type === 'cav' ? 1.6 : 1.0, 1.4, Math.random() < 0.5 ? DUST : DUST2, ru.type === 'cav' ? 0.42 : 0.3);
+      }
+    }
+    // 交鋒處塵煙翻滾
+    if (ru.engaged.length && ru.state !== 'rout') {
+      const fx = Math.cos(ru.face), fz = Math.sin(ru.face);
+      for (let k = 0; k < (COARSE ? 2 : 4) * simDt * 10 * 0.6; k++) {
+        const lt = (Math.random() - 0.5) * ru.width, x = ru.x + fx * ru.depth / 2 - fz * lt, z = ru.z + fz * ru.depth / 2 + fx * lt;
+        D.emit(x, V.H.at(x, z) + 0.3, z, (Math.random() - 0.5) * 1.2, 0.7 + Math.random(), (Math.random() - 0.5) * 1.2, 2 + Math.random() * 1.5, 1.4, 1.8, Math.random() < 0.5 ? DUST : DUST2, 0.32);
+      }
+    }
+  }
+  // 火計：火舌、火星、黑煙
+  const fires = V.rb.fires;
+  fires.forEach((f, i) => {
+    const rate = (COARSE ? 14 : 30) * Math.max(simDt, dt * 0.2) * 10 * 0.3;
+    for (let k = 0; k < rate; k++) {
+      const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * f.r, x = f.x + Math.cos(a) * r, z = f.z + Math.sin(a) * r, y = V.H.at(x, z);
+      F.emit(x, y + 0.3, z, (Math.random() - 0.5) * 0.5, 2 + Math.random() * 2.5, (Math.random() - 0.5) * 0.5, 0.6 + Math.random() * 0.6, 1.6 + Math.random() * 1.2, -1.2, Math.random() < 0.6 ? FLAME : FLAME2, 0.75);
+      if (Math.random() < 0.35) D.emit(x, y + 2.5, z, 0.6, 2.2 + Math.random(), 0.2, 3.5 + Math.random() * 2, 2.2, 2.6, SMOKE, 0.38);
+    }
+    const L = V.fireLights[i];
+    if (L) { L.position.set(f.x, V.H.at(f.x, f.z) + 4, f.z); L.intensity = 60 + Math.sin(t * 17 + i) * 18 + Math.random() * 15; }
+    if (!f.scorched) { f.scorched = true; scorch(f); }
+  });
+  V.fireLights.forEach((L, i) => { if (i >= fires.length) L.intensity = 0; });
+}
+function scorch(f) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 4, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(20,14,10,.75)'); gr.addColorStop(1, 'rgba(20,14,10,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  const m = new THREE.Mesh(new THREE.CircleGeometry(f.r * 1.15, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+  m.position.set(f.x, V.H.at(f.x, f.z) + 0.15, f.z); V.three.scene.add(m);
+}
+function burst(x, z, n, col = DUST, size = 1.8, a = 0.5) {
+  for (let k = 0; k < n; k++) V.fx.dust.emit(x + (Math.random() - 0.5) * 4, V.H.at(x, z) + 0.4, z + (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, 1 + Math.random() * 2, (Math.random() - 0.5) * 4, 1.5 + Math.random(), size, 2.2, col, a);
+}
+
+function selRing(scene, col) {
+  const m = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.85, depthWrite: false }));
+  m.visible = false; m.renderOrder = 2; scene.add(m); return m;
+}
+function orderLine(scene) {
+  const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+  const l = new THREE.Line(g, new THREE.LineDashedMaterial({ color: '#9cc3ff', dashSize: 1.2, gapSize: 0.8, transparent: true, opacity: 0.8 }));
+  l.visible = false; scene.add(l); return l;
+}
+function rings() {
+  const ru = V.sel && RT.unitById(V.rb, V.sel);
+  const place = (m, u, pad) => { m.visible = true; m.position.set(u.x, V.H.at(u.x, u.z) + 0.25, u.z); const r = Math.hypot(u.width, u.depth) / 2 + pad; m.scale.set(r, 1, r); };
+  if (ru && RT.fighting(ru)) {
+    place(V.ring, ru, 1.2);
+    const o = ru.order, tgt = o.k === 'atk' ? RT.unitById(V.rb, o.id) : null;
+    if (tgt && RT.fighting(tgt)) place(V.tring, tgt, 1); else V.tring.visible = false;
+    const to = tgt ? tgt : o.k === 'move' ? o : null;
+    if (to) {
+      const p = V.line.geometry.attributes.position;
+      p.setXYZ(0, ru.x, V.H.at(ru.x, ru.z) + 0.5, ru.z); p.setXYZ(1, to.x, V.H.at(to.x, to.z) + 0.5, to.z); p.needsUpdate = true;
+      V.line.computeLineDistances(); V.line.visible = true;
+    } else V.line.visible = false;
+  } else { V.ring.visible = V.tring.visible = V.line.visible = false; }
+  if (V.marker.visible) { V.marker.userData.t += 0.016; const k = V.marker.userData.t; V.marker.scale.setScalar(1.5 + k * 6); V.marker.material.opacity = Math.max(0, 0.9 - k * 1.4); if (k > 0.65) V.marker.visible = false; }
+}
+
+// ---------- 鏡頭與操作 ----------
+function camApply(dt) {
+  const c = V.camS, T2 = V.focus || V.camT, k = Math.min(1, dt * (V.focus ? 2.4 : 2.0));
+  for (const key of ['tx', 'tz', 'pitch', 'dist']) c[key] += (T2[key] - c[key]) * k;
+  c.yaw += angD(c.yaw, T2.yaw) * k;
+  const cam = V.three.cam, ty = V.H.at(c.tx, c.tz);
+  const sh = V.shake > 0 ? (Math.random() - 0.5) * V.shake : 0;
+  cam.position.set(c.tx + Math.sin(c.yaw) * Math.cos(c.pitch) * c.dist + sh, ty + Math.sin(c.pitch) * c.dist + sh, c.tz + Math.cos(c.yaw) * Math.cos(c.pitch) * c.dist);
+  cam.lookAt(c.tx, ty + 1.5, c.tz);
+  V.shake = Math.max(0, V.shake - dt * 3);
+  const sun = V.three.sun; sun.target.position.set(c.tx * 0.5, 0, c.tz * 0.5); sun.position.set(c.tx * 0.5 - 60, 90, c.tz * 0.5 + 50);
+  V.fx.dust.mat.uniforms.uScale.value = V.fx.fire.mat.uniforms.uScale.value = V.three.renderer.domElement.height * 0.6;
+}
+const RAY = new THREE.Raycaster(), NDC = new THREE.Vector2(), PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), HIT = new THREE.Vector3();
+function groundAt(cx, cy) {
+  const r = V.three.renderer.domElement.getBoundingClientRect();
+  NDC.set((cx - r.left) / r.width * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+  RAY.setFromCamera(NDC, V.three.cam);
+  PLANE.constant = -V.H.at(V.camS.tx, V.camS.tz);
+  return RAY.ray.intersectPlane(PLANE, HIT) ? { x: HIT.x, z: HIT.z } : null;
+}
+function unitAtPoint(p) {
+  let best = null, bd = 1e9;
+  for (const ru of V.rb.units) {
+    if (ru.state === 'dead' || ru.state === 'gone') continue;
+    const dx = p.x - ru.x, dz = p.z - ru.z, fx = Math.cos(ru.face), fz = Math.sin(ru.face);
+    const fw = Math.abs(dx * fx + dz * fz), lt = Math.abs(-dx * fz + dz * fx);
+    if (fw <= ru.depth / 2 + 2.5 && lt <= ru.width / 2 + 2.5) { const d = Math.hypot(dx, dz); if (d < bd) { bd = d; best = ru; } }
+  }
+  return best;
+}
+function input(cv) {
+  const P = new Map();
+  let drag = null, pinch = null;
+  cv.addEventListener('pointerdown', e => {
+    cv.setPointerCapture(e.pointerId);
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, b: e.button });
+    if (P.size === 1) drag = { moved: false, g: groundAt(e.clientX, e.clientY), rot: e.button === 2 };
+    if (P.size === 2) { const [a, b] = [...P.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), ang: Math.atan2(b.y - a.y, b.x - a.x), dist: V.camT.dist, yaw: V.camT.yaw }; drag = null; }
+  });
+  cv.addEventListener('pointermove', e => {
+    const p = P.get(e.pointerId); if (!p) return;
+    p.x = e.clientX; p.y = e.clientY;
+    if (pinch && P.size >= 2) {
+      const [a, b] = [...P.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y), ang = Math.atan2(b.y - a.y, b.x - a.x);
+      V.camT.dist = clampN(pinch.dist * pinch.d / Math.max(20, d), 22, 170);
+      V.camT.yaw = pinch.yaw - (ang - pinch.ang);
+      V.focus = null;
+      return;
+    }
+    if (!drag) return;
+    if (Math.hypot(p.x - p.x0, p.y - p.y0) > 8) drag.moved = true;
+    if (!drag.moved) return;
+    V.focus = null;
+    if (drag.rot) { V.camT.yaw -= e.movementX * 0.006; V.camT.pitch = clampN(V.camT.pitch + e.movementY * 0.004, 0.22, 1.25); V.camS.yaw = V.camT.yaw; V.camS.pitch = V.camT.pitch; return; }
+    const g = groundAt(e.clientX, e.clientY);
+    if (g && drag.g) {
+      V.camT.tx = clampN(V.camT.tx - (g.x - drag.g.x), -RT.HALF_X - 10, RT.HALF_X + 10); V.camT.tz = clampN(V.camT.tz - (g.z - drag.g.z), -RT.HALF_Z - 10, RT.HALF_Z + 10);
+      V.camS.tx = V.camT.tx; V.camS.tz = V.camT.tz;
+      camApply(0);
+    }
+  });
+  const up = e => {
+    const p = P.get(e.pointerId);
+    P.delete(e.pointerId);
+    if (P.size < 2) pinch = null;
+    if (p && drag && !drag.moved && P.size === 0 && e.type === 'pointerup') tap(e.clientX, e.clientY, p.b === 2);
+    if (P.size === 0) drag = null;
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('wheel', e => { e.preventDefault(); V.focus = null; V.camT.dist = clampN(V.camT.dist * (1 + Math.sign(e.deltaY) * 0.12), 22, 170); }, { passive: false });
+  V.key = e => {
+    if (!V || !$('screen-rt').classList.contains('active')) return;
+    if (e.key === ' ') { e.preventDefault(); togglePause(); }
+    else if (e.key >= '1' && e.key <= '3') setSpeed(+e.key);
+    else if (e.key === 'Escape') { V.mode = null; V.sel = null; drawCmd(); }
+  };
+  addEventListener('keydown', V.key);
+}
+function tap(cx, cy, right) {
+  if (V.ended) return;
+  const p = groundAt(cx, cy);
+  if (!p) return;
+  const hit = unitAtPoint(p), me = V.sel && RT.unitById(V.rb, V.sel);
+  if (V.mode && me) {
+    const mode = V.mode; V.mode = null;
+    if (mode === 'confuse') { if (hit && hit.side !== V.mySide) castTac(me, 'confuse', { id: hit.id, x: hit.x, z: hit.z }); else hint('混亂要點選敵隊'); }
+    else if (mode === 'fire') castTac(me, 'fire', hit && hit.side !== V.mySide ? { x: hit.x, z: hit.z } : p);
+    drawCmd(); return;
+  }
+  if (hit && hit.side === V.mySide && RT.fighting(hit) && !right) { select(hit.id); return; }
+  if (me && RT.fighting(me)) {
+    if (hit && hit.side !== V.mySide) { RT.order(V.rb, me.id, { k: 'atk', id: hit.id }); AU.sfx('drum'); flashMarker(hit.x, hit.z, '#ff6a4a'); }
+    else { RT.order(V.rb, me.id, { k: 'move', x: p.x, z: p.z }); AU.sfx('click'); flashMarker(p.x, p.z, '#cfe3ff'); }
+    drawCmd(); return;
+  }
+  if (hit && hit.side !== V.mySide) hint(`${hit.name}隊・${TYPE_NAME[hit.type]} ${Math.round(hit.troops)}・士氣 ${Math.round(hit.morale)}`);
+  select(null);
+}
+function flashMarker(x, z, col) { V.marker.material.color.set(col); V.marker.position.set(x, V.H.at(x, z) + 0.3, z); V.marker.visible = true; V.marker.userData.t = 0; }
+function castTac(me, kind, at) {
+  if (!RT.canTactic(V.rb, me, kind, at)) { hint(at ? '距離太遠' : '氣力不足'); return; }
+  const r = RT.useTactic(V.rb, me.id, kind, at);
+  if (!r) hint('無法施放');
+}
+function select(id) { V.sel = id; V.mode = null; drawCmd(); drawCards(); }
+function onResize() {
+  if (!V || !V.three) return;
+  const w = $('rt-wrap').clientWidth, h = $('rt-wrap').clientHeight;
+  if (!w || !h) return;
+  V.three.renderer.setSize(w, h, false);
+  V.three.cam.aspect = w / h; V.three.cam.updateProjectionMatrix();
+  // 直式手機：鏡頭拉遠一點才看得到兩軍
+  V.portrait = h > w;
+}
+
+// ---------- 介面 ----------
+function hud(plan) {
+  const b = V.rb.b;
+  $('rt-top').innerHTML = `<div class="rt-title">${E.esc(b.ambush ? `伏擊・${b.kind}` : `野戰・${b.kind}`)}・${E.esc(b.cityName)}</div>
+    <div class="rt-bal"><span class="rt-fa" id="rt-fa"></span><div class="rt-barw"><i id="rt-ba"></i><i id="rt-bd"></i></div><span class="rt-fd" id="rt-fd"></span></div>
+    <div class="rt-clock" id="rt-clock"></div>`;
+  $('rt-ctl').innerHTML = `<button class="btn rt-play red" data-a="play">▶ 開戰</button>
+    <span class="seg rt-spd">${SPEEDS.map(s => `<button class="btn small" data-a="spd" data-v="${s}">${s}×</button>`).join('')}</span>
+    <button class="btn small" data-a="rush" title="全軍向最近的敵隊進攻">全軍突擊</button>
+    <button class="btn small" data-a="auto" title="交給 AI 指揮我軍">委任</button>
+    <button class="btn small danger" data-a="flee">撤退</button>`;
+  $('rt-ctl').addEventListener('click', e => {
+    const el = e.target.closest('[data-a]'); if (!el || V.ended) return;
+    const a = el.dataset.a;
+    if (a === 'play') togglePause();
+    if (a === 'spd') setSpeed(+el.dataset.v);
+    if (a === 'rush') { for (const ru of RT.live(V.rb, V.mySide)) { const t = RT.live(V.rb, V.mySide === 'A' ? 'D' : 'A').sort((x, y) => Math.hypot(x.x - ru.x, x.z - ru.z) - Math.hypot(y.x - ru.x, y.z - ru.z))[0]; if (t) RT.order(V.rb, ru.id, { k: 'atk', id: t.id }); } AU.sfx('march'); if (V.paused) togglePause(); }
+    if (a === 'auto') { V.rb.auto[V.mySide] = !V.rb.auto[V.mySide]; el.classList.toggle('sel', V.rb.auto[V.mySide]); hint(V.rb.auto[V.mySide] ? '我軍交給 AI 指揮，再按一次收回' : '收回指揮權'); if (V.paused && V.rb.auto[V.mySide]) togglePause(); }
+    if (a === 'flee') E.choose('全軍撤退？', '<p>撤退即判定敗北，各隊依目前兵力退回。</p>', [{ label: '撤退', cls: 'danger' }], { closable: true }).then(k => { if (k === 0) RT.retreat(V.rb, V.mySide); });
+  });
+  $('rt-cmd').addEventListener('click', e => {
+    const el = e.target.closest('[data-a]'); if (!el || V.ended || el.disabled) return;
+    const me = V.sel && RT.unitById(V.rb, V.sel); if (!me) return;
+    const a = el.dataset.a;
+    if (a === 'sig') { RT.useSig(V.rb, me.id); }
+    else if (a === 'rouse') castTac(me, 'rouse');
+    else if (a === 'fire' || a === 'confuse') { V.mode = V.mode === a ? null : a; hint(V.mode ? (a === 'fire' ? '點選要放火的地點或敵隊' : '點選要擾亂的敵隊') : ''); }
+    else if (a === 'hold') { RT.order(V.rb, me.id, { k: 'hold' }); hint(`${me.name}隊原地固守`); }
+    else if (a === 'desel') select(null);
+    drawCmd();
+  });
+  $('rt-cards').addEventListener('click', e => {
+    const el = e.target.closest('[data-id]'); if (!el) return;
+    const id = +el.dataset.id, ru = RT.unitById(V.rb, id);
+    if (!ru || !RT.fighting(ru)) return;
+    if (V.sel === id) { V.camT.tx = ru.x; V.camT.tz = ru.z; V.focus = null; }
+    select(id);
+  });
+  // 頭像牌
+  const plq = $('rt-plq');
+  plq.innerHTML = V.rb.units.map(ru => {
+    const g = ru.genId ? E.R.gen(E.S, ru.genId) : null;
+    return `<div class="rtp ${ru.side === V.mySide ? 'me' : 'foe'}" id="rtp-${ru.id}" data-id="${ru.id}" style="--fc:${E.A.facColor(ru.side === 'A' ? b.atk : b.def)}">
+      ${g ? `<img src="${E.portraitSrc(g)}" alt="">` : ''}<div class="rtp-t"><b>${E.esc(ru.name)}</b><span class="rtp-s"></span></div><div class="rtp-bars"><i class="tb"></i><i class="mb"></i></div></div>`;
+  }).join('');
+  plq.addEventListener('click', e => {
+    const el = e.target.closest('.rtp'); if (!el || V.ended) return;
+    const ru = RT.unitById(V.rb, +el.dataset.id); if (!ru || !RT.fighting(ru)) return;
+    const me = V.sel && RT.unitById(V.rb, V.sel);
+    if (ru.side === V.mySide) { if (V.mode) { tap0(ru); return; } select(ru.id); }
+    else if (me && V.mode) tap0(ru);
+    else if (me) { RT.order(V.rb, me.id, { k: 'atk', id: ru.id }); AU.sfx('drum'); flashMarker(ru.x, ru.z, '#ff6a4a'); drawCmd(); }
+  });
+  V.plq = Object.fromEntries(V.rb.units.map(ru => [ru.id, $('rtp-' + ru.id)]));
+  drawCards(); drawCmd(); drawSpeed();
+  hint('佈陣：點選我軍部隊，再點地面移動、點敵隊進攻。準備好就按「開戰」');
+}
+function tap0(ru) { const me = RT.unitById(V.rb, V.sel); const mode = V.mode; V.mode = null; if (mode === 'confuse' && ru.side !== V.mySide) castTac(me, 'confuse', { id: ru.id, x: ru.x, z: ru.z }); else if (mode === 'fire') castTac(me, 'fire', { x: ru.x, z: ru.z }); drawCmd(); }
+function togglePause() {
+  if (V.ended) return;
+  V.paused = !V.paused;
+  if (!V.started && !V.paused) { V.started = true; AU.sfx('march'); banner('進軍！'); }
+  const el = document.querySelector('#rt-ctl .rt-play');
+  if (el) { el.textContent = V.paused ? '▶ 繼續' : '⏸ 暫停'; el.classList.toggle('red', V.paused); }
+  $('screen-rt').classList.toggle('paused', V.paused);
+}
+function setSpeed(s) { V.speed = s; drawSpeed(); }
+function drawSpeed() { document.querySelectorAll('#rt-ctl [data-a="spd"]').forEach(b => b.classList.toggle('sel', +b.dataset.v === V.speed)); }
+function stateTag(ru) {
+  if (ru.state === 'dead') return '<em class="x">覆沒</em>';
+  if (ru.state === 'gone') return '<em class="x">退走</em>';
+  if (ru.state === 'rout') return '<em class="r">潰逃</em>';
+  if (ru.conf > 0) return '<em class="c">混亂</em>';
+  if (ru.sigT > 0) return '<em class="s">必殺</em>';
+  if (ru.engaged.length) return '<em class="f">交戰</em>';
+  if (ru.moving) return '<em>行軍</em>';
+  return '';
+}
+function drawCards() {
+  const mine = V.rb.units.filter(x => x.side === V.mySide);
+  $('rt-cards').innerHTML = mine.map(ru => {
+    const g = ru.genId ? E.R.gen(E.S, ru.genId) : null;
+    return `<button class="rtc ${V.sel === ru.id ? 'on' : ''} ${RT.fighting(ru) ? '' : 'out'}" data-id="${ru.id}">
+      ${g ? `<img src="${E.portraitSrc(g)}" alt="">` : '<span class="ph"></span>'}
+      <span class="rtc-t"><b>${E.esc(ru.name)}</b><small>${TYPE_NAME[ru.type]}${ru.u.elite ? '・精' : ''}</small></span>
+      <span class="rtc-n" data-n="${ru.id}"></span>
+      <span class="rtc-bars"><i class="tb" data-tb="${ru.id}"></i><i class="mb" data-mb="${ru.id}"></i></span>
+      ${RT.canSig(V.rb, ru) ? '<span class="rtc-sig">必</span>' : ''}</button>`;
+  }).join('');
+  V.cardsKey = cardsKey();
+}
+const cardsKey = () => V.rb.units.filter(x => x.side === V.mySide).map(ru => `${ru.state}${V.sel === ru.id ? 1 : 0}${RT.canSig(V.rb, ru) ? 1 : 0}`).join('|');
+function drawCmd() {
+  const me = V.sel && RT.unitById(V.rb, V.sel), el = $('rt-cmd');
+  if (!me || !RT.fighting(me)) { el.innerHTML = ''; el.classList.remove('on'); V.cmdKey = ''; return; }
+  const sigBtn = me.sig ? (me.sig.k === 'atk'
+    ? `<button class="btn small ${RT.canSig(V.rb, me) ? 'gold glow' : ''}" data-a="sig" ${RT.canSig(V.rb, me) ? '' : 'disabled'} title="${E.esc(me.sig.line)}">必殺・${E.esc(me.sig.n)}${me.sigUsed ? '（已用）' : RT.canSig(V.rb, me) ? '' : '（接敵後）'}</button>`
+    : `<span class="rt-note">謀略必殺「${E.esc(me.sig.n)}」：${me.sigUsed ? '已發動' : '第一次火計或混亂成功率 +20'}</span>`) : '';
+  const tb = k => { const t = RT.RT_TACTICS[k]; const ok = me.energy >= t.cost && me.conf <= 0; return `<button class="btn small ${V.mode === k ? 'sel' : ''}" data-a="${k}" ${ok ? '' : 'disabled'} title="${t.desc}">${t.name} ${t.cost}</button>`; };
+  el.innerHTML = `<div class="rt-cmdh"><b>${E.esc(me.name)}隊</b><span>${TYPE_NAME[me.type]}・兵 ${Math.round(me.troops)}・士氣 ${Math.round(me.morale)}・氣力 ${Math.floor(me.energy)}</span><button class="btn small close-x" data-a="desel">✕</button></div>
+    <div class="rt-cmdb">${sigBtn}${tb('fire')}${tb('confuse')}${tb('rouse')}<button class="btn small ${me.hold ? 'sel' : ''}" data-a="hold" title="停下結陣，受到的傷害 -15%">固守</button></div>`;
+  el.classList.add('on');
+  V.cmdKey = cmdKey();
+}
+const cmdKey = () => { const me = V.sel && RT.unitById(V.rb, V.sel); return me ? `${me.id}|${Math.round(me.troops / 50)}|${Math.round(me.morale)}|${Math.floor(me.energy)}|${RT.canSig(V.rb, me)}|${me.sigUsed}|${me.hold}|${V.mode}|${me.state}|${me.conf > 0}` : ''; };
+let hintT = 0;
+function hint(text) {
+  let h = $('rt-hint');
+  if (!h) { h = document.createElement('div'); h.id = 'rt-hint'; $('rt-ov').appendChild(h); }
+  h.textContent = text; h.classList.toggle('on', !!text);
+  clearTimeout(hintT); if (text) hintT = setTimeout(() => h.classList.remove('on'), 4200);
+}
+function banner(text, cls = '') {
+  const d = document.createElement('div'); d.className = 'rt-banner ' + cls; d.textContent = text;
+  $('rt-ov').appendChild(d); setTimeout(() => d.remove(), 1800);
+}
+function cutin(ru, title, sub) {
+  const g = ru.genId ? E.R.gen(E.S, ru.genId) : null;
+  const d = document.createElement('div');
+  d.className = `cutin k-sig${ru.side !== V.mySide ? ' right' : ''}${innerWidth < 560 ? ' narrow' : ''}`;
+  d.style.setProperty('--fc', E.A.facColor(ru.side === 'A' ? V.rb.b.atk : V.rb.b.def)); d.style.setProperty('--ms', '1500ms');
+  d.innerHTML = `<div class="ci-band"></div>${g ? `<img class="ci-face" src="${E.portraitSrc(g)}" alt="">` : ''}<div class="ci-text"><b>${E.esc(title)}</b>${sub ? `<span>${E.esc(sub)}</span>` : ''}<small>${E.esc(ru.name)}</small></div>`;
+  $('rt-ov').appendChild(d); setTimeout(() => d.remove(), 1500);
+}
+function floatNum(ru, n, cls) {
+  const el = V.plq[ru.id]; if (!el || el.style.display === 'none') return;
+  const d = document.createElement('div'); d.className = 'rt-num ' + cls; d.textContent = n;
+  d.style.left = el.style.left; d.style.top = el.style.top;
+  $('rt-plq').appendChild(d); setTimeout(() => d.remove(), 1100);
+}
+const PV = new THREE.Vector3();
+function hudFrame(t) {
+  const rb = V.rb, cam = V.three.cam, w = $('rt-wrap').clientWidth, h = $('rt-wrap').clientHeight;
+  for (const ru of rb.units) {
+    const el = V.plq[ru.id];
+    if (!el) continue;
+    if (ru.state === 'dead' || ru.state === 'gone') { el.style.display = 'none'; continue; }
+    PV.set(ru.x, V.H.at(ru.x, ru.z) + 6.5, ru.z).project(cam);
+    if (PV.z > 1 || Math.abs(PV.x) > 1.1 || Math.abs(PV.y) > 1.1) { el.style.display = 'none'; continue; }
+    el.style.display = '';
+    el.style.left = `${(PV.x * 0.5 + 0.5) * w}px`; el.style.top = `${(-PV.y * 0.5 + 0.5) * h}px`;
+    const k = `${Math.round(ru.troops / ru.max * 50)}|${Math.round(ru.morale / 2)}|${ru.state}|${ru.conf > 0}|${ru.sigT > 0}|${ru.engaged.length > 0}|${ru.moving}|${V.sel === ru.id}`;
+    if (el._k !== k) {
+      el._k = k;
+      el.querySelector('.tb').style.width = `${ru.troops / ru.max * 100}%`;
+      const mb = el.querySelector('.mb'); mb.style.width = `${ru.morale}%`; mb.classList.toggle('low', ru.morale < 30);
+      el.querySelector('.rtp-s').innerHTML = `${Math.round(ru.troops)}${stateTag(ru)}`;
+      el.classList.toggle('sel', V.sel === ru.id); el.classList.toggle('rout', ru.state === 'rout');
+    }
+  }
+  const tot = RT.totals(rb), a = tot.A, d = tot.D, my = V.mySide === 'A' ? a : d, en = V.mySide === 'A' ? d : a;
+  $('rt-fa').textContent = `我軍 ${E.fmt(Math.round(my))}`; $('rt-fd').textContent = `${E.fmt(Math.round(en))} 敵軍`;
+  $('rt-ba').style.width = `${my / Math.max(1, my + en) * 100}%`; $('rt-bd').style.width = `${en / Math.max(1, my + en) * 100}%`;
+  const left = Math.max(0, RT.LIMIT - rb.t);
+  $('rt-clock').textContent = `${V.paused ? '⏸ ' : ''}${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+  // 卡片數字
+  for (const ru of rb.units) {
+    if (ru.side !== V.mySide) continue;
+    const n = document.querySelector(`[data-n="${ru.id}"]`); if (n) n.innerHTML = `${Math.round(ru.troops)}${stateTag(ru)}`;
+    const tb = document.querySelector(`[data-tb="${ru.id}"]`); if (tb) tb.style.width = `${ru.troops / ru.max * 100}%`;
+    const mb = document.querySelector(`[data-mb="${ru.id}"]`); if (mb) { mb.style.width = `${ru.morale}%`; mb.classList.toggle('low', ru.morale < 30); }
+  }
+  if (cardsKey() !== V.cardsKey) drawCards();
+  if (cmdKey() !== V.cmdKey) drawCmd();
+  // 戰況紀錄
+  const log = rb.log;
+  if (log.length > V.lastLog) {
+    const box = $('rt-log');
+    for (let i = V.lastLog; i < log.length; i++) { const d2 = document.createElement('div'); d2.className = 'rtl ' + (log[i].kind || ''); d2.textContent = log[i].text; box.appendChild(d2); setTimeout(() => d2.classList.add('old'), 5000); }
+    while (box.children.length > 5) box.firstChild.remove();
+    V.lastLog = log.length;
+  }
+}
+
+// ---------- 事件 ----------
+function events() {
+  const rb = V.rb;
+  while (rb.ev.length) {
+    const ev = rb.ev.shift();
+    const ru = ev.id != null ? RT.unitById(rb, ev.id) : null;
+    if (ev.k === 'volley') volley(ev);
+    else if (ev.k === 'charge') {
+      AU.sfx('clash'); AU.sfx('thud');
+      const e = RT.unitById(rb, ev.tid); if (e) burst((ru.x + e.x) / 2, (ru.z + e.z) / 2, COARSE ? 14 : 30, DUST, 2.2, 0.5);
+      if (ru.side === V.mySide || (e && e.side === V.mySide)) V.shake = 0.6;
+      if (!ev.braced && ev.asp >= 1) banner(ev.asp === 2 ? '背後突襲！' : '側翼衝鋒！', ru.side === V.mySide ? 'good' : 'bad');
+    }
+    else if (ev.k === 'sig') {
+      cutin(ru, ev.name, ev.line);
+      AU.sfx('gate');
+      V.slow = 0.2; V.slowT = 1.5;
+      if (!V.rb.auto[V.mySide] || ru.side === V.mySide) V.focus = { tx: ru.x, tz: ru.z, yaw: V.camT.yaw, pitch: 0.36, dist: 34 };
+      V.focusT = 2.2;
+      burst(ru.x, ru.z, COARSE ? 20 : 40, GLOW, 1.4, 0.35);
+    }
+    else if (ev.k === 'rout') { AU.sfx('thud'); if (ru.side === V.mySide) hint(`${ru.name}隊潰逃了！派附近的部隊鼓舞可以收攏`); }
+    else if (ev.k === 'dead') AU.sfx('thud');
+    else if (ev.k === 'rally') { AU.sfx('buff'); burst(ru.x, ru.z, 16, GLOW, 1.2, 0.3); }
+    else if (ev.k === 'tac') {
+      if (!ev.ok) { AU.sfx('page'); banner('計策失敗', 'dim'); }
+      else if (ev.tac === 'fire') { AU.sfx('fire'); banner('火計！', 'fire'); }
+      else if (ev.tac === 'confuse') { AU.sfx('page'); banner('混亂！', 'good'); }
+      else if (ev.tac === 'rouse') { AU.sfx('buff'); burst(ru.x, ru.z, COARSE ? 16 : 30, GLOW, 1.3, 0.35); }
+    }
+    else if (ev.k === 'over') over(ev);
+  }
+}
+
+// ---------- 主迴圈 ----------
+let lastT = 0;
+function frame(now) {
+  if (!V) return;
+  const dt = Math.min(0.05, lastT ? (now - lastT) / 1000 : 0.016); lastT = now;
+  if (V.slowT > 0) { V.slowT -= dt; if (V.slowT <= 0) V.slow = 1; }
+  if (V.focusT > 0) { V.focusT -= dt; if (V.focusT <= 0) V.focus = null; }
+  let simDt = 0;
+  if (!V.paused && !V.rb.over) {
+    V.acc += dt * V.speed * V.slow;
+    while (V.acc >= RT.STEP) { RT.step(V.rb); V.acc -= RT.STEP; simDt += RT.STEP; if (V.rb.over) break; }
+  } else if (V.ended && V.rb.over) simDt = dt * 0.4;
+  events();
+  const t = now / 1000;
+  // 畫面的時間跟著模擬走（暫停時士卒也停住，只剩旗幟與煙）
+  const visDt = V.paused ? 0 : Math.min(0.2, simDt || (V.rb.over ? dt * 0.4 : 0));
+  animSoldiers(dt, visDt, V.rb.t + (V.paused ? 0 : 0));
+  emitFx(visDt, dt);
+  V.fx.dust.update(V.paused ? dt * 0.15 : Math.max(dt * 0.25, visDt)); V.fx.fire.update(V.paused ? dt * 0.15 : Math.max(dt * 0.25, visDt));
+  animArrows(visDt);
+  // 交戰的鏗鏘聲
+  V.clashT -= dt;
+  if (V.clashT <= 0 && !V.paused && V.rb.units.some(x => x.engaged.length && RT.fighting(x))) { AU.sfx('clash'); V.clashT = 0.35 + Math.random() * 0.4; }
+  // 傷亡數字（每秒一次）
+  V.numT -= visDt;
+  if (V.numT <= 0) { V.numT = 1; for (const vis of V.vis) { const ru = vis.ru, lost = vis.lastTroops - ru.troops; vis.lastTroops = ru.troops; if (lost >= 40 && ru.state !== 'dead') floatNum(ru, `-${Math.round(lost)}`, ru.side === V.mySide ? 'me' : 'foe'); } }
+  rings();
+  camApply(dt);
+  V.three.renderer.render(V.three.scene, V.three.cam);
+  hudFrame(t);
+  if (V) V.raf = requestAnimationFrame(frame);
+}
+
+// ---------- 結束 ----------
+function over(ev) {
+  if (V.ended) return;
+  V.ended = true; V.sel = null; V.mode = null; drawCmd();
+  const won = !ev.draw && ev.winner === V.mySide;
+  V.slow = 0.3; V.slowT = 99;
+  banner(ev.draw ? '勝負未分' : won ? '大捷！' : '敗北……', ev.draw ? 'dim' : won ? 'good big' : 'bad big');
+  AU.sfx(ev.draw ? 'thud' : won ? 'win' : 'lose');
+  setTimeout(finish, 2200);
+}
+function finish() {
+  const rb = V.rb, b = rb.b;
+  const res = RT.settle(rb);
+  const t = RT.totals(rb);
+  const myStart = V.mySide === 'A' ? b.startA : b.startD, enStart = V.mySide === 'A' ? b.startD : b.startA;
+  const myNow = V.mySide === 'A' ? t.A : t.D, enNow = V.mySide === 'A' ? t.D : t.A;
+  const won = !rb.draw && rb.winner === V.mySide;
+  if (won && !V.opts.demo && E.AC && myStart < enStart * 0.5) E.AC.bump(E.S, 'upset');
+  // capturedA：攻方被俘的武將
+  const lostG = V.mySide === 'A' ? res.capturedA : res.capturedD, cap = V.mySide === 'A' ? res.capturedD : res.capturedA;
+  const nm = ids => ids.map(id => E.esc(E.R.gen(E.S, id).name)).join('、');
+  E.choose(rb.draw ? '勝負未分' : won ? '大捷！' : '敗北……', `<p>${E.esc([...rb.log].reverse().find(l => /大獲全勝|擊退|收兵|撤退/.test(l.text))?.text || '')}</p>
+    <table class="dtable"><tr><th></th><th>出戰</th><th>剩餘</th></tr>
+    <tr><td>我軍</td><td>${E.fmt(myStart)}</td><td>${E.fmt(Math.round(myNow))}</td></tr><tr><td>敵軍</td><td>${E.fmt(enStart)}</td><td>${E.fmt(Math.round(enNow))}</td></tr></table>
+    ${cap.length ? `<p>俘虜敵將：${nm(cap)}</p>` : ''}${lostG.length ? `<p>我方被俘：${nm(lostG)}</p>` : ''}
+    <p class="muted">歷時 ${Math.round(rb.t)} 秒${V.opts.demo ? '・試玩戰不影響本局' : ''}</p>`,
+  [{ label: '確定', cls: 'red' }]).then(() => {
+    const done = V.resolve;
+    dispose();
+    done(res);
+  });
+}
+function dispose() {
+  cancelAnimationFrame(V.raf);
+  removeEventListener('keydown', V.key);
+  if (V.ro) V.ro.disconnect();
+  const { renderer, scene } = V.three;
+  scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) { if (m.map) m.map.dispose(); m.dispose(); } } });
+  if (scene.background && scene.background.dispose) scene.background.dispose();
+  renderer.dispose();
+  $('screen-rt').innerHTML = '';
+  $('screen-rt').classList.remove('paused');
+  V = null; lastT = 0;
+}
+
+// 測試用（網址加 ?debug）
+// advance(秒)：不靠畫面更新直接推進模擬與動畫（無 GPU 的測試機也能截到戰鬥中段）
+function advance(sec) {
+  const n = Math.round(sec / RT.STEP);
+  for (let i = 0; i < n && !V.rb.over; i++) { RT.step(V.rb); events(); animSoldiers(RT.STEP, RT.STEP, V.rb.t); emitFx(RT.STEP, RT.STEP); V.fx.dust.update(RT.STEP); V.fx.fire.update(RT.STEP); animArrows(RT.STEP); }
+}
+if (typeof location !== 'undefined' && location.search.includes('debug')) window.__rt = { get V() { return V; }, RT, advance, cam: o => Object.assign(V.camT, o) && Object.assign(V.camS, o) };
