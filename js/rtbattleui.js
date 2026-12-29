@@ -8,6 +8,7 @@ import * as RT from './rtbattle.js';
 import * as AU from './audio.js';
 
 const $ = id => document.getElementById(id);
+const T_KIND = { P: '平原', H: '丘陵', F: '林地', M: '山地', G: '山道', S: '沼澤', R: '渡口' };
 const TYPE_NAME = { spear: '步兵', cav: '騎兵', bow: '弓弩', siege: '衝車' };
 const COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 const BUDGET = COARSE ? 420 : 900;       // 全場士卒立繪上限
@@ -18,15 +19,13 @@ const hash = (a, b = 0, c = 0) => { let h = (a * 374761393 + b * 668265263 + c *
 // ---------- 立繪 ----------
 // 所有兵的立繪拼進一張圖集；背景與地面各自一張
 const FRAMES = Object.keys(RT_ART).filter(k => RT_ART[k].h);
+// 戰場地形 → 遠景與地面
+const SCENE = { 平原: ['plain', 'dirt'], 丘陵: ['hill', 'grass'], 林地: ['hill', 'grass'], 山地: ['pass', 'dirt'], 山道: ['pass', 'dirt'], 沼澤: ['river', 'grass'], 渡口: ['river', 'grass'] };
 let ART = null;
 const loadImg = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error('載入失敗 ' + src)); im.src = src; });
 function loadArt() {
   if (ART) return ART;
-  ART = Promise.all([
-    Promise.all(FRAMES.map(n => loadImg(`img/rt/${n}.webp`))),
-    loadImg('img/rt/rt-bg-plain.webp'),
-    loadImg('img/rt/rt-ground-dirt.webp'),
-  ]).then(([ims, bg, gnd]) => {
+  ART = Promise.all(FRAMES.map(n => loadImg(`img/rt/${n}.webp`))).then(ims => {
     // 架子式排列：由高到矮一排排放
     const W = 2048, pad = 4, order = ims.map((im, i) => i).sort((a, b) => ims[b].height - ims[a].height);
     let x = pad, y = pad, rowH = 0; const at = [];
@@ -41,9 +40,15 @@ function loadArt() {
       g.drawImage(im, ax, ay);
       uv[FRAMES[i]] = Array.from({ length: n }, (_, j) => [(ax + j * fw) / W, 1 - (ay + im.height) / H, fw / W, im.height / H]);
     });
-    return { atlas: c, uv, bg, gnd };
+    return { atlas: c, uv };
   });
   return ART;
+}
+// 這一仗的遠景與地面（依地形挑，每場重新載入）
+async function loadScene(kind) {
+  const [bgN, gN] = SCENE[kind] || SCENE.平原;
+  const [bg, gnd] = await Promise.all([loadImg(`img/rt/rt-bg-${bgN}.webp`), loadImg(`img/rt/rt-ground-${gN}.webp`)]);
+  return { bg, gnd };
 }
 function makeTex(src, o = {}) {
   const t = src instanceof HTMLCanvasElement ? new THREE.CanvasTexture(src) : new THREE.Texture(src);
@@ -60,7 +65,10 @@ export async function runRT(env, plan, mySide, opts = {}) {
   loading = true;
   E = env;
   let models;
-  try { models = await loadArt(); } catch (e) { ART = null; throw e; } finally { loading = false; }
+  try {
+    const [art, sc] = await Promise.all([loadArt(), loadScene(T_KIND[plan.terrain] || '平原')]);
+    models = { ...art, ...sc };
+  } catch (e) { ART = null; throw e; } finally { loading = false; }
   return new Promise((resolve, reject) => {
     try { start(models, plan, mySide, opts, resolve); } catch (e) { abort(); reject(e); }
   });
@@ -110,8 +118,8 @@ function build(models, plan) {
   V.H = heightField(V.rb.b);
   scene.add(ground(V.rb.b, models.gnd));
   V.bgMesh = backdrop(models.bg); scene.add(V.bgMesh);
-  const tr = trees(V.rb.b); if (tr) scene.add(tr);
   const rv = rivers(V.rb.b); if (rv) scene.add(rv);
+  V.yaw0 = V.rb.units.filter(u => u.side === V.mySide).reduce((a, u) => a + u.x, 0) <= 0 ? 0 : Math.PI;
   soldiers(models);
   V.fx = { dust: new Particles(scene, COARSE ? 700 : 1400, false), fire: new Particles(scene, 500, true), arrows: arrows(scene), scorch: [] };
   V.ring = selRing(scene, '#7fb4ff'); V.tring = selRing(scene, '#ff6a4a');
@@ -204,27 +212,19 @@ function ground(b, gndIm) {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, map: tex });
   return new THREE.Mesh(geo, m);
 }
-// 林地：松樹（三層錐）
-function trees(b) {
-  const pts = [];
+// 林地與遠處零星的樹：也是立繪（松、闊葉），不會動
+function treeSprites(b) {
+  const out = [], add = (x, z, k, i) => out.push({ kind: 'tree', pose: hash(i, 91) < 0.55 ? 0 : 1, x, z, yaw: 0, sc: k, y: 0, rot: 0, fi: 0, dead: false, still: true, flip: hash(i, 92) < 0.5 });
+  let i = 0;
   for (const t of b.tiles) {
     if (t.t !== 'forest') continue;
     const p = RT.hexXZ(t.q, t.r);
-    for (let i = 0; i < 5; i++) pts.push([p.x + (hash(t.q, t.r, i) - 0.5) * 7, p.z + (hash(t.r, t.q, i + 40) - 0.5) * 6, 0.8 + hash(i, t.q, t.r) * 0.5]);
+    for (let j = 0; j < 3; j++) add(p.x + (hash(t.q, t.r, j) - 0.5) * 7, p.z + (hash(t.r, t.q, j + 40) - 0.5) * 6, 0.55 + hash(j, t.q, t.r) * 0.3, i++);
   }
-  if (!pts.length) return null;
-  const parts = [];
-  const paint = (geo, hex) => { const c = new THREE.Color(hex), a = new Float32Array(geo.attributes.position.count * 3); for (let i = 0; i < a.length; i += 3) { a[i] = c.r; a[i + 1] = c.g; a[i + 2] = c.b; } geo.setAttribute('color', new THREE.BufferAttribute(a, 3)); return geo.toNonIndexed ? (geo.index ? geo.toNonIndexed() : geo) : geo; };
-  parts.push(paint(new THREE.CylinderGeometry(0.14, 0.2, 1.6, 5).translate(0, 0.8, 0), '#4a3626'));
-  parts.push(paint(new THREE.ConeGeometry(1.5, 2.0, 7).translate(0, 2.1, 0), '#34502e'));
-  parts.push(paint(new THREE.ConeGeometry(1.15, 1.7, 7).translate(0, 3.0, 0), '#3d5c33'));
-  parts.push(paint(new THREE.ConeGeometry(0.75, 1.4, 7).translate(0, 3.8, 0), '#48693a'));
-  for (const p of parts) for (const k of Object.keys(p.attributes)) if (!['position', 'normal', 'color'].includes(k)) p.deleteAttribute(k);
-  const geo = mergeGeometries(parts);
-  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), pts.length);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-  pts.forEach(([x, z, k], i) => { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(i, 80) * 6); m.compose(p.set(x, V.H.at(x, z) - 0.2, z), q, s.set(k * 0.85, k * (0.7 + hash(i, 81) * 0.3), k * 0.85)); mesh.setMatrixAt(i, m); });
-  return mesh;
+  // 戰場遠側（背對鏡頭那一邊）的樹叢，增加景深
+  const far = V.yaw0 === 0 ? -1 : 1;
+  for (let j = 0; j < 46; j++) add((hash(j, 71) - 0.5) * 260, far * (50 + hash(j, 73) * 70), 0.6 + hash(j, 74) * 0.5, i++);
+  return out;
 }
 function rivers(b) {
   const geos = [];
@@ -264,12 +264,14 @@ const SPRITE_FS = `
     gl_FragColor = vec4(mix(c, uFogColor, vFog), 1.0);
     #include <colorspace_fragment>
   }`;
+// 腳下淡影帶一點陣營色，遠看分得出敵我
 const SHADOW_VS = `
-  attribute vec3 iPos; attribute vec2 iSize; varying vec2 vP;
-  void main(){ vP = position.xy * 2.0; vec3 wp = iPos + vec3(position.x * iSize.x, 0.06, -position.y * iSize.y); gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0); }`;
-const SHADOW_FS = `varying vec2 vP; void main(){ float d = dot(vP, vP); if (d > 1.0) discard; gl_FragColor = vec4(0.16, 0.12, 0.08, (1.0 - d) * 0.42); }`;
+  attribute vec3 iPos; attribute vec2 iSize; attribute vec4 iTint; varying vec2 vP; varying vec4 vT;
+  void main(){ vP = position.xy * 2.0; vT = iTint; vec3 wp = iPos + vec3(position.x * iSize.x, 0.06, -position.y * iSize.y); gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0); }`;
+const SHADOW_FS = `varying vec2 vP; varying vec4 vT; void main(){ float d = dot(vP, vP); if (d > 1.0) discard; float e = 1.0 - d; gl_FragColor = vec4(mix(vec3(0.16, 0.12, 0.08), vT.rgb, vT.a * smoothstep(0.0, 0.5, d)), e * (0.42 + vT.a * 0.25)); }`;
 // 立繪名稱：兵種＋動作
 const SPR = {
+  tree: ['rt-tree-pine', 'rt-tree-broad'],
   ji: ['rt-ji-walk', 'rt-ji-attack', 'rt-ji-down'], dao: ['rt-dao-walk', 'rt-dao-attack', 'rt-dao-down'], nu: ['rt-nu-walk', 'rt-nu-attack', 'rt-nu-down'],
   cav: ['rt-cav-run', 'rt-cav-attack', 'rt-cav-down'], gen: ['rt-gen-walk', 'rt-gen-attack', 'rt-gen-down'], siege: ['rt-siege-walk', 'rt-siege-walk', 'rt-ji-down'],
 };
@@ -295,6 +297,7 @@ function soldiers(art) {
     V.vis.push(vis);
     placeInit(vis);
   }
+  V.sprites.push(...treeSprites(rb.b));
   const N = V.sprites.length, scene = V.three.scene;
   const quad = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   const mk = (base, attrs) => { const g = new THREE.InstancedBufferGeometry(); g.index = base.index; g.setAttribute('position', base.attributes.position); g.setAttribute('uv', base.attributes.uv); for (const [k2, n2] of attrs) { const a = new THREE.InstancedBufferAttribute(new Float32Array(N * n2), n2); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k2, a); } g.instanceCount = N; return g; };
@@ -305,7 +308,9 @@ function soldiers(art) {
     uniforms: { uMap: { value: makeTex(art.atlas) }, uFogColor: { value: fog.color }, uFogNear: { value: fog.near }, uFogFar: { value: fog.far } },
   });
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; scene.add(mesh);
-  const sgeo = mk(new THREE.PlaneGeometry(1, 1), [['iPos', 3], ['iSize', 2]]);
+  const sgeo = mk(new THREE.PlaneGeometry(1, 1), [['iPos', 3], ['iSize', 2], ['iTint', 4]]);
+  const tint = { A: new THREE.Color(E.A.facColor(rb.b.atk)), D: new THREE.Color(E.A.facColor(rb.b.def)) };
+  V.sprites.forEach((s, i) => { const c = s.side && tint[s.side]; sgeo.attributes.iTint.setXYZW(i, c ? c.r : 0, c ? c.g : 0, c ? c.b : 0, c ? 0.75 : 0); });
   const smesh = new THREE.Mesh(sgeo, new THREE.ShaderMaterial({ vertexShader: SHADOW_VS, fragmentShader: SHADOW_FS, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
   smesh.frustumCulled = false; smesh.renderOrder = -1; scene.add(smesh);
   V.spr = { mesh, geo, sgeo, uv: art.uv };
@@ -451,18 +456,18 @@ function writeSprites(t) {
   V.sprites.forEach((s, i) => {
     const name = SPR[s.kind][s.dead ? 2 : s.pose], f = RT_ART[name], uu = uv[name], u = uu[(s.fi || 0) % uu.length];
     // 立繪預設朝右；面向與鏡頭右方相反就翻面
-    const face = Math.cos(s.yaw) * CR.x + Math.sin(s.yaw) * CR.z;
-    if (Math.abs(face) > 0.2 || s.flip == null) s.flip = face < 0;
+    if (!s.still) { const face = Math.cos(s.yaw) * CR.x + Math.sin(s.yaw) * CR.z; if (Math.abs(face) > 0.2 || s.flip == null) s.flip = face < 0; }
     const sc = s.sc;
     const y = V.H.at(s.x, s.z) + s.y;
     A.iPos.setXYZ(i, s.x, y, s.z);
     A.iSize.setXY(i, f.w * sc * (s.flip ? -1 : 1), f.h * sc);
     A.iUV.setXYZW(i, u[0], u[1], u[2], u[3]);
-    const dk = s.dead ? 0.62 + 0.38 * (1 - Math.min(1, Math.max(0, s.dieT))) : s.vis.ru.conf > 0 ? 0.85 : 1;
+    const dk = s.still ? 0.92 : s.dead ? 0.62 + 0.38 * (1 - Math.min(1, Math.max(0, s.dieT))) : s.vis.ru.conf > 0 ? 0.85 : 1;
     A.iCol.setXYZW(i, dk, dk, dk, 1);
     A.iRot.setX(i, s.flip ? -s.rot : s.rot);
     S2.iPos.setXYZ(i, s.x, V.H.at(s.x, s.z), s.z);
-    S2.iSize.setXY(i, f.w * sc * (s.dead ? 0.9 : 0.6), (s.kind === 'cav' || s.kind === 'gen' ? 1.1 : 0.6) * sc);
+    S2.iSize.setXY(i, f.w * sc * (s.dead ? 0.9 : s.still ? 0.7 : 0.75), (s.still ? 3 : s.kind === 'cav' || s.kind === 'gen' ? 1.3 : 0.9) * sc);
+    if (s.dead && !s.untinted && s.dieT >= 1) { s.untinted = true; S2.iTint.setW(i, 0); S2.iTint.needsUpdate = true; }
   });
   for (const a of [A.iPos, A.iSize, A.iUV, A.iCol, A.iRot, S2.iPos, S2.iSize]) a.needsUpdate = true;
 }

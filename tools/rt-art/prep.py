@@ -12,10 +12,10 @@ from PIL import Image, ImageChops, ImageStat
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(ROOT, 'img', 'rt')
 # 兵種、動作；h = 行進圖在戰場上的高度（世界單位），其他動作照同一比例尺換算
-KINDS = {'ji': 2.4, 'dao': 2.4, 'nu': 2.4, 'cav': 3.1, 'gen': 3.4, 'siege': 3.0}
+KINDS = {'ji': 2.4, 'dao': 2.4, 'nu': 2.4, 'cav': 3.1, 'gen': 3.4, 'siege': 3.0, 'tree': 9.0}
 POSES = {'ji': ['walk', 'attack', 'down'], 'dao': ['walk', 'attack', 'down'], 'nu': ['walk', 'attack', 'down'],
-         'cav': ['run', 'attack', 'down'], 'gen': ['walk', 'attack', 'down'], 'siege': ['walk']}
-MAXPX = 300   # 單張立繪最大邊長（像素）
+         'cav': ['run', 'attack', 'down'], 'gen': ['walk', 'attack', 'down'], 'siege': ['walk'], 'tree': ['pine', 'broad']}
+MAXPX = 360   # 單張立繪最大邊長（像素）
 
 _rembg = None
 def cutout(im):
