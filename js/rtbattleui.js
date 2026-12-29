@@ -35,7 +35,12 @@ function loadArt() {
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d');
     const uv = {};
-    ims.forEach((im, i) => { const [ax, ay] = at[i]; g.drawImage(im, ax, ay); uv[FRAMES[i]] = [ax / W, 1 - (ay + im.height) / H, im.width / W, im.height / H]; });
+    // 動畫是一條橫排（n 格一樣寬），每格各記一組圖集座標
+    ims.forEach((im, i) => {
+      const [ax, ay] = at[i], n = RT_ART[FRAMES[i]].n || 1, fw = im.width / n;
+      g.drawImage(im, ax, ay);
+      uv[FRAMES[i]] = Array.from({ length: n }, (_, j) => [(ax + j * fw) / W, 1 - (ay + im.height) / H, fw / W, im.height / H]);
+    });
     return { atlas: c, uv, bg, gnd };
   });
   return ART;
@@ -409,6 +414,7 @@ function animSoldiers(dt, simDt, t) {
       if (fight && row <= 1) s.rot = -lunge * 0.12;
       if (ru.type === 'bow' && vis.shootT > 0) s.pose = 1;
       if (ru.type === 'cav' && ru.run >= 1.2) s.pose = 1;
+      animFrame(s, t, moving);
     }
     if (vis.shootT > 0) vis.shootT -= simDt;
     // 主將在陣後
@@ -421,6 +427,7 @@ function animSoldiers(dt, simDt, t) {
       g.y = Math.abs(Math.sin(g.ph)) * 0.18;
       g.rot = d > 0.05 ? Math.sin(g.ph) * 0.03 : 0;
       g.pose = ru.sigT > 0 || (ru.engaged.length && hash(Math.floor(t * 1.5), ru.id) > 0.6) ? 1 : 0;
+      animFrame(g, t, d > 0.05);
     } else if (g) dieStep(g, dt);
     // 旗幟：在陣後一排，跟著隊形走；潰逃時歪倒
     vis.flags.forEach((f, i) => {
@@ -442,7 +449,7 @@ function writeSprites(t) {
   const { geo, sgeo, uv } = V.spr, A = geo.attributes, S2 = sgeo.attributes;
   const cam = V.three.cam; cam.updateMatrixWorld(); CR.setFromMatrixColumn(cam.matrixWorld, 0);
   V.sprites.forEach((s, i) => {
-    const name = SPR[s.kind][s.dead ? 2 : s.pose], f = RT_ART[name], u = uv[name];
+    const name = SPR[s.kind][s.dead ? 2 : s.pose], f = RT_ART[name], uu = uv[name], u = uu[(s.fi || 0) % uu.length];
     // 立繪預設朝右；面向與鏡頭右方相反就翻面
     const face = Math.cos(s.yaw) * CR.x + Math.sin(s.yaw) * CR.z;
     if (Math.abs(face) > 0.2 || s.flip == null) s.flip = face < 0;
@@ -458,6 +465,14 @@ function writeSprites(t) {
     S2.iSize.setXY(i, f.w * sc * (s.dead ? 0.9 : 0.6), (s.kind === 'cav' || s.kind === 'gen' ? 1.1 : 0.6) * sc);
   });
   for (const a of [A.iPos, A.iSize, A.iUV, A.iCol, A.iRot, S2.iPos, S2.iSize]) a.needsUpdate = true;
+}
+// 有影片抽出的動畫時：行進跟著步伐相位播、攻擊照時間播；動作已在畫裡，就不再用程式上下搖
+function animFrame(s, t, moving) {
+  const n = RT_ART[SPR[s.kind][s.pose]].n || 1;
+  if (n === 1) { s.fi = 0; return; }
+  s.y = 0; if (s.pose === 0) s.rot = 0;
+  const ph = s.pose === 0 ? (moving ? s.ph / (Math.PI * 2) : 0) : t * 12 / n + (s.lunge || 0);
+  s.fi = Math.floor((ph - Math.floor(ph)) * n);
 }
 function dieStep(s, dt) {
   s.rot = 0; s.y = 0;

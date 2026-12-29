@@ -38,8 +38,9 @@ export const RT_ART = {
   "h": 1.368
  },
  "rt-cav-run": {
-  "w": 2.625,
-  "h": 3.1
+  "w": 2.674,
+  "h": 3.122,
+  "n": 14
  },
  "rt-cav-attack": {
   "w": 3.166,

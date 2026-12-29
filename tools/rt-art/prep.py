@@ -3,9 +3,11 @@
 用法：python3 tools/rt-art/prep.py <來源資料夾>
 來源資料夾放 rt-ji-walk.png 這類檔名（見 /mnt/project-files/design/即時會戰素材提示詞.md）。
 兵的圖若不是透明底，會用 rembg 去背（需要 pip install rembg）。缺的檔案沿用 img/rt/ 裡現有的。
+有同名的 mp4（例如 rt-ji-walk.mp4）就改用影片：抽格、找出最順的一圈動作、逐格去背、
+腳底對齊，存成一條橫排的動畫圖（img/rt/rt-ji-walk.webp，每格一樣大）。
 """
-import json, os, sys
-from PIL import Image
+import json, os, subprocess, sys, tempfile
+from PIL import Image, ImageChops, ImageStat
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(ROOT, 'img', 'rt')
@@ -32,15 +34,80 @@ def clean(im):
     im.putalpha(a)
     return im.crop(im.getbbox())
 
+FPS = 12           # 抽格速度
+LOOP = (8, 16)     # 一圈動作的格數範圍
+
+def frames_of(mp4):
+    d = tempfile.mkdtemp()
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', mp4, '-vf', f'fps={FPS}', os.path.join(d, 'f%03d.png')], check=True)
+    return [Image.open(os.path.join(d, f)).convert('RGB') for f in sorted(os.listdir(d))]
+
+def best_loop(fr):
+    """找頭尾最像的一段（跳過開頭一秒，影片開頭常是靜止的起始圖）"""
+    small = [f.resize((64, 64)).convert('L') for f in fr]
+    diff = lambda a, b: ImageStat.Stat(ImageChops.difference(small[a], small[b])).mean[0]
+    best = None
+    for st in range(min(FPS, len(fr) // 3), len(fr)):
+        for L in range(LOOP[0], LOOP[1] + 1):
+            if st + L >= len(fr): break
+            # 頭尾要像，中間要真的有動作
+            sc = diff(st, st + L) - 0.15 * diff(st, st + L // 2) + 0.02 * L
+            if best is None or sc < best[0]: best = (sc, st, L)
+    _, st, L = best
+    return fr[st:st + L]
+
+def strip(mp4, out):
+    fr = best_loop(frames_of(mp4))
+    cut = []
+    for f in fr:
+        im = cutout(f)
+        a = im.split()[3].point(lambda v: 0 if v < 100 else min(255, int((v - 100) * 255 / 120)))
+        im.putalpha(a); cut.append(im)
+    # 對齊：每格腳底（不透明區最下緣）與水平重心對到同一點
+    boxes = [im.getbbox() for im in cut]
+    def cx(im):
+        a = im.split()[3].resize((im.width // 4, 1), Image.BOX)
+        w = list(a.tobytes()); t = sum(w) or 1
+        return sum(i * v for i, v in enumerate(w)) / t * 4
+    anc = [(cx(im), b[3]) for im, b in zip(cut, boxes)]
+    L = max(b[3] - b[1] for b in boxes)
+    left = max(ax - b[0] for (ax, _), b in zip(anc, boxes)); right = max(b[2] - ax for (ax, _), b in zip(anc, boxes))
+    cw, ch = int(left + right) + 2, L + 2
+    k = MAXPX / max(cw, ch)
+    cw2, ch2 = max(1, round(cw * k)), max(1, round(ch * k))
+    sheet = Image.new('RGBA', (cw2 * len(cut), ch2), (0, 0, 0, 0))
+    for i, (im, (ax, ay)) in enumerate(zip(cut, anc)):
+        cell = Image.new('RGBA', (cw, ch), (0, 0, 0, 0))
+        cell.alpha_composite(im, (int(left - ax) + 1, int(ch - 1 - ay)))
+        sheet.paste(cell.resize((cw2, ch2), Image.LANCZOS), (i * cw2, 0))
+    sheet.save(out, 'WEBP', quality=84, method=6)
+    # 人物本身高度（各格不透明區高度中位數）換算成格子高度的比例
+    hs = sorted(b[3] - b[1] for b in boxes)
+    return len(cut), hs[len(hs) // 2], ch, cw2 / ch2
+
 def main(src):
     os.makedirs(OUT, exist_ok=True)
     meta = {}
+    old = {}
+    jsp = os.path.join(ROOT, 'js', 'rtart.js')
+    if os.path.exists(jsp):
+        t = open(jsp).read(); old = json.loads(t[t.index('= ') + 2:t.rindex(';')])
     for kind, H in KINDS.items():
         ref = None
         for pose in POSES[kind]:
             name = f'rt-{kind}-{pose}'
             out = os.path.join(OUT, name + '.webp')
             path = next((os.path.join(src, name + e) for e in ('.png', '.jpg', '.jpeg', '.webp') if os.path.exists(os.path.join(src, name + e))), None)
+            mp4 = os.path.join(src, name + '.mp4')
+            if os.path.exists(mp4):
+                n, fig_h, cell_h, asp = strip(mp4, out)
+                print('動畫', name, n, '格')
+                # 影片的人物高度當作這個兵種的比例尺（同兵種的圖與影片構圖一樣）
+                if ref is None: ref = fig_h
+                fh = H if pose == POSES[kind][0] else H * fig_h / ref
+                h = fh * cell_h / fig_h
+                meta[name] = {'w': round(h * asp, 3), 'h': round(h, 3), 'n': n}
+                continue
             if path:
                 im = clean(cutout(Image.open(path)))
                 src_h = im.height
@@ -48,6 +115,8 @@ def main(src):
                 im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
                 im.save(out, 'WEBP', quality=86, method=6)
                 print('立繪', name, im.size)
+            elif name in old and old[name].get('n'):
+                meta[name] = old[name]; continue      # 之前做好的動畫，沿用
             elif os.path.exists(out):
                 im = Image.open(out); src_h = None
             else:
