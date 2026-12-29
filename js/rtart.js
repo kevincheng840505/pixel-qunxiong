@@ -3,7 +3,8 @@
 export const RT_ART = {
  "rt-ji-walk": {
   "w": 1.153,
-  "h": 2.4
+  "h": 2.4,
+  "src_h": 954
  },
  "rt-ji-attack": {
   "w": 2.18,
@@ -15,7 +16,8 @@ export const RT_ART = {
  },
  "rt-dao-walk": {
   "w": 1.247,
-  "h": 2.4
+  "h": 2.4,
+  "src_h": 871
  },
  "rt-dao-attack": {
   "w": 1.65,
@@ -27,7 +29,8 @@ export const RT_ART = {
  },
  "rt-nu-walk": {
   "w": 1.407,
-  "h": 2.4
+  "h": 2.4,
+  "src_h": 863
  },
  "rt-nu-attack": {
   "w": 2.117,
@@ -39,7 +42,8 @@ export const RT_ART = {
  },
  "rt-cav-run": {
   "w": 4.429,
-  "h": 3.1
+  "h": 3.1,
+  "src_h": 689
  },
  "rt-cav-attack": {
   "w": 4.552,
@@ -51,7 +55,8 @@ export const RT_ART = {
  },
  "rt-gen-walk": {
   "w": 3.032,
-  "h": 3.4
+  "h": 3.4,
+  "src_h": 785
  },
  "rt-gen-attack": {
   "w": 4.257,
@@ -63,11 +68,13 @@ export const RT_ART = {
  },
  "rt-siege-walk": {
   "w": 3.816,
-  "h": 3.0
+  "h": 3.0,
+  "src_h": 676
  },
  "rt-tree-pine": {
   "w": 7.55,
-  "h": 9.0
+  "h": 9.0,
+  "src_h": 912
  },
  "rt-tree-broad": {
   "w": 8.161,

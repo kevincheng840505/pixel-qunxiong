@@ -26,20 +26,22 @@ const loadImg = src => new Promise((ok, no) => { const im = new Image(); im.onlo
 function loadArt() {
   if (ART) return ART;
   ART = Promise.all(FRAMES.map(n => loadImg(`img/rt/${n}.webp`))).then(ims => {
-    // 架子式排列：由高到矮一排排放
-    const W = 2048, pad = 4, order = ims.map((im, i) => i).sort((a, b) => ims[b].height - ims[a].height);
-    let x = pad, y = pad, rowH = 0; const at = [];
-    for (const i of order) { const im = ims[i]; if (x + im.width + pad > W) { x = pad; y += rowH + pad; rowH = 0; } at[i] = [x, y]; x += im.width + pad; rowH = Math.max(rowH, im.height); }
+    // 動畫是一條橫排（n 格一樣寬）：拆成一格格，和靜態圖一起由高到矮排進圖集
+    const cells = [];
+    ims.forEach((im, i) => { const n = RT_ART[FRAMES[i]].n || 1, fw = im.width / n; for (let j = 0; j < n; j++) cells.push({ im, i, j, sx: j * fw, w: Math.ceil(fw), h: im.height }); });
+    cells.sort((a, b) => b.h - a.h);
+    const W = 2048, pad = 4;
+    let x = pad, y = pad, rowH = 0;
+    for (const c2 of cells) { if (x + c2.w + pad > W) { x = pad; y += rowH + pad; rowH = 0; } c2.x = x; c2.y = y; x += c2.w + pad; rowH = Math.max(rowH, c2.h); }
     let H = 256; while (H < y + rowH + pad) H *= 2;
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d');
     const uv = {};
-    // 動畫是一條橫排（n 格一樣寬），每格各記一組圖集座標
-    ims.forEach((im, i) => {
-      const [ax, ay] = at[i], n = RT_ART[FRAMES[i]].n || 1, fw = im.width / n;
-      g.drawImage(im, ax, ay);
-      uv[FRAMES[i]] = Array.from({ length: n }, (_, j) => [(ax + j * fw) / W, 1 - (ay + im.height) / H, fw / W, im.height / H]);
-    });
+    for (const c2 of cells) {
+      const name = FRAMES[c2.i], fw = c2.im.width / (RT_ART[name].n || 1);
+      g.drawImage(c2.im, c2.sx, 0, fw, c2.h, c2.x, c2.y, fw, c2.h);
+      (uv[name] = uv[name] || [])[c2.j] = [c2.x / W, 1 - (c2.y + c2.h) / H, fw / W, c2.h / H];
+    }
     return { atlas: c, uv };
   });
   return ART;
