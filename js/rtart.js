@@ -80,10 +80,46 @@ export const RT_ART = {
   "w": 8.161,
   "h": 8.418
  },
+ "rt-gate": {
+  "w": 17,
+  "h": 13.986
+ },
+ "rt-gate-broken": {
+  "w": 17,
+  "h": 13.445
+ },
+ "rt-ladder": {
+  "w": 7.5,
+  "h": 8.919
+ },
+ "rt-ship-mengchong": {
+  "w": 11,
+  "h": 3.475
+ },
+ "rt-ship-zouge": {
+  "w": 9,
+  "h": 3.805
+ },
+ "rt-ship-louchuan": {
+  "w": 16,
+  "h": 11.636
+ },
+ "rt-ship-fire": {
+  "w": 8.5,
+  "h": 3.052
+ },
+ "rt-ship-wreck": {
+  "w": 11,
+  "h": 5.25
+ },
+ "rt-wall-face": {},
  "rt-bg-plain": {},
  "rt-bg-hill": {},
  "rt-bg-river": {},
  "rt-bg-pass": {},
+ "rt-bg-siege": {},
+ "rt-bg-water": {},
  "rt-ground-dirt": {},
- "rt-ground-grass": {}
+ "rt-ground-grass": {},
+ "rt-water": {}
 };

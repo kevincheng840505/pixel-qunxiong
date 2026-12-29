@@ -20,7 +20,7 @@ const hash = (a, b = 0, c = 0) => { let h = (a * 374761393 + b * 668265263 + c *
 // 所有兵的立繪拼進一張圖集；背景與地面各自一張
 const FRAMES = Object.keys(RT_ART).filter(k => RT_ART[k].h);
 // 戰場地形 → 遠景與地面
-const SCENE = { 平原: ['plain', 'dirt'], 丘陵: ['hill', 'grass'], 林地: ['hill', 'grass'], 山地: ['pass', 'dirt'], 山道: ['pass', 'dirt'], 沼澤: ['river', 'grass'], 渡口: ['river', 'grass'] };
+const SCENE = { 攻城: ['siege', 'dirt'], 水戰: ['water', 'grass'], 平原: ['plain', 'dirt'], 丘陵: ['hill', 'grass'], 林地: ['hill', 'grass'], 山地: ['pass', 'dirt'], 山道: ['pass', 'dirt'], 沼澤: ['river', 'grass'], 渡口: ['river', 'grass'] };
 let ART = null;
 const loadImg = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error('載入失敗 ' + src)); im.src = src; });
 function loadArt() {
@@ -49,8 +49,10 @@ function loadArt() {
 // 這一仗的遠景與地面（依地形挑，每場重新載入）
 async function loadScene(kind) {
   const [bgN, gN] = SCENE[kind] || SCENE.平原;
-  const [bg, gnd] = await Promise.all([loadImg(`img/rt/rt-bg-${bgN}.webp`), loadImg(`img/rt/rt-ground-${gN}.webp`)]);
-  return { bg, gnd };
+  const fb = n => (RT_ART[`rt-bg-${n}`] ? n : n === 'siege' ? 'plain' : 'river');
+  const extra = kind === '攻城' && RT_ART['rt-wall-face'] ? 'rt-wall-face' : kind === '水戰' && RT_ART['rt-water'] ? 'rt-water' : null;
+  const [bg, gnd, ex] = await Promise.all([loadImg(`img/rt/rt-bg-${fb(bgN)}.webp`), loadImg(`img/rt/rt-ground-${gN}.webp`), extra ? loadImg(`img/rt/${extra}.webp`) : null]);
+  return { bg, gnd, wallIm: kind === '攻城' ? ex : null, waterIm: kind === '水戰' ? ex : null };
 }
 function makeTex(src, o = {}) {
   const t = src instanceof HTMLCanvasElement ? new THREE.CanvasTexture(src) : new THREE.Texture(src);
@@ -68,7 +70,7 @@ export async function runRT(env, plan, mySide, opts = {}) {
   E = env;
   let models;
   try {
-    const [art, sc] = await Promise.all([loadArt(), loadScene(plan.water ? '渡口' : plan.field ? T_KIND[plan.terrain] || '平原' : '平原')]);
+    const [art, sc] = await Promise.all([loadArt(), loadScene(plan.water ? '水戰' : plan.field ? T_KIND[plan.terrain] || '平原' : '攻城')]);
     models = { ...art, ...sc };
   } catch (e) { ART = null; throw e; } finally { loading = false; }
   return new Promise((resolve, reject) => {
@@ -108,7 +110,8 @@ function build(models, plan) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   // 霧色取背景圖地平線附近的顏色，地面遠處才會融進畫裡
-  const hz = sampleRow(models.bg, 0.47).lerp(new THREE.Color(1, 1, 1), 0.12), sky = sampleRow(models.bg, 0.04);
+  // 攻城、水戰的背景圖地平線較低（城中屋舍、江面），霧色取畫面下方的地面或水面
+  const hz = sampleRow(models.bg, V.rb.siege ? 0.82 : V.rb.water ? 0.8 : 0.47).lerp(new THREE.Color(1, 1, 1), 0.12), sky = sampleRow(models.bg, 0.04);
   scene.fog = new THREE.Fog(hz, 70, 240);
   scene.background = sky;
   const cam = new THREE.PerspectiveCamera(38, 1, 0.5, 1200);
@@ -121,8 +124,8 @@ function build(models, plan) {
   scene.add(ground(V.rb.b, models.gnd));
   V.bgMesh = backdrop(models.bg); scene.add(V.bgMesh);
   const rv = V.rb.water ? null : rivers(V.rb.b); if (rv) scene.add(rv);
-  if (V.rb.siege) V.city = cityWalls(scene, models.gnd);
-  if (V.rb.water) V.water = waterSurface(scene, hz);
+  if (V.rb.siege) V.city = cityWalls(scene, models.gnd, models.wallIm);
+  if (V.rb.water) V.water = waterSurface(scene, hz, models.waterIm);
   V.yaw0 = V.rb.units.filter(u => u.side === V.mySide).reduce((a, u) => a + u.x, 0) <= 0 ? 0 : Math.PI;
   soldiers(models);
   V.fx = { dust: new Particles(scene, COARSE ? 700 : 1400, false), fire: new Particles(scene, 500, true), arrows: arrows(scene), scorch: [] };
@@ -235,11 +238,25 @@ function surf(x, z) {
   return g && RT.gateOpen(V.rb, g) ? y : WALL_TOP + 0.05;
 }
 let WALL_TOP = 5;
-function cityWalls(scene, gndIm) {
+// 以世界座標重算牆面貼圖座標：牆面沿 z 一直重複，磚縫大小一致
+function wallUV(geo, h) {
+  const p = geo.attributes.position, n = geo.attributes.normal, uv = geo.attributes.uv, k = 1 / (h * 2.56);
+  for (let i = 0; i < p.count; i++) {
+    const side = Math.abs(n.getX(i)) > 0.5, top = n.getY(i) > 0.5;
+    const lx = p.getX(i) - RT.WALL.x0;
+    uv.setXY(i, (side || top ? p.getZ(i) : lx) * k, top ? lx * k : (p.getY(i) - WALL_BASE) / h);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+let WALL_BASE = 0;
+function cityWalls(scene, gndIm, wallIm) {
   const W = RT.WALL, dep = W.x1 - W.x0, base = Math.min(...[-WALL_EXT, 0, WALL_EXT].map(z => V.H.at(W.xc, z))) - 1;
-  WALL_TOP = W.h + V.H.at(W.xc, 0);
-  const tex = makeTex(gndIm, { wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping }); tex.repeat.set(10, 0.6);
-  const earth = new THREE.MeshLambertMaterial({ color: '#c9b08a', map: tex });
+  WALL_TOP = W.h + V.H.at(W.xc, 0); WALL_BASE = base;
+  // 有 Kevin 的城牆圖：用畫裡拉正的牆面；沒有就用地面圖代替
+  const tex = wallIm ? makeTex(wallIm, { wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.ClampToEdgeWrapping }) : makeTex(gndIm, { wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping });
+  if (!wallIm) tex.repeat.set(10, 0.6);
+  const earth = new THREE.MeshLambertMaterial({ color: wallIm ? '#ffffff' : '#c9b08a', map: tex });
   const dark = new THREE.MeshLambertMaterial({ color: '#4a3424' }), roof = new THREE.MeshLambertMaterial({ color: '#3b3a3c' }), red = new THREE.MeshLambertMaterial({ color: '#7a3428' });
   const g = new THREE.Group(), segs = [], merl = [];
   const gates = V.rb.gates.map(x => x.z).sort((a, b) => a - b);
@@ -259,8 +276,11 @@ function cityWalls(scene, gndIm) {
     }
     z0 = gz + W.gate / 2;
   }
-  g.add(new THREE.Mesh(mergeGeometries(segs), earth));
-  g.add(new THREE.Mesh(mergeGeometries(merl), earth));
+  const sg = mergeGeometries(segs), mg = mergeGeometries(merl);
+  if (wallIm) { wallUV(sg, WALL_TOP - base); wallUV(mg, WALL_TOP - base); }
+  g.add(new THREE.Mesh(sg, earth));
+  g.add(new THREE.Mesh(mg, earth));
+  V.paintedCity = !!RT_ART['rt-gate'];
   // 城門：兩側門墩＋門扇＋門樓
   V.gateVis = [];
   for (const gt of V.rb.gates) {
@@ -272,6 +292,8 @@ function cityWalls(scene, gndIm) {
     const rf = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4, 1).rotateY(Math.PI / 4).scale(dep * 0.72, 1.8, (W.gate + 4) * 0.72), roof); rf.position.y = WALL_TOP + 3.5;
     hall.add(body, rf);
     gg.add(door, lintel, hall);
+    // 有手繪城門圖：模型只留門洞上方的過樑，門樓與門扇改用立繪
+    if (V.paintedCity) { door.visible = false; hall.visible = false; }
     g.add(gg);
     V.gateVis.push({ gt, door, hall, broken: false });
   }
@@ -283,6 +305,7 @@ function cityWalls(scene, gndIm) {
   const kr = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4, 1).rotateY(Math.PI / 4).scale(8.4, 2.6, 11), roof); kr.position.y = 4.6;
   const kp = new THREE.Mesh(new THREE.BoxGeometry(11, 0.8, 14), earth); kp.position.y = 0.2;
   keepHall.add(kp, kb, kr); keepHall.position.set(k.x + 9, V.H.at(k.x + 9, k.z), k.z);
+  if (V.paintedCity) keepHall.visible = false;
   g.add(pole, keepHall);
   scene.add(g);
   // 雲梯：每隊最多三架，攀城時出現
@@ -290,7 +313,7 @@ function cityWalls(scene, gndIm) {
   for (const sx of [-0.35, 0.35]) lg.push(new THREE.BoxGeometry(0.12, 1, 0.12).translate(0, 0.5, sx));
   for (let i = 1; i < 10; i++) lg.push(new THREE.BoxGeometry(0.08, 0.06, 0.7).translate(0, i / 10, 0));
   const lgeo = mergeGeometries(lg), lmat = new THREE.MeshLambertMaterial({ color: '#6b4c2e' });
-  V.ladders = Array.from({ length: 12 }, () => { const m = new THREE.Mesh(lgeo, lmat); m.visible = false; scene.add(m); return m; });
+  V.ladders = Array.from({ length: 12 }, () => { const m = new THREE.Mesh(lgeo, lmat); m.visible = false; if (!RT_ART['rt-ladder']) scene.add(m); return m; });
   return g;
 }
 function animCity(dt) {
@@ -300,6 +323,21 @@ function animCity(dt) {
       gv.broken = true; gv.door.rotation.z = 1.35; gv.door.position.x -= 2; gv.door.position.y = V.H.at(RT.WALL.x0, gv.gt.z) + 0.3; gv.door.scale.y = 0.6;
       gv.hall.rotation.z = -0.12; gv.hall.position.y = -0.6;
     }
+  }
+  for (const gs of V.gateSpr || []) gs.pose = RT.gateOpen(V.rb, gs.gt) ? 1 : 0;
+  // 手繪雲梯車：停在牆腳，梯頂搭上城頭
+  if (V.ladSpr) {
+    let li = 0;
+    for (const ru of V.rb.units) {
+      if (!(ru.climb > 0)) continue;
+      const n = Math.min(2, Math.max(1, Math.round(ru.width / 9)));
+      for (let j = 0; j < n && li < V.ladSpr.length; j++, li++) {
+        const sp = V.ladSpr[li], f = RT_ART['rt-ladder'];
+        sp.sc = (WALL_TOP + 2.2 - V.H.at(RT.WALL.x0, ru.z)) / f.h; sp.x = RT.WALL.x0 - f.w * sp.sc * 0.45; sp.z = ru.z + (j - (n - 1) / 2) * ru.width / n; sp.yaw = 0;
+      }
+    }
+    for (; li < V.ladSpr.length; li++) V.ladSpr[li].sc = 0;
+    return;
   }
   // 雲梯斜靠在牆外，隨攀爬進度慢慢立起
   let li = 0;
@@ -318,11 +356,14 @@ function animCity(dt) {
 
 // ---------- 江面與戰船 ----------
 // 江水：一大片緩緩起伏的水面。手繪水面圖到之前先用單色。
-function waterSurface(scene, hz) {
+function waterSurface(scene, hz, waterIm) {
   const W = RT.RIVER.x1 - RT.RIVER.x0 + 14, L = 520;
   const geo = new THREE.PlaneGeometry(W, L, Math.round(W / 2.5), 130); geo.rotateX(-Math.PI / 2); geo.translate((RT.RIVER.x0 + RT.RIVER.x1) / 2, WATER_Y, 0);
-  const col = new THREE.Color('#3d6470').lerp(hz, 0.18);
-  const m = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ color: col, specular: '#c8d4d0', shininess: 40, transparent: true, opacity: 0.94, flatShading: true }));
+  const col = waterIm ? new THREE.Color('#ffffff').lerp(hz, 0.12) : new THREE.Color('#3d6470').lerp(hz, 0.18);
+  // 手繪水面圖：鏡像重複鋪滿，隨風慢慢流動
+  const map = waterIm ? makeTex(waterIm, { wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping }) : null;
+  if (map) map.repeat.set(W / 30, L / 30);
+  const m = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ color: col, map, specular: '#c8d4d0', shininess: waterIm ? 18 : 40, transparent: true, opacity: 0.96, flatShading: !waterIm }));
   m.userData.base = Float32Array.from(geo.attributes.position.array);
   scene.add(m);
   return m;
@@ -332,6 +373,7 @@ function animWater(t) {
   const p = m.geometry.attributes.position, b = m.userData.base, w = V.rb.wind, dir = w ? w.dir : 1;
   for (let i = 0; i < p.count; i++) { const x = b[i * 3], z = b[i * 3 + 2]; p.array[i * 3 + 1] = WATER_Y + Math.sin(x * 0.35 - t * 1.6 * dir) * 0.09 + Math.sin(z * 0.22 + x * 0.1 + t * 1.1) * 0.08; }
   p.needsUpdate = true; m.geometry.computeVertexNormals();
+  const map = m.material.map; if (map) { map.offset.x = -t * 0.004 * dir; map.offset.y = t * 0.002; }
 }
 const waveY = (x, z, t) => Math.sin(x * 0.35 - t * 1.6 * (V.rb.wind ? V.rb.wind.dir : 1)) * 0.09 + Math.sin(z * 0.22 + x * 0.1 + t * 1.1) * 0.08;
 // 漢代戰船（代用模型）：艨艟蒙牛皮的封閉衝撞船、走舸輕快小舟、樓船多層高樓、火船堆滿乾草油脂
@@ -395,6 +437,25 @@ function animShips(dt, t) {
     const alive = ru.state === 'dead' ? 0 : Math.ceil(vis.aliveN / vis.perShip);
     vis.ships.forEach((sh, j) => {
       const m = sh.mesh;
+      if (sh.spr) {
+        const sp = sh.spr, f = RT_ART[SPR[sp.kind][0]];
+        if (j >= alive) {
+          // 沉船：換成殘骸圖，慢慢沒入江中
+          if (!sp.dead) { sp.dead = true; sp.dieT = 1; }
+          sh.sink = Math.min(1, (sh.sink || 0) + dt * 0.18);
+          sp.y = -f.h * 0.2 - sh.sink * f.h * 0.9; sp.rot = sh.sink * 0.15;
+          if (sh.sink >= 1) sp.sc = 0;
+          return;
+        }
+        const l = shipLocal(vis, j);
+        const tx = ru.x + fx * l.fwd - fz * l.lat, tz = ru.z + fz * l.fwd + fx * l.lat;
+        sh.x += (tx - sh.x) * Math.min(1, dt * 2); sh.z += (tz - sh.z) * Math.min(1, dt * 2);
+        sh.yaw += angD(sh.yaw, ru.face) * Math.min(1, dt * 1.5);
+        sp.x = sh.x; sp.z = sh.z; sp.yaw = sh.yaw;
+        // 吃水：船身下緣沉在水面下一點，隨波上下、微微搖晃
+        sp.y = -f.h * 0.16 + waveY(sh.x, sh.z, t) * 1.5; sp.rot = Math.sin(t * 1.1 + j + ru.id) * 0.025;
+        return;
+      }
       if (j >= alive) {
         // 沉船：傾倒、慢慢沒入江中
         sh.sink = Math.min(1, (sh.sink || 0) + dt * 0.25);
@@ -490,7 +551,12 @@ const SPR = {
   tree: ['rt-tree-pine', 'rt-tree-broad'],
   ji: ['rt-ji-walk', 'rt-ji-attack', 'rt-ji-down'], dao: ['rt-dao-walk', 'rt-dao-attack', 'rt-dao-down'], nu: ['rt-nu-walk', 'rt-nu-attack', 'rt-nu-down'],
   cav: ['rt-cav-run', 'rt-cav-attack', 'rt-cav-down'], gen: ['rt-gen-walk', 'rt-gen-attack', 'rt-gen-down'], siege: ['rt-siege-walk', 'rt-siege-walk', 'rt-ji-down'],
+  gate: ['rt-gate', 'rt-gate-broken', 'rt-gate-broken'], ladder: ['rt-ladder', 'rt-ladder', 'rt-ladder'],
+  // 戰船：第三張是沉船殘骸
+  shipspear: ['rt-ship-mengchong', 'rt-ship-mengchong', 'rt-ship-wreck'], shipcav: ['rt-ship-zouge', 'rt-ship-zouge', 'rt-ship-wreck'],
+  shipbow: ['rt-ship-louchuan', 'rt-ship-louchuan', 'rt-ship-wreck'], shipsiege: ['rt-ship-fire', 'rt-ship-fire', 'rt-ship-wreck'],
 };
+const PAINTED_SHIPS = () => !!RT_ART['rt-ship-mengchong'];
 function soldiers(art) {
   const rb = V.rb, sumN = rb.units.reduce((a, ru) => a + ru.f.n, 0);
   const k = Math.min(1, BUDGET / Math.max(1, sumN));
@@ -513,7 +579,15 @@ function soldiers(art) {
       // 戰船：每條船載一樣多的兵
       const col = E.A.facColor(ru.side === 'A' ? rb.b.atk : rb.b.def);
       vis.perShip = n / S.n;
-      vis.ships = Array.from({ length: S.n }, () => { const mesh = makeShip(ru.type, col); V.three.scene.add(mesh); return { mesh, x: ru.x, z: ru.z, yaw: ru.face, sink: 0 }; });
+      vis.ships = Array.from({ length: S.n }, () => {
+        if (PAINTED_SHIPS()) {
+          // 手繪戰船：一條船一張立繪；船上的兵已畫在圖裡，就不另外畫兵
+          const spr = { kind: 'ship' + ru.type, pose: 0, x: ru.x, z: ru.z, yaw: ru.face, sc: 1, y: 0, rot: 0, fi: 0, dead: false, dieT: -1, vis, side: ru.side, noShadow: true };
+          V.sprites.push(spr);
+          return { spr, x: ru.x, z: ru.z, yaw: ru.face, sink: 0 };
+        }
+        const mesh = makeShip(ru.type, col); V.three.scene.add(mesh); return { mesh, x: ru.x, z: ru.z, yaw: ru.face, sink: 0 };
+      });
       vis.ships.forEach((sh, j) => { const l = shipLocal(vis, j), fx = Math.cos(ru.face), fz = Math.sin(ru.face); sh.x = ru.x + fx * l.fwd - fz * l.lat; sh.z = ru.z + fz * l.fwd + fx * l.lat; });
     }
     vis.gen = ru.genId ? { kind: water ? 'dao' : 'gen', x: 0, z: 0, yaw: 0, ph: 0, sc: 1, dead: false, dieT: -1, rot: 0, y: 0, pose: 0, lead: true, vis, side: ru.side } : null;
@@ -523,6 +597,12 @@ function soldiers(art) {
     placeInit(vis);
   }
   V.sprites.push(...treeSprites(rb.b));
+  // 城門與雲梯車立繪（不動的物件，不畫腳下陰影）
+  if (V.paintedCity && V.gateVis) {
+    V.gateSpr = V.gateVis.map(gv => ({ kind: 'gate', pose: 0, x: RT.WALL.x0 - 0.4, z: gv.gt.z, yaw: 0, sc: 1, y: -0.3, rot: 0, fi: 0, dead: false, still: true, flip: false, noShadow: true, gt: gv.gt }));
+    V.sprites.push(...V.gateSpr);
+  }
+  if (rb.siege && RT_ART['rt-ladder']) { V.ladSpr = Array.from({ length: 10 }, () => ({ kind: 'ladder', pose: 0, x: 0, z: 0, yaw: 0, sc: 0, y: 0, rot: 0, fi: 0, dead: false, still: false, noShadow: true })); V.sprites.push(...V.ladSpr); }
   const N = V.sprites.length, scene = V.three.scene;
   const quad = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   const mk = (base, attrs) => { const g = new THREE.InstancedBufferGeometry(); g.index = base.index; g.setAttribute('position', base.attributes.position); g.setAttribute('uv', base.attributes.uv); for (const [k2, n2] of attrs) { const a = new THREE.InstancedBufferAttribute(new Float32Array(N * n2), n2); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k2, a); } g.instanceCount = N; return g; };
@@ -624,6 +704,7 @@ function animSoldiers(dt, simDt, t) {
         if (s.dead) { dieStep(s, dt); if (s.dieT >= 1 && !s.gone) { s.gone = true; s.sc = 0; } continue; }
         const c = crewPos(vis, s, t);
         s.x = c.x; s.z = c.z; s.y = c.y; s.yaw = ru.face;
+        if (PAINTED_SHIPS()) { s.sc = 0; continue; }
         if (s.slot / vis.perShip >= Math.ceil(vis.aliveN / vis.perShip)) s.y -= 1;
         const row = Math.floor((s.slot % vis.perShip) / 2);
         s.rot = 0;
@@ -671,7 +752,8 @@ function animSoldiers(dt, simDt, t) {
     if (vis.shootT > 0) vis.shootT -= simDt;
     // 主將在陣後
     const g = vis.gen;
-    if (g && !g.dead && vis.ships) {
+    if (g && vis.ships && PAINTED_SHIPS()) { g.sc = 0; }
+    else if (g && !g.dead && vis.ships) {
       const sh = vis.ships.find(x => !(x.sink > 0)) || vis.ships[0], S = SHIP[ru.type] || SHIP.spear, back = -S.L / 2 + 1.8;
       g.x = sh.x + Math.cos(sh.yaw) * back; g.z = sh.z + Math.sin(sh.yaw) * back; g.y = S.crewY + (ru.type === 'bow' ? 1.6 : 0) + waveY(sh.x, sh.z, t); g.yaw = ru.face; g.sc = 1.15; g.rot = 0;
       g.pose = ru.sigT > 0 || (ru.engaged.length && hash(Math.floor(t * 1.5), ru.id) > 0.6) ? 1 : 0;
@@ -715,11 +797,11 @@ function writeSprites(t) {
     A.iPos.setXYZ(i, s.x, y, s.z);
     A.iSize.setXY(i, f.w * sc * (s.flip ? -1 : 1), f.h * sc);
     A.iUV.setXYZW(i, u[0], u[1], u[2], u[3]);
-    const dk = s.still ? 0.92 : s.dead ? 0.62 + 0.38 * (1 - Math.min(1, Math.max(0, s.dieT))) : s.vis.ru.conf > 0 ? 0.85 : 1;
+    const dk = s.still ? 0.92 : s.dead ? 0.62 + 0.38 * (1 - Math.min(1, Math.max(0, s.dieT))) : s.vis && s.vis.ru.conf > 0 ? 0.85 : 1;
     A.iCol.setXYZW(i, dk, dk, dk, 1);
     A.iRot.setX(i, s.flip ? -s.rot : s.rot);
     S2.iPos.setXYZ(i, s.x, gy, s.z);
-    if (s.vis && s.vis.ships) { S2.iSize.setXY(i, 0, 0); return; }
+    if (s.noShadow || (s.vis && s.vis.ships)) { S2.iSize.setXY(i, 0, 0); return; }
     S2.iSize.setXY(i, f.w * sc * (s.dead ? 0.9 : s.still ? 0.7 : 0.75), (s.still ? 3 : s.kind === 'cav' || s.kind === 'gen' ? 1.3 : 0.9) * sc);
     if (s.dead && !s.untinted && s.dieT >= 1) { s.untinted = true; S2.iTint.setW(i, 0); S2.iTint.needsUpdate = true; }
   });

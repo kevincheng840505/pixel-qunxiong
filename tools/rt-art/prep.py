@@ -15,6 +15,12 @@ OUT = os.path.join(ROOT, 'img', 'rt')
 KINDS = {'ji': 2.4, 'dao': 2.4, 'nu': 2.4, 'cav': 3.1, 'gen': 3.4, 'siege': 3.0, 'tree': 9.0}
 POSES = {'ji': ['walk', 'attack', 'down'], 'dao': ['walk', 'attack', 'down'], 'nu': ['walk', 'attack', 'down'],
          'cav': ['run', 'attack', 'down'], 'gen': ['walk', 'attack', 'down'], 'siege': ['walk'], 'tree': ['pine', 'broad']}
+# 攻城、水戰的物件：名稱 → 在戰場上的寬度（世界單位），高度照圖的比例
+PROPS = {'rt-gate': 17, 'rt-gate-broken': 17, 'rt-ladder': 7.5,
+         'rt-ship-mengchong': 11, 'rt-ship-zouge': 9, 'rt-ship-louchuan': 16, 'rt-ship-fire': 8.5, 'rt-ship-wreck': 11}
+# 城牆圖正面那一片（左上、左下、右下、右上，原圖 1152×864 座標）拉正成可以沿牆重複的牆面貼圖
+WALL_FACE = (160, 250, 126, 486, 862, 772, 886, 478)
+PROPPX = 440
 MAXPX = 360   # 單張立繪最大邊長（像素）
 ANIMPX = 220  # 動畫每格最大邊長：十支動畫、每支十幾格，要塞進手機也吃得下的圖集（4096 以內）
 
@@ -131,7 +137,28 @@ def main(src):
             h = H if pose == POSES[kind][0] else H * (src_h or im.height) / ref
             meta[name] = {'w': round(h * im.width / im.height, 3), 'h': round(h, 3)}
             if src_h and pose == POSES[kind][0]: meta[name]['src_h'] = src_h   # 比例尺，之後只換部分圖時沿用
-    for name, size in (('rt-bg-plain', 2560), ('rt-bg-hill', 2560), ('rt-bg-river', 2560), ('rt-bg-pass', 2560), ('rt-ground-dirt', 1024), ('rt-ground-grass', 1024)):
+    for name, W in PROPS.items():
+        path = next((os.path.join(src, name + e) for e in ('.png', '.jpg', '.jpeg', '.webp') if os.path.exists(os.path.join(src, name + e))), None)
+        out = os.path.join(OUT, name + '.webp')
+        if path:
+            im = clean(cutout(Image.open(path)))
+            k = PROPPX / max(im.size)
+            im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
+            im.save(out, 'WEBP', quality=86, method=6)
+            print('物件', name, im.size)
+        elif name in old: meta[name] = old[name]; continue
+        elif os.path.exists(out): im = Image.open(out)
+        else: continue
+        meta[name] = {'w': W, 'h': round(W * im.height / im.width, 3)}
+    path = next((os.path.join(src, 'rt-wall' + e) for e in ('.png', '.jpg') if os.path.exists(os.path.join(src, 'rt-wall' + e))), None)
+    out = os.path.join(OUT, 'rt-wall-face.webp')
+    if path:
+        im = Image.open(path).convert('RGB'); sx, sy = im.width / 1152, im.height / 864
+        q = tuple(v * (sx if i % 2 == 0 else sy) for i, v in enumerate(WALL_FACE))
+        im.transform((1024, 400), Image.QUAD, q, Image.BICUBIC).save(out, 'WEBP', quality=84, method=6)
+        print('牆面', out)
+    if os.path.exists(out): meta['rt-wall-face'] = {}
+    for name, size in (('rt-bg-plain', 2560), ('rt-bg-hill', 2560), ('rt-bg-river', 2560), ('rt-bg-pass', 2560), ('rt-bg-siege', 2560), ('rt-bg-water', 2560), ('rt-ground-dirt', 1024), ('rt-ground-grass', 1024), ('rt-water', 1024)):
         path = next((os.path.join(src, name + e) for e in ('.png', '.jpg', '.jpeg', '.webp') if os.path.exists(os.path.join(src, name + e))), None)
         out = os.path.join(OUT, name + '.webp')
         if path:
