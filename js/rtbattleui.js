@@ -42,9 +42,14 @@ function loadModels() {
 // ---------- 狀態 ----------
 let E = null, V = null;
 
+let loading = false;
 export async function runRT(env, plan, mySide, opts = {}) {
+  // 同一時間只能有一場：載入中或已在打就拒絕
+  if (V || loading) throw new Error('即時會戰已在進行');
+  loading = true;
   E = env;
-  const models = await loadModels();
+  let models;
+  try { models = await loadModels(); } finally { loading = false; }
   return new Promise(resolve => {
     const rb = RT.createRT(E.S, plan);
     rb.auto[mySide] = false; rb.auto[mySide === 'A' ? 'D' : 'A'] = true;

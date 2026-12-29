@@ -2076,6 +2076,11 @@ async function runRealtime(plan, mySide, opts = {}) {
 }
 // 試玩：我方最強五將對上最強的鄰國，打完不影響本局
 async function rtDemo() {
+  if (busy) return;
+  busy = true;
+  try { await rtDemoRun(); } finally { busy = false; }
+}
+async function rtDemoRun() {
   const strongest = fid => S.generals.filter(g => g.faction === fid && g.status === 'active').sort((a, b) => (b.str + b.int / 3) - (a.str + a.int / 3)).slice(0, 5);
   const mine = strongest(S.player);
   const foe = Object.values(S.factions).filter(f => f.id !== S.player && R.citiesOf(S, f.id).length).sort((a, b) => strongest(b.id).reduce((x, g) => x + g.str, 0) - strongest(a.id).reduce((x, g) => x + g.str, 0))[0];
@@ -2660,7 +2665,7 @@ function openMenu() {
     if (a === 'cut') { SV.store('pxqx.cut', el.dataset.v); openMenu(); }
     if (a === 'fog') { S.opt.fog = el.dataset.v; S.intel = S.intel || {}; renderAll(); openMenu(); }
     if (a === 'report') { closeModal(); openReport('settle'); }
-    if (a === 'rtdemo') { closeModal(); rtDemo(); }
+    if (a === 'rtdemo' && !busy) { closeModal(); rtDemo(); }
     if (a === 'export') exportSave(SV.pack(S));
     if (a === 'import') importSave();
     if (a === 'help') openHelp();
