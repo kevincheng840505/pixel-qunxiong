@@ -68,7 +68,7 @@ export async function runRT(env, plan, mySide, opts = {}) {
   E = env;
   let models;
   try {
-    const [art, sc] = await Promise.all([loadArt(), loadScene(T_KIND[plan.terrain] || '平原')]);
+    const [art, sc] = await Promise.all([loadArt(), loadScene(plan.field ? T_KIND[plan.terrain] || '平原' : '平原')]);
     models = { ...art, ...sc };
   } catch (e) { ART = null; throw e; } finally { loading = false; }
   return new Promise((resolve, reject) => {
@@ -121,6 +121,7 @@ function build(models, plan) {
   scene.add(ground(V.rb.b, models.gnd));
   V.bgMesh = backdrop(models.bg); scene.add(V.bgMesh);
   const rv = rivers(V.rb.b); if (rv) scene.add(rv);
+  if (V.rb.siege) V.city = cityWalls(scene, models.gnd);
   V.yaw0 = V.rb.units.filter(u => u.side === V.mySide).reduce((a, u) => a + u.x, 0) <= 0 ? 0 : Math.PI;
   soldiers(models);
   V.fx = { dust: new Particles(scene, COARSE ? 700 : 1400, false), fire: new Particles(scene, 500, true), arrows: arrows(scene), scorch: [] };
@@ -131,10 +132,12 @@ function build(models, plan) {
   // 鏡頭：從側面略高處看，我軍在畫面左邊；開場由高處降下
   const tall = innerHeight > innerWidth;
   const myX = V.rb.units.filter(u => u.side === V.mySide).reduce((a, u, i, l) => a + u.x / l.length, 0);
-  const yaw = myX <= 0 ? 0 : Math.PI;
+  // 攻城：斜著看城牆，看得到牆面、牆頭與城內
+  const yaw = (myX <= 0 ? 0 : Math.PI) + (V.rb.siege ? (myX <= 0 ? -0.38 : 0.38) : 0);
   V.yaw0 = yaw;
+  const cx = V.rb.siege ? (myX <= 0 ? 0 : 30) : myX * 0.45;
   V.camS = { tx: myX * 0.4, tz: 0, yaw, pitch: 0.75, dist: 150 };
-  V.camT = tall ? { tx: myX * 0.6, tz: 0, yaw, pitch: 0.3, dist: 96 } : { tx: myX * 0.45, tz: 0, yaw, pitch: 0.27, dist: 66 };
+  V.camT = tall ? { tx: V.rb.siege ? cx : myX * 0.6, tz: 0, yaw, pitch: V.rb.siege ? 0.42 : 0.3, dist: 96 } : { tx: cx, tz: 0, yaw, pitch: V.rb.siege ? 0.29 : 0.27, dist: V.rb.siege ? 76 : 66 };
   input(cv);
   V.ro = new ResizeObserver(onResize); V.ro.observe($('rt-wrap'));
 }
@@ -214,6 +217,97 @@ function ground(b, gndIm) {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, map: tex });
   return new THREE.Mesh(geo, m);
 }
+// ---------- 城牆 ----------
+// 漢代城牆是夯土牆：黃褐土色、牆頭有女牆垛口；城門上有門樓。手繪城牆圖到之前先用這組模型代替。
+const WALL_EXT = 160;
+function surf(x, z) {
+  const y = V.H.at(x, z);
+  if (!V.rb.siege || x < RT.WALL.x0 - 0.1 || x > RT.WALL.x1 + 0.1) return y;
+  const g = V.rb.gates.find(g2 => Math.abs(z - g2.z) < RT.WALL.gate / 2);
+  return g && RT.gateOpen(V.rb, g) ? y : WALL_TOP + 0.05;
+}
+let WALL_TOP = 5;
+function cityWalls(scene, gndIm) {
+  const W = RT.WALL, dep = W.x1 - W.x0, base = Math.min(...[-WALL_EXT, 0, WALL_EXT].map(z => V.H.at(W.xc, z))) - 1;
+  WALL_TOP = W.h + V.H.at(W.xc, 0);
+  const tex = makeTex(gndIm, { wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping }); tex.repeat.set(10, 0.6);
+  const earth = new THREE.MeshLambertMaterial({ color: '#c9b08a', map: tex });
+  const dark = new THREE.MeshLambertMaterial({ color: '#4a3424' }), roof = new THREE.MeshLambertMaterial({ color: '#3b3a3c' }), red = new THREE.MeshLambertMaterial({ color: '#7a3428' });
+  const g = new THREE.Group(), segs = [], merl = [];
+  const gates = V.rb.gates.map(x => x.z).sort((a, b) => a - b);
+  // 牆段（城門處留空）
+  let z0 = -WALL_EXT;
+  for (const gz of [...gates, WALL_EXT + RT.WALL.gate]) {
+    const z1 = gz - W.gate / 2;
+    if (z1 > z0) {
+      const h = WALL_TOP - base;
+      // 牆身略有收分：底寬頂窄
+      const bx = new THREE.BoxGeometry(dep, h, z1 - z0, 1, 1, 1); const pos = bx.attributes.position;
+      for (let i = 0; i < pos.count; i++) if (pos.getY(i) > 0) pos.setX(i, pos.getX(i) * 0.82);
+      segs.push(bx.translate(W.xc, base + h / 2, (z0 + z1) / 2));
+      // 外緣女牆垛口
+      for (let z = z0 + 0.6; z < z1 - 0.6; z += 1.6) merl.push(new THREE.BoxGeometry(0.5, 0.9, 0.9).translate(W.xc - dep * 0.41 + 0.25, WALL_TOP + 0.45, z));
+      merl.push(new THREE.BoxGeometry(0.4, 0.45, z1 - z0).translate(W.xc - dep * 0.41 + 0.2, WALL_TOP + 0.22, (z0 + z1) / 2));
+    }
+    z0 = gz + W.gate / 2;
+  }
+  g.add(new THREE.Mesh(mergeGeometries(segs), earth));
+  g.add(new THREE.Mesh(mergeGeometries(merl), earth));
+  // 城門：兩側門墩＋門扇＋門樓
+  V.gateVis = [];
+  for (const gt of V.rb.gates) {
+    const gg = new THREE.Group(); gg.position.set(W.xc, 0, gt.z);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.6, WALL_TOP - base - 0.4, W.gate - 0.2), dark); door.position.set(-dep * 0.25, base + (WALL_TOP - base - 0.4) / 2, 0);
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(dep * 0.9, 1.1, W.gate + 0.4), earth); lintel.position.y = WALL_TOP - 0.55;
+    const hall = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(dep * 0.7, 2.6, W.gate + 2), red); body.position.y = WALL_TOP + 1.3;
+    const rf = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4, 1).rotateY(Math.PI / 4).scale(dep * 0.72, 1.8, (W.gate + 4) * 0.72), roof); rf.position.y = WALL_TOP + 3.5;
+    hall.add(body, rf);
+    gg.add(door, lintel, hall);
+    g.add(gg);
+    V.gateVis.push({ gt, door, hall, broken: false });
+  }
+  // 本陣：城中大纛
+  const k = V.rb.keep;
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 11, 6), dark); pole.position.set(k.x, V.H.at(k.x, k.z) + 5.5, k.z);
+  const keepHall = new THREE.Group();
+  const kb = new THREE.Mesh(new THREE.BoxGeometry(9, 3.4, 12), red); kb.position.y = 1.7;
+  const kr = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4, 1).rotateY(Math.PI / 4).scale(8.4, 2.6, 11), roof); kr.position.y = 4.6;
+  const kp = new THREE.Mesh(new THREE.BoxGeometry(11, 0.8, 14), earth); kp.position.y = 0.2;
+  keepHall.add(kp, kb, kr); keepHall.position.set(k.x + 9, V.H.at(k.x + 9, k.z), k.z);
+  g.add(pole, keepHall);
+  scene.add(g);
+  // 雲梯：每隊最多三架，攀城時出現
+  const lg = [];
+  for (const sx of [-0.35, 0.35]) lg.push(new THREE.BoxGeometry(0.12, 1, 0.12).translate(0, 0.5, sx));
+  for (let i = 1; i < 10; i++) lg.push(new THREE.BoxGeometry(0.08, 0.06, 0.7).translate(0, i / 10, 0));
+  const lgeo = mergeGeometries(lg), lmat = new THREE.MeshLambertMaterial({ color: '#6b4c2e' });
+  V.ladders = Array.from({ length: 12 }, () => { const m = new THREE.Mesh(lgeo, lmat); m.visible = false; scene.add(m); return m; });
+  return g;
+}
+function animCity(dt) {
+  if (!V.city) return;
+  for (const gv of V.gateVis) {
+    if (!gv.broken && RT.gateOpen(V.rb, gv.gt)) {
+      gv.broken = true; gv.door.rotation.z = 1.35; gv.door.position.x -= 2; gv.door.position.y = V.H.at(RT.WALL.x0, gv.gt.z) + 0.3; gv.door.scale.y = 0.6;
+      gv.hall.rotation.z = -0.12; gv.hall.position.y = -0.6;
+    }
+  }
+  // 雲梯斜靠在牆外，隨攀爬進度慢慢立起
+  let li = 0;
+  for (const ru of V.rb.units) {
+    if (!(ru.climb > 0) || li >= V.ladders.length) continue;
+    const n = Math.min(3, Math.max(1, Math.round(ru.width / 6)));
+    for (let j = 0; j < n && li < V.ladders.length; j++, li++) {
+      const m = V.ladders[li], z = ru.z + (j - (n - 1) / 2) * ru.width / n;
+      const y0 = V.H.at(RT.WALL.x0 - 2.4, z), len = Math.hypot(WALL_TOP + 1 - y0, 2.4);
+      m.visible = true; m.position.set(RT.WALL.x0 - 2.4, y0, z); m.scale.y = len;
+      m.rotation.z = -Math.atan2(2.4, WALL_TOP + 1 - y0);
+    }
+  }
+  for (; li < V.ladders.length; li++) V.ladders[li].visible = false;
+}
+
 // 林地與遠處零星的樹：也是立繪（松、闊葉），不會動
 function treeSprites(b) {
   const out = [], add = (x, z, k, i) => out.push({ kind: 'tree', pose: hash(i, 91) < 0.55 ? 0 : 1, x, z, yaw: 0, sc: k, y: 0, rot: 0, fi: 0, dead: false, still: true, flip: hash(i, 92) < 0.5 });
@@ -282,8 +376,9 @@ function soldiers(art) {
   const k = Math.min(1, BUDGET / Math.max(1, sumN));
   V.vis = []; V.sprites = [];
   for (const ru of rb.units) {
-    const n = Math.max(6, Math.round(ru.f.n * k));
-    const cols = Math.max(2, Math.round(ru.f.cols * Math.sqrt(k))), rows = Math.ceil(n / cols);
+    // 衝車一輛就是一張大圖，只放幾輛
+    const n = ru.type === 'siege' ? Math.max(3, Math.round(ru.f.n * k / 7)) : Math.max(6, Math.round(ru.f.n * k));
+    const cols = ru.type === 'siege' ? Math.min(n, 3) : Math.max(2, Math.round(ru.f.cols * Math.sqrt(k))), rows = Math.ceil(n / cols);
     // 間距放大，讓排出來的方陣與規則層的隊形一樣大
     const sx = ru.f.cols * ru.f.sx / cols, sz = ru.f.rows * ru.f.sz / rows;
     const vis = { ru, n, cols, rows, sx, sz, per: ru.max / n, sold: [], slots: [], aliveN: n, flags: [], dmgSec: 0, lastTroops: ru.troops };
@@ -349,13 +444,16 @@ function banners(ru) {
 }
 
 // 方陣槽位（隊形座標：fwd 往前、lat 往右），前排在前；陣亡從後排補位
+// 在牆頭上只排兩列，沿著城牆拉長
+const colsOf = vis => (vis.ru.zone === 'wall' ? Math.max(1, Math.ceil(vis.aliveN / 2)) : vis.cols);
 function slotLocal(vis, i) {
-  const alive = vis.aliveN, rows = Math.max(1, Math.ceil(alive / vis.cols));
-  const row = Math.floor(i / vis.cols), col = i % vis.cols;
-  const inRow = row === rows - 1 ? alive - row * vis.cols : vis.cols;
-  const fwd = (rows - 1) * vis.sz / 2 - row * vis.sz;
-  const lat = (col - (Math.max(1, inRow) - 1) / 2) * vis.sx;
-  return { fwd, lat };
+  const alive = vis.aliveN, cols = colsOf(vis), wall = cols !== vis.cols, rows = Math.max(1, Math.ceil(alive / cols));
+  const sz = wall ? 1.3 : vis.sz, sx = wall ? Math.min(vis.sx, vis.ru.width / cols) : vis.sx;
+  const row = Math.floor(i / cols), col = i % cols;
+  const inRow = row === rows - 1 ? alive - row * cols : cols;
+  const fwd = (rows - 1) * sz / 2 - row * sz;
+  const lat = (col - (Math.max(1, inRow) - 1) / 2) * sx;
+  return { fwd, lat, row };
 }
 function placeInit(vis) {
   const ru = vis.ru, fx = Math.cos(ru.face), fz = Math.sin(ru.face);
@@ -394,8 +492,13 @@ function animSoldiers(dt, simDt, t) {
     const foe = fight ? RT.unitById(V.rb, ru.engaged[0]) : null;
     for (const s of vis.sold) {
       if (s.dead) { dieStep(s, dt); continue; }
-      const l = slotLocal(vis, s.slot), row = Math.floor(s.slot / vis.cols);
+      const l = slotLocal(vis, s.slot), row = l.row;
       let tx = ru.x + fx * l.fwd - fz * l.lat + s.jx, tz = ru.z + fz * l.fwd + fx * l.lat + s.jz;
+      // 牆頭的兵不要掉出牆外
+      if (ru.zone === 'wall') tx = clampN(tx, RT.WALL.x0 + 0.6, RT.WALL.x1 - 0.6);
+      // 攀城：前排貼到牆腳、沿雲梯往上爬
+      const climbing = ru.climb > 0 && row === 0;
+      if (climbing) tx = RT.WALL.x0 - 1.2 - hash(s.slot, ru.id, 12) * 1.2;
       if (rout) { tx += (hash(s.slot, ru.id, 9) - 0.5) * 10 - fx * hash(s.slot, 7) * 6; tz += (hash(s.slot, ru.id, 10) - 0.5) * 10; }
       // 前兩排壓上去接戰
       let lunge = 0;
@@ -416,6 +519,7 @@ function animSoldiers(dt, simDt, t) {
       if (moving) s.ph += simDt * (ru.type === 'cav' ? 11 : 8) * (rout ? 1.4 : 1);
       // 一張圖的動畫：步伐上下、左右輕搖；接戰時前兩排輪流換成攻擊圖
       s.y = moving ? Math.abs(Math.sin(s.ph)) * (ru.type === 'cav' ? 0.22 : 0.1) : 0;
+      if (climbing) s.y = Math.max(0, (ru.climb * 1.15 - hash(s.slot, ru.id, 13) * 0.5)) * (WALL_TOP - V.H.at(s.x, s.z));
       s.rot = moving ? Math.sin(s.ph) * (ru.type === 'cav' ? 0.035 : 0.05) : ru.conf > 0 ? Math.sin(t * 2 + s.ph) * 0.12 : 0;
       s.pose = fight && row <= 1 ? (lunge > (row === 0 ? 0.42 : 0.25) ? 1 : 0) : 0;
       if (fight && row <= 1) s.rot = -lunge * 0.12;
@@ -441,7 +545,7 @@ function animSoldiers(dt, simDt, t) {
       const back = -ru.depth / 2 - (i === 0 ? 2.8 : 0.8), lat = i === 0 ? 0 : (i === 1 ? -1 : 1) * ru.width * 0.38;
       const x = ru.x + fx * back - fz * lat, z = ru.z + fz * back + fx * lat;
       f.position.x += (x - f.position.x) * Math.min(1, dt * 3); f.position.z += (z - f.position.z) * Math.min(1, dt * 3);
-      f.position.y = V.H.at(f.position.x, f.position.z) - 0.1;
+      f.position.y = surf(f.position.x, f.position.z) - 0.1;
       f.rotation.y = Math.PI - ru.face + Math.PI / 2 + 0.6;
       const tilt = ru.state === 'dead' ? 1.45 : rout ? 0.5 : 0;
       f.rotation.z += (tilt * (i === 2 ? -1 : 1) - f.rotation.z) * Math.min(1, dt * 2);
@@ -460,14 +564,14 @@ function writeSprites(t) {
     // 立繪預設朝右；面向與鏡頭右方相反就翻面
     if (!s.still) { const face = Math.cos(s.yaw) * CR.x + Math.sin(s.yaw) * CR.z; if (Math.abs(face) > 0.2 || s.flip == null) s.flip = face < 0; }
     const sc = s.sc;
-    const y = V.H.at(s.x, s.z) + s.y;
+    const gy = s.still ? V.H.at(s.x, s.z) : surf(s.x, s.z), y = gy + s.y;
     A.iPos.setXYZ(i, s.x, y, s.z);
     A.iSize.setXY(i, f.w * sc * (s.flip ? -1 : 1), f.h * sc);
     A.iUV.setXYZW(i, u[0], u[1], u[2], u[3]);
     const dk = s.still ? 0.92 : s.dead ? 0.62 + 0.38 * (1 - Math.min(1, Math.max(0, s.dieT))) : s.vis.ru.conf > 0 ? 0.85 : 1;
     A.iCol.setXYZW(i, dk, dk, dk, 1);
     A.iRot.setX(i, s.flip ? -s.rot : s.rot);
-    S2.iPos.setXYZ(i, s.x, V.H.at(s.x, s.z), s.z);
+    S2.iPos.setXYZ(i, s.x, gy, s.z);
     S2.iSize.setXY(i, f.w * sc * (s.dead ? 0.9 : s.still ? 0.7 : 0.75), (s.still ? 3 : s.kind === 'cav' || s.kind === 'gen' ? 1.3 : 0.9) * sc);
     if (s.dead && !s.untinted && s.dieT >= 1) { s.untinted = true; S2.iTint.setW(i, 0); S2.iTint.needsUpdate = true; }
   });
@@ -552,8 +656,8 @@ function volley(ev) {
     const s = shooters[Math.floor(Math.random() * shooters.length)];
     const fw = (Math.random() - 0.5) * e.depth, lt = (Math.random() - 0.5) * e.width;
     const A = V.fx.arrows, ar = A.list[A.i]; A.i = (A.i + 1) % A.list.length;
-    Object.assign(ar, { on: true, x0: s.x, y0: V.H.at(s.x, s.z) + 0.9, z0: s.z, x1: e.x + fx * fw - fz * lt, z1: e.z + fz * fw + fx * lt, t0: V.rb.t + Math.random() * 0.25, dur: ev.flight * (0.9 + Math.random() * 0.15), stick: 0 });
-    ar.y1 = V.H.at(ar.x1, ar.z1) + 0.1; ar.h = Math.hypot(ar.x1 - ar.x0, ar.z1 - ar.z0) * 0.16 + 2;
+    Object.assign(ar, { on: true, x0: s.x, y0: surf(s.x, s.z) + 0.9, z0: s.z, x1: e.x + fx * fw - fz * lt, z1: e.z + fz * fw + fx * lt, t0: V.rb.t + Math.random() * 0.25, dur: ev.flight * (0.9 + Math.random() * 0.15), stick: 0 });
+    ar.y1 = surf(ar.x1, ar.z1) + 0.1; ar.h = Math.hypot(ar.x1 - ar.x0, ar.z1 - ar.z0) * 0.16 + 2;
   }
   AU.sfx('arrow');
 }
@@ -641,7 +745,7 @@ function orderLine(scene) {
 }
 function rings() {
   const ru = V.sel && RT.unitById(V.rb, V.sel);
-  const place = (m, u, pad) => { m.visible = true; m.position.set(u.x, V.H.at(u.x, u.z) + 0.25, u.z); const r = Math.hypot(u.width, u.depth) / 2 + pad; m.scale.set(r, 1, r); };
+  const place = (m, u, pad) => { m.visible = true; m.position.set(u.x, surf(u.x, u.z) + 0.25, u.z); const r = Math.hypot(u.width, u.depth) / 2 + pad; m.scale.set(r, 1, r); };
   if (ru && RT.fighting(ru)) {
     place(V.ring, ru, 1.2);
     const o = ru.order, tgt = o.k === 'atk' ? RT.unitById(V.rb, o.id) : null;
@@ -649,7 +753,7 @@ function rings() {
     const to = tgt ? tgt : o.k === 'move' ? o : null;
     if (to) {
       const p = V.line.geometry.attributes.position;
-      p.setXYZ(0, ru.x, V.H.at(ru.x, ru.z) + 0.5, ru.z); p.setXYZ(1, to.x, V.H.at(to.x, to.z) + 0.5, to.z); p.needsUpdate = true;
+      p.setXYZ(0, ru.x, surf(ru.x, ru.z) + 0.5, ru.z); p.setXYZ(1, to.x, surf(to.x, to.z) + 0.5, to.z); p.needsUpdate = true;
       V.line.computeLineDistances(); V.line.visible = true;
     } else V.line.visible = false;
   } else { V.ring.visible = V.tring.visible = V.line.visible = false; }
@@ -678,6 +782,8 @@ function groundAt(cx, cy) {
   const r = V.three.renderer.domElement.getBoundingClientRect();
   NDC.set((cx - r.left) / r.width * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
   RAY.setFromCamera(NDC, V.three.cam);
+  // 點在城牆上：取牆頭的點（點牆頭＝上城、點牆上的部隊）
+  if (V.city) { const h = RAY.intersectObject(V.city, true)[0]; if (h && h.point.x > RT.WALL.x0 - 1 && h.point.x < RT.WALL.x1 + 1) return { x: RT.WALL.xc, z: h.point.z }; }
   PLANE.constant = -V.H.at(V.camS.tx, V.camS.tz);
   return RAY.ray.intersectPlane(PLANE, HIT) ? { x: HIT.x, z: HIT.z } : null;
 }
@@ -781,7 +887,7 @@ function onResize() {
 // ---------- 介面 ----------
 function hud(plan) {
   const b = V.rb.b;
-  $('rt-top').innerHTML = `<div class="rt-title">${E.esc(b.ambush ? `伏擊・${b.kind}` : `野戰・${b.kind}`)}・${E.esc(b.cityName)}</div>
+  $('rt-top').innerHTML = `<div class="rt-title">${E.esc(V.rb.siege ? `攻城・${b.cityName}` : `${b.ambush ? '伏擊' : '野戰'}・${b.kind}・${b.cityName}`)}</div>
     <div class="rt-bal"><span class="rt-fa" id="rt-fa"></span><div class="rt-barw"><i id="rt-ba"></i><i id="rt-bd"></i></div><span class="rt-fd" id="rt-fd"></span></div>
     <div class="rt-clock" id="rt-clock"></div>`;
   $('rt-ctl').innerHTML = `<button class="btn rt-play red" data-a="play">▶ 開戰</button>
@@ -803,7 +909,7 @@ function hud(plan) {
     const me = V.sel && RT.unitById(V.rb, V.sel); if (!me) return;
     const a = el.dataset.a;
     if (a === 'sig') { RT.useSig(V.rb, me.id); }
-    else if (a === 'rouse') castTac(me, 'rouse');
+    else if (a === 'rouse' || a === 'rocks') castTac(me, a);
     else if (a === 'fire' || a === 'confuse') { V.mode = V.mode === a ? null : a; hint(V.mode ? (a === 'fire' ? '點選要放火的地點或敵隊' : '點選要擾亂的敵隊') : ''); }
     else if (a === 'hold') { RT.order(V.rb, me.id, { k: 'hold' }); hint(`${me.name}隊原地固守`); }
     else if (a === 'desel') select(null);
@@ -878,11 +984,11 @@ function drawCmd() {
     : `<span class="rt-note">謀略必殺「${E.esc(me.sig.n)}」：${me.sigUsed ? '已發動' : '第一次火計或混亂成功率 +20'}</span>`) : '';
   const tb = k => { const t = RT.RT_TACTICS[k]; const ok = me.energy >= t.cost && me.conf <= 0; return `<button class="btn small ${V.mode === k ? 'sel' : ''}" data-a="${k}" ${ok ? '' : 'disabled'} title="${t.desc}">${t.name} ${t.cost}</button>`; };
   el.innerHTML = `<div class="rt-cmdh"><b>${E.esc(me.name)}隊</b><span>${TYPE_NAME[me.type]}・兵 ${Math.round(me.troops)}・士氣 ${Math.round(me.morale)}・氣力 ${Math.floor(me.energy)}</span><button class="btn small close-x" data-a="desel">✕</button></div>
-    <div class="rt-cmdb">${sigBtn}${tb('fire')}${tb('confuse')}${tb('rouse')}<button class="btn small ${me.hold ? 'sel' : ''}" data-a="hold" title="停下結陣，受到的傷害 -15%">固守</button></div>`;
+    <div class="rt-cmdb">${sigBtn}${V.rb.siege && me.zone === 'wall' ? tb('rocks') : ''}${tb('fire')}${tb('confuse')}${tb('rouse')}<button class="btn small ${me.hold ? 'sel' : ''}" data-a="hold" title="停下結陣，受到的傷害 -15%">固守</button></div>`;
   el.classList.add('on');
   V.cmdKey = cmdKey();
 }
-const cmdKey = () => { const me = V.sel && RT.unitById(V.rb, V.sel); return me ? `${me.id}|${Math.round(me.troops / 50)}|${Math.round(me.morale)}|${Math.floor(me.energy)}|${RT.canSig(V.rb, me)}|${me.sigUsed}|${me.hold}|${V.mode}|${me.state}|${me.conf > 0}` : ''; };
+const cmdKey = () => { const me = V.sel && RT.unitById(V.rb, V.sel); return me ? `${me.zone}|${me.id}|${Math.round(me.troops / 50)}|${Math.round(me.morale)}|${Math.floor(me.energy)}|${RT.canSig(V.rb, me)}|${me.sigUsed}|${me.hold}|${V.mode}|${me.state}|${me.conf > 0}` : ''; };
 let hintT = 0;
 function hint(text) {
   let h = $('rt-hint');
@@ -915,7 +1021,7 @@ function hudFrame(t) {
     const el = V.plq[ru.id];
     if (!el) continue;
     if (ru.state === 'dead' || ru.state === 'gone') { el.style.display = 'none'; continue; }
-    PV.set(ru.x, V.H.at(ru.x, ru.z) + 6.5, ru.z).project(cam);
+    PV.set(ru.x, surf(ru.x, ru.z) + 6.5, ru.z).project(cam);
     if (PV.z > 1 || Math.abs(PV.x) > 1.1 || Math.abs(PV.y) > 1.1) { el.style.display = 'none'; continue; }
     el.style.display = '';
     el.style.left = `${(PV.x * 0.5 + 0.5) * w}px`; el.style.top = `${(-PV.y * 0.5 + 0.5) * h}px`;
@@ -931,7 +1037,7 @@ function hudFrame(t) {
   const tot = RT.totals(rb), a = tot.A, d = tot.D, my = V.mySide === 'A' ? a : d, en = V.mySide === 'A' ? d : a;
   $('rt-fa').textContent = `我軍 ${E.fmt(Math.round(my))}`; $('rt-fd').textContent = `${E.fmt(Math.round(en))} 敵軍`;
   $('rt-ba').style.width = `${my / Math.max(1, my + en) * 100}%`; $('rt-bd').style.width = `${en / Math.max(1, my + en) * 100}%`;
-  const left = Math.max(0, RT.LIMIT - rb.t);
+  const left = Math.max(0, rb.limit - rb.t);
   $('rt-clock').textContent = `${V.paused ? '⏸ ' : ''}${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
   // 卡片數字
   for (const ru of rb.units) {
@@ -981,7 +1087,12 @@ function events() {
       else if (ev.tac === 'fire') { AU.sfx('fire'); banner('火計！', 'fire'); }
       else if (ev.tac === 'confuse') { AU.sfx('page'); banner('混亂！', 'good'); }
       else if (ev.tac === 'rouse') { AU.sfx('buff'); burst(ru.x, ru.z, COARSE ? 16 : 30, GLOW, 1.3, 0.35); }
+      else if (ev.tac === 'rocks') { AU.sfx('thud'); AU.sfx('gate'); for (let i = 0; i < 5; i++) burst(ev.x - Math.random() * 3, ev.z + (Math.random() - 0.5) * ev.w, COARSE ? 6 : 12, DUST, 2, 0.55); V.shake = 0.4; banner('落石！', ru.side === V.mySide ? 'good' : 'bad'); }
     }
+    else if (ev.k === 'ram') { AU.sfx('thud'); burst(RT.WALL.x0 - 1, ev.z, COARSE ? 5 : 10, DUST, 1.6, 0.45); }
+    else if (ev.k === 'gatebreak') { AU.sfx('gate'); AU.sfx('thud'); for (let i = 0; i < 4; i++) burst(RT.WALL.x0 + Math.random() * 4, ev.z + (Math.random() - 0.5) * 6, COARSE ? 12 : 26, DUST, 2.6, 0.6); V.shake = 1; banner('城門被攻破了！', V.mySide === 'A' ? 'good' : 'bad'); }
+    else if (ev.k === 'scaled') { AU.sfx('clash'); banner(`${ru.name}隊登上城頭！`, ru.side === V.mySide ? 'good' : 'bad'); }
+    else if (ev.k === 'ladder') { if (ru.side !== V.mySide && !ru.ladHint) { ru.ladHint = true; hint('敵軍架雲梯了！選牆上的部隊按「落石」，或調兵堵住'); } }
     else if (ev.k === 'over') over(ev);
   }
 }
@@ -1002,7 +1113,7 @@ function frame(now) {
   const t = now / 1000;
   // 畫面的時間跟著模擬走（暫停時士卒也停住，只剩旗幟與煙）
   const visDt = V.paused ? 0 : Math.min(0.2, simDt || (V.rb.over ? dt * 0.4 : 0));
-  animSoldiers(dt, visDt, V.rb.t + (V.paused ? 0 : 0));
+  animSoldiers(dt, visDt, V.rb.t + (V.paused ? 0 : 0)); animCity(dt);
   emitFx(visDt, dt);
   V.fx.dust.update(V.paused ? dt * 0.15 : Math.max(dt * 0.25, visDt)); V.fx.fire.update(V.paused ? dt * 0.15 : Math.max(dt * 0.25, visDt));
   animArrows(visDt);
@@ -1069,6 +1180,6 @@ function dispose() {
 // advance(秒)：不靠畫面更新直接推進模擬與動畫（無 GPU 的測試機也能截到戰鬥中段）
 function advance(sec) {
   const n = Math.round(sec / RT.STEP);
-  for (let i = 0; i < n && !V.rb.over; i++) { RT.step(V.rb); events(); animSoldiers(RT.STEP, RT.STEP, V.rb.t); emitFx(RT.STEP, RT.STEP); V.fx.dust.update(RT.STEP); V.fx.fire.update(RT.STEP); animArrows(RT.STEP); }
+  for (let i = 0; i < n && !V.rb.over; i++) { RT.step(V.rb); events(); animSoldiers(RT.STEP, RT.STEP, V.rb.t); animCity(RT.STEP); emitFx(RT.STEP, RT.STEP); V.fx.dust.update(RT.STEP); V.fx.fire.update(RT.STEP); animArrows(RT.STEP); }
 }
 if (typeof location !== 'undefined' && location.search.includes('debug')) window.__rt = { get V() { return V; }, RT, advance, cam: o => Object.assign(V.camT, o) && Object.assign(V.camS, o) };

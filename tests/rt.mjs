@@ -120,6 +120,90 @@ test('結算寫回棋盤戰場物件：覆沒的部隊兵力歸零', () => {
   assert.deepEqual(r, T.result(s, rb.b));
 });
 
+// ---------- 攻城 ----------
+function siegePlan(s, A, ta, troops = 6000, seed = 3, city = '陳留') {
+  return { faction: 'liu', to: cid(s, city), seed, units: A.map((n, i) => ({ genId: G(s, n).id, troops, type: ta[i] })) };
+}
+const run = (rb, sec) => { const end = rb.t + sec; while (!rb.over && rb.t < end) RT.step(rb); };
+const hold = (rb, side) => { rb.auto[side] = false; for (const ru of RT.live(rb, side)) RT.order(rb, ru.id, { k: 'hold' }); };
+
+test('攻城建立：守軍在牆上或城內，騎兵不上牆，時限四分鐘', () => {
+  const s = s0(), rb = RT.createRT(s, siegePlan(s, LIU, TL));
+  assert.ok(rb.siege); assert.equal(rb.limit, RT.SIEGE_LIMIT);
+  assert.ok(rb.gates.length >= 1 && rb.keep.x > RT.WALL.x1);
+  for (const ru of rb.units) {
+    if (ru.side === 'A') { assert.equal(ru.zone, 'out'); assert.ok(ru.x < RT.WALL.x0); continue; }
+    assert.ok(ru.zone === 'wall' || ru.zone === 'in', ru.name);
+    if (ru.type === 'cav') assert.equal(ru.zone, 'in');
+  }
+  assert.ok(rb.units.some(u => u.side === 'D' && u.zone === 'wall'));
+});
+
+test('城牆擋路：城門未破時騎兵進不了城', () => {
+  const s = s0(), rb = RT.createRT(s, siegePlan(s, ['關羽'], ['cav']));
+  hold(rb, 'D'); rb.auto.A = false;
+  const a = RT.live(rb, 'A')[0];
+  RT.order(rb, a.id, { k: 'move', x: rb.keep.x, z: rb.keep.z });
+  run(rb, 40);
+  assert.equal(a.zone, 'out'); assert.ok(a.x < RT.WALL.x0, `x ${a.x}`);
+});
+
+test('衝車撞破城門後，部隊可以從城門進城', () => {
+  const s = s0(), rb = RT.createRT(s, siegePlan(s, ['劉備', '關羽'], ['siege', 'cav'], 8000));
+  for (const ru of RT.live(rb, 'D')) { ru.troops = 1; ru.morale = 100; }
+  hold(rb, 'D'); rb.auto.A = false;
+  const [ram, cav] = RT.live(rb, 'A'), g = rb.gates[0], hp0 = rb.b.gateHp[g.k];
+  RT.order(rb, ram.id, { k: 'move', x: rb.keep.x, z: g.z });
+  run(rb, 50);
+  assert.ok(rb.b.gateHp[g.k] < hp0, '城門應受損');
+  run(rb, 100);
+  assert.ok(RT.gateOpen(rb, g), `城門應被攻破 ${rb.b.gateHp[g.k]}`);
+  RT.order(rb, cav.id, { k: 'move', x: rb.keep.x, z: rb.keep.z });
+  run(rb, 40);
+  assert.ok(cav.zone === 'in' || rb.over, `騎兵應進城 ${cav.zone} ${cav.x}`);
+});
+
+test('雲梯：槍兵貼牆攀城，登上城頭', () => {
+  const s = s0(), rb = RT.createRT(s, siegePlan(s, ['趙雲'], ['spear'], 8000));
+  for (const ru of RT.live(rb, 'D')) { ru.troops = Math.min(ru.troops, 300); }
+  hold(rb, 'D'); rb.auto.A = false;
+  const a = RT.live(rb, 'A')[0];
+  const far = rb.gates.reduce((z, g) => (Math.abs(g.z) > Math.abs(z) ? g.z : z), 0) > 0 ? -20 : 20;
+  RT.order(rb, a.id, { k: 'move', x: rb.keep.x, z: far });
+  let ladder = false, scaled = false;
+  const end = rb.t + 90;
+  while (!rb.over && rb.t < end && !scaled) { RT.step(rb); for (const e of rb.ev) { if (e.k === 'ladder') ladder = true; if (e.k === 'scaled') scaled = true; } rb.ev.length = 0; }
+  assert.ok(ladder, '應架雲梯'); assert.ok(scaled, '應登上城頭'); assert.ok(a.zone === 'wall' || a.zone === 'in');
+});
+
+test('落石：只有牆上的守軍能用，砸中牆下的敵軍', () => {
+  const s = s0(), rb = RT.createRT(s, siegePlan(s, ['趙雲'], ['spear'], 8000));
+  hold(rb, 'D'); rb.auto.A = false;
+  const w = RT.live(rb, 'D').find(u => u.zone === 'wall'), inner = RT.live(rb, 'D').find(u => u.zone === 'in'), a = RT.live(rb, 'A')[0];
+  w.energy = inner && (inner.energy = 100) && 100 || 100;
+  assert.ok(RT.canTactic(rb, w, 'rocks')); if (inner) assert.ok(!RT.canTactic(rb, inner, 'rocks'));
+  assert.ok(!RT.canTactic(rb, a, 'rocks'));
+  a.x = RT.WALL.x0 - 3; a.z = w.z; const t0 = a.troops;
+  assert.ok(RT.useTactic(rb, w.id, 'rocks').ok);
+  assert.ok(a.troops < t0, '牆下的敵軍應受損');
+});
+
+test('攻城 AI 對打：兵多才攻得下；守到日落算守方勝，不是平手', () => {
+  const w = { big: 0, even: 0 };
+  for (let seed = 1; seed <= 4; seed++) {
+    const s = s0(), rb = RT.createRT(s, siegePlan(s, LIU, ['spear', 'cav', 'siege', 'spear', 'bow'], 6000, seed));
+    RT.autoRun(rb); assert.ok(rb.over); if (rb.winner === 'A') w.big++;
+    const r = RT.settle(rb); assert.deepEqual(r, T.result(s, rb.b));
+    const s2 = s0(), rb2 = RT.createRT(s2, siegePlan(s2, LIU, ['spear', 'cav', 'siege', 'spear', 'bow'], 1800, seed));
+    RT.autoRun(rb2); assert.ok(rb2.over); if (rb2.winner === 'A') w.even++;
+  }
+  assert.ok(w.big >= 3 && w.even <= 1, JSON.stringify(w));
+  const s = s0(), rb = RT.createRT(s, siegePlan(s, LIU, TL));
+  hold(rb, 'A'); hold(rb, 'D');
+  run(rb, RT.SIEGE_LIMIT + 1);
+  assert.ok(rb.over); assert.equal(rb.winner, 'D'); assert.ok(!rb.draw); assert.ok(rb.t >= RT.SIEGE_LIMIT - 0.2);
+});
+
 let fail = 0;
 for (const [name, fn] of tests) {
   try { fn(); console.log('通過', name); } catch (e) { fail++; console.log('失敗', name, '\n ', e.message); }
