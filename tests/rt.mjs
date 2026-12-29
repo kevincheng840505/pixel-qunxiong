@@ -204,6 +204,17 @@ test('攻城 AI 對打：兵多才攻得下；守到日落算守方勝，不是�
   assert.ok(rb.over); assert.equal(rb.winner, 'D'); assert.ok(!rb.draw); assert.ok(rb.t >= RT.SIEGE_LIMIT - 0.2);
 });
 
+test('攻城：登上城頭的攻方潰散時，退回牆外逃走', () => {
+  const s = s0(), rb = RT.createRT(s, siegePlan(s, ['趙雲', '關羽'], ['spear', 'cav'], 8000));
+  hold(rb, 'D'); hold(rb, 'A');
+  for (const ru of RT.live(rb, 'D')) ru.z += 30;
+  const a = RT.live(rb, 'A')[0];
+  a.zone = 'wall'; a.x = RT.WALL.xc; a.z = -30;
+  a.morale = 0; a.state = 'rout'; a.order = { k: 'flee' };
+  run(rb, 30);
+  assert.equal(a.zone, 'out'); assert.ok(a.x < RT.WALL.x0 - 5 || a.state === 'gone', `x ${a.x} ${a.state}`);
+});
+
 // ---------- 水戰 ----------
 function waterPlan(s, ta, td, seed = 3) { return plan(s, LIU, DONG, ta, td, seed, { water: true, terrain: 'R', name: '長江' }); }
 

@@ -360,7 +360,7 @@ function steer(rb, ru, dt) {
   ru.cross = false;
   let routed = false;
   if (rb.siege && tx != null && ru.state !== 'rout') { const r = route(rb, ru, tx, tz); routed = r.x !== tx || r.z !== tz; tx = r.x; tz = r.z; }
-  else if (rb.siege && ru.state === 'rout' && ru.zone === 'wall') tx = HALF_X + 40;
+  else if (rb.siege && ru.state === 'rout' && ru.zone === 'wall' && ru.side === 'D') tx = HALF_X + 40;
   else if (rb.siege && ru.state === 'rout' && ru.side === 'A' && ru.zone === 'in') { const g = openGate(rb, ru.z); if (g) ({ x: tx, z: tz } = viaGate(rb, ru, g, tx, ru.z)); }
   ru.goIn = rb.siege && ru.zone === 'wall' && tx != null && tx > WALL.x1;
   if (rb.siege && ru.zone === 'wall' && tx != null && !ru.goIn) {
@@ -439,8 +439,10 @@ function wallClamp(rb, ru) {
     }
     if (ru.x < WALL.x0) { ru.zone = 'out'; resize(rb); }
   } else {
-    if (ru.x > WALL.x1 + 1) { ru.zone = 'in'; resize(rb); }
-    else if (!ru.goIn || ru.state === 'rout' && ru.side === 'A') { ru.x = WALL.xc; if (!ru.engaged.length) ru.face = ru.side === 'A' ? 0 : Math.PI; }
+    // 潰散的攻方順著雲梯退回牆外；守方潰兵往城內逃
+    if (ru.state === 'rout' && ru.side === 'A') { ru.zone = 'out'; ru.x = WALL.x0 - ext - 0.3; ru.face = Math.PI; resize(rb); }
+    else if (ru.x > WALL.x1 + 1) { ru.zone = 'in'; resize(rb); }
+    else if (!ru.goIn) { ru.x = WALL.xc; if (!ru.engaged.length) ru.face = ru.side === 'A' ? 0 : Math.PI; }
   }
 }
 // 兩隊是否接觸得到：同一區、城門口內外、雲梯上的攻方與牆上守軍
