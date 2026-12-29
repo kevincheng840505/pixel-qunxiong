@@ -1,42 +1,58 @@
-// 即時會戰（試玩版）畫面：three.js 立體戰場、幾百名漢末士卒、塵土箭雨火光與旗海。
+// 即時會戰畫面：手繪立繪士卒站在 three.js 地形上，遠景是手繪背景，加上塵土箭雨火光與旗海。
 // 規則在 rtbattle.js；這裡只負責畫面、鏡頭與操作。第一次開戰時才載入（three.js 約 670 KB）。
+// 立繪都畫成朝右、略為俯視；鏡頭固定從側面看，往左走的兵左右翻面。
 import * as THREE from './vendor/three.module.min.js';
-import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
+import { RT_ART } from './rtart.js';
 import * as RT from './rtbattle.js';
 import * as AU from './audio.js';
 
 const $ = id => document.getElementById(id);
+const T_KIND = { P: '平原', H: '丘陵', F: '林地', M: '山地', G: '山道', S: '沼澤', R: '渡口' };
 const TYPE_NAME = { spear: '步兵', cav: '騎兵', bow: '弓弩', siege: '衝車' };
 const COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
-const BUDGET = COARSE ? 380 : 820;       // 全場士卒模型上限
+const BUDGET = COARSE ? 420 : 900;       // 全場士卒立繪上限
+const YAW_RANGE = 0.35;                   // 鏡頭左右可轉的幅度（立繪只有側面，不能轉太多）
 const SPEEDS = [1, 2, 3];
 const hash = (a, b = 0, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
-// ---------- 模型 ----------
-let MODELS = null;
-function loadModels() {
-  if (MODELS) return MODELS;
-  const L = new GLTFLoader();
-  MODELS = Promise.all(['unit_ji', 'unit_dao', 'unit_nu', 'unit_general'].map(n => L.loadAsync(`img/models/${n}.glb`).then(g => {
-    g.scene.updateMatrixWorld(true);
-    const body = [], tab = [];
-    g.scene.traverse(o => {
-      if (!o.isMesh) return;
-      let geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
-      for (const k of Object.keys(geo.attributes)) if (!['position', 'normal', 'color'].includes(k)) geo.deleteAttribute(k);
-      if (geo.index) geo = geo.toNonIndexed();
-      if (!geo.attributes.color) { const c = new Float32Array(geo.attributes.position.count * 3).fill(1); geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
-      else if (geo.attributes.color.itemSize === 4 || geo.attributes.color.normalized) {
-        const src = geo.attributes.color, c = new Float32Array(src.count * 3);
-        for (let i = 0; i < src.count; i++) { c[i * 3] = src.getX(i); c[i * 3 + 1] = src.getY(i); c[i * 3 + 2] = src.getZ(i); }
-        geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
-      }
-      (/tab/.test(o.material.name) ? tab : body).push(geo);
+// ---------- 立繪 ----------
+// 所有兵的立繪拼進一張圖集；背景與地面各自一張
+const FRAMES = Object.keys(RT_ART).filter(k => RT_ART[k].h);
+// 戰場地形 → 遠景與地面
+const SCENE = { 平原: ['plain', 'dirt'], 丘陵: ['hill', 'grass'], 林地: ['hill', 'grass'], 山地: ['pass', 'dirt'], 山道: ['pass', 'dirt'], 沼澤: ['river', 'grass'], 渡口: ['river', 'grass'] };
+let ART = null;
+const loadImg = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error('載入失敗 ' + src)); im.src = src; });
+function loadArt() {
+  if (ART) return ART;
+  ART = Promise.all(FRAMES.map(n => loadImg(`img/rt/${n}.webp`))).then(ims => {
+    // 架子式排列：由高到矮一排排放
+    const W = 2048, pad = 4, order = ims.map((im, i) => i).sort((a, b) => ims[b].height - ims[a].height);
+    let x = pad, y = pad, rowH = 0; const at = [];
+    for (const i of order) { const im = ims[i]; if (x + im.width + pad > W) { x = pad; y += rowH + pad; rowH = 0; } at[i] = [x, y]; x += im.width + pad; rowH = Math.max(rowH, im.height); }
+    let H = 256; while (H < y + rowH + pad) H *= 2;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const uv = {};
+    // 動畫是一條橫排（n 格一樣寬），每格各記一組圖集座標
+    ims.forEach((im, i) => {
+      const [ax, ay] = at[i], n = RT_ART[FRAMES[i]].n || 1, fw = im.width / n;
+      g.drawImage(im, ax, ay);
+      uv[FRAMES[i]] = Array.from({ length: n }, (_, j) => [(ax + j * fw) / W, 1 - (ay + im.height) / H, fw / W, im.height / H]);
     });
-    return [n.replace('unit_', ''), { body: mergeGeometries(body), tab: mergeGeometries(tab) }];
-  }))).then(Object.fromEntries);
-  return MODELS;
+    return { atlas: c, uv };
+  });
+  return ART;
+}
+// 這一仗的遠景與地面（依地形挑，每場重新載入）
+async function loadScene(kind) {
+  const [bgN, gN] = SCENE[kind] || SCENE.平原;
+  const [bg, gnd] = await Promise.all([loadImg(`img/rt/rt-bg-${bgN}.webp`), loadImg(`img/rt/rt-ground-${gN}.webp`)]);
+  return { bg, gnd };
+}
+function makeTex(src, o = {}) {
+  const t = src instanceof HTMLCanvasElement ? new THREE.CanvasTexture(src) : new THREE.Texture(src);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; Object.assign(t, o); t.needsUpdate = true; return t;
 }
 
 // ---------- 狀態 ----------
@@ -49,7 +65,10 @@ export async function runRT(env, plan, mySide, opts = {}) {
   loading = true;
   E = env;
   let models;
-  try { models = await loadModels(); } catch (e) { MODELS = null; throw e; } finally { loading = false; }
+  try {
+    const [art, sc] = await Promise.all([loadArt(), loadScene(T_KIND[plan.terrain] || '平原')]);
+    models = { ...art, ...sc };
+  } catch (e) { ART = null; throw e; } finally { loading = false; }
   return new Promise((resolve, reject) => {
     try { start(models, plan, mySide, opts, resolve); } catch (e) { abort(); reject(e); }
   });
@@ -85,56 +104,63 @@ function build(models, plan) {
   const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: !COARSE, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, COARSE ? 1.5 : 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
-  renderer.shadowMap.enabled = !COARSE; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
-  const fogC = new THREE.Color('#b9b6a4');
-  scene.fog = new THREE.Fog(fogC, 140, 380);
-  scene.background = skyTex();
-  const cam = new THREE.PerspectiveCamera(38, 1, 0.5, 900);
-  scene.add(new THREE.HemisphereLight('#e6ecf2', '#6d5a3e', 1.35));
-  const sun = new THREE.DirectionalLight('#ffe7c4', 2.4);
+  // 霧色取背景圖地平線附近的顏色，地面遠處才會融進畫裡
+  const hz = sampleRow(models.bg, 0.47).lerp(new THREE.Color(1, 1, 1), 0.12), sky = sampleRow(models.bg, 0.04);
+  scene.fog = new THREE.Fog(hz, 70, 240);
+  scene.background = sky;
+  const cam = new THREE.PerspectiveCamera(38, 1, 0.5, 1200);
+  scene.add(new THREE.HemisphereLight('#f2efe6', '#8a7a60', 1.7));
+  const sun = new THREE.DirectionalLight('#fff0d8', 1.6);
   sun.position.set(-60, 90, 50);
-  if (!COARSE) {
-    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
-    const sc = sun.shadow.camera; sc.left = -90; sc.right = 90; sc.top = 70; sc.bottom = -70; sc.near = 10; sc.far = 260;
-    sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.6;
-  }
   scene.add(sun); scene.add(sun.target);
   V.three = { renderer, scene, cam, sun };
   V.H = heightField(V.rb.b);
-  scene.add(ground(V.rb.b));
-  scene.add(farHills());
-  const tr = trees(V.rb.b); if (tr) scene.add(tr);
+  scene.add(ground(V.rb.b, models.gnd));
+  V.bgMesh = backdrop(models.bg); scene.add(V.bgMesh);
   const rv = rivers(V.rb.b); if (rv) scene.add(rv);
+  V.yaw0 = V.rb.units.filter(u => u.side === V.mySide).reduce((a, u) => a + u.x, 0) <= 0 ? 0 : Math.PI;
   soldiers(models);
   V.fx = { dust: new Particles(scene, COARSE ? 700 : 1400, false), fire: new Particles(scene, 500, true), arrows: arrows(scene), scorch: [] };
   V.ring = selRing(scene, '#7fb4ff'); V.tring = selRing(scene, '#ff6a4a');
   V.marker = selRing(scene, '#cfe3ff'); V.marker.visible = false;
   V.line = orderLine(scene);
   V.fireLights = [0, 1, 2].map(() => { const l = new THREE.PointLight('#ff8a3a', 0, 40, 1.6); scene.add(l); return l; });
-  // 鏡頭：從我軍後方斜看全場，開場由高處降下
-  // 直式手機：鏡頭轉到我軍正後方，兩軍沿螢幕長邊對陣
+  // 鏡頭：從側面略高處看，我軍在畫面左邊；開場由高處降下
   const tall = innerHeight > innerWidth;
-  const yaw = (V.mySide === 'A' ? -1 : 1) * (tall ? 1.45 : 0.7);
   const myX = V.rb.units.filter(u => u.side === V.mySide).reduce((a, u, i, l) => a + u.x / l.length, 0);
-  V.camS = { tx: myX * 0.4, tz: 0, yaw, pitch: 0.95, dist: 150 };
-  V.camT = tall ? { tx: myX * 0.5, tz: 0, yaw, pitch: 0.6, dist: 74 } : { tx: myX * 0.55, tz: 6, yaw, pitch: 0.5, dist: 70 };
+  const yaw = myX <= 0 ? 0 : Math.PI;
+  V.yaw0 = yaw;
+  V.camS = { tx: myX * 0.4, tz: 0, yaw, pitch: 0.75, dist: 150 };
+  V.camT = tall ? { tx: myX * 0.6, tz: 0, yaw, pitch: 0.3, dist: 96 } : { tx: myX * 0.45, tz: 0, yaw, pitch: 0.27, dist: 66 };
   input(cv);
   V.ro = new ResizeObserver(onResize); V.ro.observe($('rt-wrap'));
 }
 
-function skyTex() {
-  const c = document.createElement('canvas'); c.width = 4; c.height = 256;
-  const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256);
-  gr.addColorStop(0, '#6f8ea6'); gr.addColorStop(0.55, '#b5b9b0'); gr.addColorStop(1, '#cfc4a6');
-  g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+// 背景圖某一高度的平均色（0 = 頂端）
+function sampleRow(im, f) {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 1;
+  const g = c.getContext('2d'); g.drawImage(im, 0, Math.floor(im.height * f), im.width, Math.max(1, im.height * 0.04), 0, 0, 64, 1);
+  const d = g.getImageData(0, 0, 64, 1).data; let r = 0, gg = 0, b = 0;
+  for (let i = 0; i < 64; i++) { r += d[i * 4]; gg += d[i * 4 + 1]; b += d[i * 4 + 2]; }
+  return new THREE.Color().setRGB(r / 64 / 255, gg / 64 / 255, b / 64 / 255, THREE.SRGBColorSpace);
+}
+// 手繪遠景：一段圓弧幕，跟著鏡頭走，畫裡的地平線永遠對齊視線高度
+const BG_R = 900, BG_SPAN = 1.9;
+function backdrop(im) {
+  const hgt = BG_R * BG_SPAN * im.height / im.width;
+  const geo = new THREE.CylinderGeometry(BG_R, BG_R, hgt, 48, 1, true, Math.PI - BG_SPAN / 2, BG_SPAN);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: makeTex(im, { wrapS: THREE.RepeatWrapping }), side: THREE.BackSide, fog: false, depthWrite: false }));
+  // 從圓弧內側看，左右會反過來，貼圖翻回來
+  m.material.map.repeat.x = -1; m.material.map.offset.x = 1;
+  m.renderOrder = -10; m.frustumCulled = false;
+  m.userData.h = hgt;
+  return m;
 }
 
 // 地形高度：丘陵隆起、山岳高聳、河道下陷，加一點起伏
 function heightField(b) {
-  const W = 320, D = 240, S = 2, nx = W / S + 1, nz = D / S + 1, h = new Float32Array(nx * nz);
+  const W = 400, D = 400, S = 2, nx = W / S + 1, nz = D / S + 1, h = new Float32Array(nx * nz);
   const bumps = [];
   for (const t of b.tiles) {
     const p = RT.hexXZ(t.q, t.r);
@@ -146,9 +172,6 @@ function heightField(b) {
     const x = -W / 2 + i * S, z = -D / 2 + j * S;
     let v = Math.sin(x * 0.045 + 1.3) * Math.cos(z * 0.06) * 0.45 + Math.sin(x * 0.13 + z * 0.09) * 0.18;
     for (const [bx, bz, a, s] of bumps) { const d2 = (x - bx) ** 2 + (z - bz) ** 2; if (d2 < s * s * 9) v += a * Math.exp(-d2 / (2 * s * s)); }
-    // 戰場外圍緩緩升起，收住視野
-    const ex = Math.max(0, Math.abs(x) - 82), ez = Math.max(0, Math.abs(z) - 52);
-    v += (ex * ex + ez * ez) * 0.004;
     h[j * nx + i] = v;
   }
   const at = (x, z) => {
@@ -161,7 +184,7 @@ function heightField(b) {
 }
 const clampN = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-function ground(b) {
+function ground(b, gndIm) {
   const { W, D, at } = V.H;
   const geo = new THREE.PlaneGeometry(W, D, W / 2, D / 2); geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position, col = new Float32Array(pos.count * 3);
@@ -170,7 +193,7 @@ function ground(b) {
     const x = pos.getX(i), z = pos.getZ(i), y = at(x, z);
     pos.setY(i, y);
     const t = RT.tileXZ(b, x, z).t, n = hash(Math.round(x * 0.35), Math.round(z * 0.35), 3), n2 = Math.sin(x * 0.07) * Math.cos(z * 0.05);
-    tmp.copy(cGrass).lerp(cGrass2, clampN(0.5 + n2 * 0.5 + (n - 0.5) * 0.3, 0, 1));
+    tmp.copy(cGrass).lerp(cGrass2, clampN(0.5 + n2 * 0.5 + (n - 0.5) * 0.3, 0, 1)).lerp(WHITE, 0.7);
     if (Math.abs(x) <= 68 && Math.abs(z) <= 42) {
       if (t === 'forest') tmp.lerp(cForest, 0.6);
       if (t === 'hill' || t === 'mountain') tmp.lerp(cHill, clampN(y / 4, 0, 0.8));
@@ -178,69 +201,30 @@ function ground(b) {
       // 兩軍之間：踩踏出的黃土
       tmp.lerp(cDirt, clampN(0.25 - Math.abs(z) / 220 + (n - 0.5) * 0.2, 0, 0.35));
     }
+    tmp.lerp(WHITE, 0.25);
     col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.computeVertexNormals();
-  const m = new THREE.MeshLambertMaterial({ vertexColors: true, map: detailTex() });
-  const mesh = new THREE.Mesh(geo, m); mesh.receiveShadow = true;
-  return mesh;
+  // 手繪地面圖：鏡像重複鋪滿，接縫不明顯
+  const tex = makeTex(gndIm, { wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping });
+  tex.repeat.set(W / (24 * gndIm.width / gndIm.height), D / 24);
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, map: tex });
+  return new THREE.Mesh(geo, m);
 }
-// 草地細紋：灰階雜點，重複貼滿
-function detailTex() {
-  const c = document.createElement('canvas'); c.width = c.height = 256;
-  const g = c.getContext('2d'); g.fillStyle = '#d8d8d8'; g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 5000; i++) {
-    const v = 150 + Math.floor(hash(i, 1) * 105);
-    g.fillStyle = `rgb(${v},${v},${v})`;
-    const x = hash(i, 2) * 256, y = hash(i, 3) * 256;
-    g.fillRect(x, y, 1 + hash(i, 4) * 2, 2 + hash(i, 5) * 4);
-  }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(48, 36); t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
-}
-// 遠山：一圈青綠山巒，霧色收進天際
-function farHills() {
-  const g = new THREE.Group(), mat = new THREE.MeshLambertMaterial({ color: '#6f8a7c', flatShading: true });
-  const mat2 = new THREE.MeshLambertMaterial({ color: '#8aa092', flatShading: true });
-  for (let i = 0; i < 46; i++) {
-    const a = i / 46 * Math.PI * 2 + hash(i, 9) * 0.1, r = 230 + hash(i, 10) * 90;
-    const h = 22 + hash(i, 11) * 48, w = 30 + hash(i, 12) * 40;
-    const m = new THREE.Mesh(new THREE.ConeGeometry(w, h, 6 + (i % 3), 1), i % 2 ? mat : mat2);
-    m.position.set(Math.cos(a) * r, h / 2 - 4, Math.sin(a) * r * 0.8); m.rotation.y = hash(i, 13) * 3;
-    g.add(m);
-  }
-  return g;
-}
-// 林地：松樹（三層錐）
-function trees(b) {
-  const pts = [];
+// 林地與遠處零星的樹：也是立繪（松、闊葉），不會動
+function treeSprites(b) {
+  const out = [], add = (x, z, k, i) => out.push({ kind: 'tree', pose: hash(i, 91) < 0.55 ? 0 : 1, x, z, yaw: 0, sc: k, y: 0, rot: 0, fi: 0, dead: false, still: true, flip: hash(i, 92) < 0.5 });
+  let i = 0;
   for (const t of b.tiles) {
     if (t.t !== 'forest') continue;
     const p = RT.hexXZ(t.q, t.r);
-    for (let i = 0; i < 5; i++) pts.push([p.x + (hash(t.q, t.r, i) - 0.5) * 7, p.z + (hash(t.r, t.q, i + 40) - 0.5) * 6, 0.8 + hash(i, t.q, t.r) * 0.5]);
+    for (let j = 0; j < 3; j++) add(p.x + (hash(t.q, t.r, j) - 0.5) * 7, p.z + (hash(t.r, t.q, j + 40) - 0.5) * 6, 0.55 + hash(j, t.q, t.r) * 0.3, i++);
   }
-  // 戰場邊緣零星樹叢
-  for (let i = 0; i < 70; i++) {
-    const x = (hash(i, 71) - 0.5) * 230, z = (hash(i, 72) > 0.5 ? 1 : -1) * (46 + hash(i, 73) * 40);
-    pts.push([x, z, 1 + hash(i, 74) * 0.9]);
-  }
-  for (let i = 0; i < 30; i++) pts.push([(hash(i, 75) > 0.5 ? 1 : -1) * (74 + hash(i, 76) * 30), (hash(i, 77) - 0.5) * 120, 1 + hash(i, 78) * 0.8]);
-  if (!pts.length) return null;
-  const parts = [];
-  const paint = (geo, hex) => { const c = new THREE.Color(hex), a = new Float32Array(geo.attributes.position.count * 3); for (let i = 0; i < a.length; i += 3) { a[i] = c.r; a[i + 1] = c.g; a[i + 2] = c.b; } geo.setAttribute('color', new THREE.BufferAttribute(a, 3)); return geo.toNonIndexed ? (geo.index ? geo.toNonIndexed() : geo) : geo; };
-  parts.push(paint(new THREE.CylinderGeometry(0.14, 0.2, 1.6, 5).translate(0, 0.8, 0), '#4a3626'));
-  parts.push(paint(new THREE.ConeGeometry(1.5, 2.0, 7).translate(0, 2.1, 0), '#34502e'));
-  parts.push(paint(new THREE.ConeGeometry(1.15, 1.7, 7).translate(0, 3.0, 0), '#3d5c33'));
-  parts.push(paint(new THREE.ConeGeometry(0.75, 1.4, 7).translate(0, 3.8, 0), '#48693a'));
-  for (const p of parts) for (const k of Object.keys(p.attributes)) if (!['position', 'normal', 'color'].includes(k)) p.deleteAttribute(k);
-  const geo = mergeGeometries(parts);
-  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), pts.length);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-  pts.forEach(([x, z, k], i) => { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(i, 80) * 6); m.compose(p.set(x, V.H.at(x, z) - 0.2, z), q, s.set(k * 0.85, k * (0.7 + hash(i, 81) * 0.3), k * 0.85)); mesh.setMatrixAt(i, m); });
-  mesh.castShadow = true; mesh.receiveShadow = true;
-  return mesh;
+  // 戰場遠側（背對鏡頭那一邊）的樹叢，增加景深
+  const far = V.yaw0 === 0 ? -1 : 1;
+  for (let j = 0; j < 46; j++) add((hash(j, 71) - 0.5) * 260, far * (50 + hash(j, 73) * 70), 0.6 + hash(j, 74) * 0.5, i++);
+  return out;
 }
 function rivers(b) {
   const geos = [];
@@ -250,12 +234,51 @@ function rivers(b) {
 }
 
 // ---------- 士卒 ----------
-// 每兵種、每陣營一組 InstancedMesh（身體＋染勢力色的戰袍）。死者倒地後留在原地成為屍體。
-function soldiers(models) {
+// 全場士卒是同一批面向鏡頭的立繪（一次畫完），腳下各有一塊淡影。死者換成倒地圖、留在原地成為屍體。
+const SPRITE_VS = `
+  attribute vec3 iPos; attribute vec2 iSize; attribute vec4 iUV; attribute vec4 iCol; attribute float iRot;
+  varying vec2 vUv; varying vec4 vCol; varying float vFog;
+  uniform float uFogNear, uFogFar;
+  void main(){
+    vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+    // 腳底為原點，可在畫面平面內小幅傾斜（步伐搖擺、衝刺前傾）
+    vec2 q = vec2(position.x * abs(iSize.x), position.y * iSize.y);
+    float c = cos(iRot), s = sin(iRot);
+    q = vec2(q.x * c - q.y * s, q.x * s + q.y * c);
+    vec3 wp = iPos + right * q.x + up * q.y;
+    vec2 uv0 = vec2(iSize.x < 0.0 ? 1.0 - uv.x : uv.x, uv.y);
+    vUv = iUV.xy + uv0 * iUV.zw;
+    vCol = iCol;
+    vec4 mv = viewMatrix * vec4(wp, 1.0);
+    vFog = smoothstep(uFogNear, uFogFar, -mv.z);
+    gl_Position = projectionMatrix * mv;
+  }`;
+const SPRITE_FS = `
+  uniform sampler2D uMap; uniform vec3 uFogColor;
+  varying vec2 vUv; varying vec4 vCol; varying float vFog;
+  void main(){
+    vec4 t = texture2D(uMap, vUv);
+    if (t.a < 0.42) discard;
+    vec3 c = t.rgb * vCol.rgb;
+    gl_FragColor = vec4(mix(c, uFogColor, vFog), 1.0);
+    #include <colorspace_fragment>
+  }`;
+// 腳下淡影帶一點陣營色，遠看分得出敵我
+const SHADOW_VS = `
+  attribute vec3 iPos; attribute vec2 iSize; attribute vec4 iTint; varying vec2 vP; varying vec4 vT;
+  void main(){ vP = position.xy * 2.0; vT = iTint; vec3 wp = iPos + vec3(position.x * iSize.x, 0.06, -position.y * iSize.y); gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0); }`;
+const SHADOW_FS = `varying vec2 vP; varying vec4 vT; void main(){ float d = dot(vP, vP); if (d > 1.0) discard; float e = 1.0 - d; gl_FragColor = vec4(mix(vec3(0.16, 0.12, 0.08), vT.rgb, vT.a * smoothstep(0.0, 0.5, d)), e * (0.42 + vT.a * 0.25)); }`;
+// 立繪名稱：兵種＋動作
+const SPR = {
+  tree: ['rt-tree-pine', 'rt-tree-broad'],
+  ji: ['rt-ji-walk', 'rt-ji-attack', 'rt-ji-down'], dao: ['rt-dao-walk', 'rt-dao-attack', 'rt-dao-down'], nu: ['rt-nu-walk', 'rt-nu-attack', 'rt-nu-down'],
+  cav: ['rt-cav-run', 'rt-cav-attack', 'rt-cav-down'], gen: ['rt-gen-walk', 'rt-gen-attack', 'rt-gen-down'], siege: ['rt-siege-walk', 'rt-siege-walk', 'rt-ji-down'],
+};
+function soldiers(art) {
   const rb = V.rb, sumN = rb.units.reduce((a, ru) => a + ru.f.n, 0);
   const k = Math.min(1, BUDGET / Math.max(1, sumN));
-  const kinds = { dao: [], ji: [], nu: [], general: [] };
-  V.vis = [];
+  V.vis = []; V.sprites = [];
   for (const ru of rb.units) {
     const n = Math.max(6, Math.round(ru.f.n * k));
     const cols = Math.max(2, Math.round(ru.f.cols * Math.sqrt(k))), rows = Math.ceil(n / cols);
@@ -264,32 +287,35 @@ function soldiers(models) {
     const vis = { ru, n, cols, rows, sx, sz, per: ru.max / n, sold: [], slots: [], aliveN: n, flags: [], dmgSec: 0, lastTroops: ru.troops };
     for (let i = 0; i < n; i++) {
       const row = Math.floor(i / cols);
-      const kind = ru.type === 'cav' ? 'general' : ru.type === 'bow' ? 'nu' : row === 0 ? 'dao' : 'ji';
-      const s = { vis, kind, slot: i, idx: kinds[kind].length, side: ru.side, x: 0, z: 0, yaw: 0, ph: hash(ru.id, i) * 6.28, jx: (hash(ru.id, i, 1) - 0.5) * 0.35, jz: (hash(ru.id, i, 2) - 0.5) * 0.35, dead: false, dieT: -1, sc: ru.type === 'cav' ? 1.25 : 1.45, pitch: 0, roll: 0, y: 0, lunge: hash(ru.id, i, 3) };
-      kinds[kind].push(s); vis.sold.push(s);
+      const kind = ru.type === 'cav' ? 'cav' : ru.type === 'bow' ? 'nu' : ru.type === 'siege' ? 'siege' : row === 0 ? 'dao' : 'ji';
+      const s = { vis, kind, slot: i, side: ru.side, x: 0, z: 0, yaw: 0, ph: hash(ru.id, i) * 6.28, jx: (hash(ru.id, i, 1) - 0.5) * 0.35, jz: (hash(ru.id, i, 2) - 0.5) * 0.35, dead: false, dieT: -1, sc: 0.92 + hash(ru.id, i, 4) * 0.16, rot: 0, y: 0, pose: 0, lunge: hash(ru.id, i, 3) };
+      vis.sold.push(s); V.sprites.push(s);
     }
-    vis.gen = ru.genId ? { kind: 'general', idx: kinds.general.length, x: 0, z: 0, yaw: 0, ph: 0, sc: 1.6, dead: false, dieT: -1, pitch: 0, roll: 0, y: 0, lead: true, vis, side: ru.side } : null;
-    if (vis.gen) kinds.general.push(vis.gen);
+    vis.gen = ru.genId ? { kind: 'gen', x: 0, z: 0, yaw: 0, ph: 0, sc: 1, dead: false, dieT: -1, rot: 0, y: 0, pose: 0, lead: true, vis, side: ru.side } : null;
+    if (vis.gen) V.sprites.push(vis.gen);
     vis.flags = banners(ru);
     V.vis.push(vis);
     placeInit(vis);
   }
-  V.meshes = [];
-  const colOf = side => new THREE.Color(E.A.facColor(side === 'A' ? rb.b.atk : rb.b.def));
-  for (const [kind, list] of Object.entries(kinds)) {
-    for (const side of ['A', 'D']) {
-      const L = list.filter(s => s.side === side);
-      if (!L.length) continue;
-      const g = models[kind];
-      const body = new THREE.InstancedMesh(g.body, new THREE.MeshLambertMaterial({ vertexColors: true }), L.length);
-      const tab = new THREE.InstancedMesh(g.tab, new THREE.MeshLambertMaterial({ vertexColors: true, color: colOf(side) }), L.length);
-      for (const m of [body, tab]) { m.castShadow = !COARSE; m.receiveShadow = false; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); V.three.scene.add(m); }
-      L.forEach((s, i) => { s.mi = i; s.meshes = [body, tab]; body.setColorAt(i, WHITE); tab.setColorAt(i, WHITE); });
-      V.meshes.push({ list: L, body, tab });
-    }
-  }
+  V.sprites.push(...treeSprites(rb.b));
+  const N = V.sprites.length, scene = V.three.scene;
+  const quad = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+  const mk = (base, attrs) => { const g = new THREE.InstancedBufferGeometry(); g.index = base.index; g.setAttribute('position', base.attributes.position); g.setAttribute('uv', base.attributes.uv); for (const [k2, n2] of attrs) { const a = new THREE.InstancedBufferAttribute(new Float32Array(N * n2), n2); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k2, a); } g.instanceCount = N; return g; };
+  const geo = mk(quad, [['iPos', 3], ['iSize', 2], ['iUV', 4], ['iCol', 4], ['iRot', 1]]);
+  const fog = scene.fog;
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: SPRITE_VS, fragmentShader: SPRITE_FS, alphaToCoverage: !COARSE,
+    uniforms: { uMap: { value: makeTex(art.atlas) }, uFogColor: { value: fog.color }, uFogNear: { value: fog.near }, uFogFar: { value: fog.far } },
+  });
+  const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; scene.add(mesh);
+  const sgeo = mk(new THREE.PlaneGeometry(1, 1), [['iPos', 3], ['iSize', 2], ['iTint', 4]]);
+  const tint = { A: new THREE.Color(E.A.facColor(rb.b.atk)), D: new THREE.Color(E.A.facColor(rb.b.def)) };
+  V.sprites.forEach((s, i) => { const c = s.side && tint[s.side]; sgeo.attributes.iTint.setXYZW(i, c ? c.r : 0, c ? c.g : 0, c ? c.b : 0, c ? 0.75 : 0); });
+  const smesh = new THREE.Mesh(sgeo, new THREE.ShaderMaterial({ vertexShader: SHADOW_VS, fragmentShader: SHADOW_FS, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+  smesh.frustumCulled = false; smesh.renderOrder = -1; scene.add(smesh);
+  V.spr = { mesh, geo, sgeo, uv: art.uv };
 }
-const WHITE = new THREE.Color(1, 1, 1), CORPSE = new THREE.Color(0.5, 0.47, 0.44);
+const WHITE = new THREE.Color(1, 1, 1);
 
 // 陣中旗幟：主將大纛（姓氏）與兩面隊旗，布面隨風飄動
 function banners(ru) {
@@ -386,10 +412,14 @@ function animSoldiers(dt, simDt, t) {
       s.yaw += angD(s.yaw, wantYaw) * Math.min(1, dt * 6);
       // 步伐起伏
       if (moving) s.ph += simDt * (ru.type === 'cav' ? 11 : 8) * (rout ? 1.4 : 1);
-      s.y = moving ? Math.abs(Math.sin(s.ph)) * (ru.type === 'cav' ? 0.16 : 0.08) : 0;
-      s.pitch = fight && row <= 1 ? -lunge * 0.35 : moving ? 0.05 : ru.conf > 0 ? Math.sin(t * 3 + s.ph) * 0.12 : 0;
-      s.roll = moving ? Math.sin(s.ph) * 0.05 : ru.conf > 0 ? Math.sin(t * 2 + s.ph) * 0.15 : 0;
-      if (ru.type === 'bow' && vis.shootT > 0) s.pitch = 0.22;
+      // 一張圖的動畫：步伐上下、左右輕搖；接戰時前兩排輪流換成攻擊圖
+      s.y = moving ? Math.abs(Math.sin(s.ph)) * (ru.type === 'cav' ? 0.22 : 0.1) : 0;
+      s.rot = moving ? Math.sin(s.ph) * (ru.type === 'cav' ? 0.035 : 0.05) : ru.conf > 0 ? Math.sin(t * 2 + s.ph) * 0.12 : 0;
+      s.pose = fight && row <= 1 ? (lunge > (row === 0 ? 0.42 : 0.25) ? 1 : 0) : 0;
+      if (fight && row <= 1) s.rot = -lunge * 0.12;
+      if (ru.type === 'bow' && vis.shootT > 0) s.pose = 1;
+      if (ru.type === 'cav' && ru.run >= 1.2) s.pose = 1;
+      animFrame(s, t, moving);
     }
     if (vis.shootT > 0) vis.shootT -= simDt;
     // 主將在陣後
@@ -399,8 +429,10 @@ function animSoldiers(dt, simDt, t) {
       const tx = ru.x + fx * back, tz = ru.z + fz * back, dx = tx - g.x, dz = tz - g.z, d = Math.hypot(dx, dz);
       if (d > 0.05) { const st = Math.min(d, (spd * 1.6 + 1) * simDt); g.x += dx / d * st; g.z += dz / d * st; if (simDt > 0 && st > 0.01) g.ph += simDt * 9; }
       g.yaw += angD(g.yaw, d > 2 && rout ? Math.atan2(dz, dx) : ru.face) * Math.min(1, dt * 4);
-      g.y = Math.abs(Math.sin(g.ph)) * 0.12;
-      if (ru.sigT > 0) { g.pitch = Math.sin(t * 10) * 0.1; }
+      g.y = Math.abs(Math.sin(g.ph)) * 0.18;
+      g.rot = d > 0.05 ? Math.sin(g.ph) * 0.03 : 0;
+      g.pose = ru.sigT > 0 || (ru.engaged.length && hash(Math.floor(t * 1.5), ru.id) > 0.6) ? 1 : 0;
+      animFrame(g, t, d > 0.05);
     } else if (g) dieStep(g, dt);
     // 旗幟：在陣後一排，跟著隊形走；潰逃時歪倒
     vis.flags.forEach((f, i) => {
@@ -414,25 +446,43 @@ function animSoldiers(dt, simDt, t) {
       wave(f, t + i * 1.7 + ru.id);
     });
   }
-  // 寫入 InstancedMesh
-  for (const m of V.meshes) {
-    for (const s of m.list) {
-      const y = V.H.at(s.x, s.z) + s.y - (s.dead ? s.sink || 0 : 0);
-      EU.set(s.pitch, Math.PI / 2 - s.yaw, s.roll); Q4.setFromEuler(EU);
-      M4.compose(P3.set(s.x, y, s.z), Q4, S3.setScalar(s.sc));
-      m.body.setMatrixAt(s.mi, M4); m.tab.setMatrixAt(s.mi, M4);
-      if (s.dead && !s.dark && s.dieT >= 1) { s.dark = true; m.body.setColorAt(s.mi, CORPSE); m.tab.setColorAt(s.mi, CORPSE); m.body.instanceColor.needsUpdate = m.tab.instanceColor.needsUpdate = true; }
-    }
-    m.body.instanceMatrix.needsUpdate = m.tab.instanceMatrix.needsUpdate = true;
-  }
+  writeSprites(t);
+}
+// 寫入立繪：位置、大小（負寬＝左右翻面）、圖集位置、明暗、傾斜
+const CR = new THREE.Vector3();
+function writeSprites(t) {
+  const { geo, sgeo, uv } = V.spr, A = geo.attributes, S2 = sgeo.attributes;
+  const cam = V.three.cam; cam.updateMatrixWorld(); CR.setFromMatrixColumn(cam.matrixWorld, 0);
+  V.sprites.forEach((s, i) => {
+    const name = SPR[s.kind][s.dead ? 2 : s.pose], f = RT_ART[name], uu = uv[name], u = uu[(s.fi || 0) % uu.length];
+    // 立繪預設朝右；面向與鏡頭右方相反就翻面
+    if (!s.still) { const face = Math.cos(s.yaw) * CR.x + Math.sin(s.yaw) * CR.z; if (Math.abs(face) > 0.2 || s.flip == null) s.flip = face < 0; }
+    const sc = s.sc;
+    const y = V.H.at(s.x, s.z) + s.y;
+    A.iPos.setXYZ(i, s.x, y, s.z);
+    A.iSize.setXY(i, f.w * sc * (s.flip ? -1 : 1), f.h * sc);
+    A.iUV.setXYZW(i, u[0], u[1], u[2], u[3]);
+    const dk = s.still ? 0.92 : s.dead ? 0.62 + 0.38 * (1 - Math.min(1, Math.max(0, s.dieT))) : s.vis.ru.conf > 0 ? 0.85 : 1;
+    A.iCol.setXYZW(i, dk, dk, dk, 1);
+    A.iRot.setX(i, s.flip ? -s.rot : s.rot);
+    S2.iPos.setXYZ(i, s.x, V.H.at(s.x, s.z), s.z);
+    S2.iSize.setXY(i, f.w * sc * (s.dead ? 0.9 : s.still ? 0.7 : 0.75), (s.still ? 3 : s.kind === 'cav' || s.kind === 'gen' ? 1.3 : 0.9) * sc);
+    if (s.dead && !s.untinted && s.dieT >= 1) { s.untinted = true; S2.iTint.setW(i, 0); S2.iTint.needsUpdate = true; }
+  });
+  for (const a of [A.iPos, A.iSize, A.iUV, A.iCol, A.iRot, S2.iPos, S2.iSize]) a.needsUpdate = true;
+}
+// 有影片抽出的動畫時：行進跟著步伐相位播、攻擊照時間播；動作已在畫裡，就不再用程式上下搖
+function animFrame(s, t, moving) {
+  const n = RT_ART[SPR[s.kind][s.pose]].n || 1;
+  if (n === 1) { s.fi = 0; return; }
+  s.y = 0; if (s.pose === 0) s.rot = 0;
+  const ph = s.pose === 0 ? (moving ? s.ph / (Math.PI * 2) : 0) : t * 12 / n + (s.lunge || 0);
+  s.fi = Math.floor((ph - Math.floor(ph)) * n);
 }
 function dieStep(s, dt) {
+  s.rot = 0; s.y = 0;
   if (s.dieT < 0 || s.dieT >= 1) return;
   s.dieT = Math.min(1, s.dieT + dt * 1.8);
-  const e = 1 - (1 - s.dieT) ** 3;
-  if (s.kind === 'general') { s.roll = e * 1.45 * (s.fallDir || 1); s.pitch = 0; s.sink = e * 0.25; }
-  else { s.pitch = e * 1.5; s.roll = e * 0.2 * (s.fallDir || 1); s.sink = e * 0.12; }
-  s.y = 0;
 }
 const angD = (a, b) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 function wave(f, t) {
@@ -609,15 +659,19 @@ function camApply(dt) {
   const c = V.camS, T2 = V.focus || V.camT, k = Math.min(1, dt * (V.focus ? 2.4 : 2.0));
   for (const key of ['tx', 'tz', 'pitch', 'dist']) c[key] += (T2[key] - c[key]) * k;
   c.yaw += angD(c.yaw, T2.yaw) * k;
+  c.pitch = clampN(c.pitch, 0.14, 0.9);
   const cam = V.three.cam, ty = V.H.at(c.tx, c.tz);
   const sh = V.shake > 0 ? (Math.random() - 0.5) * V.shake : 0;
   cam.position.set(c.tx + Math.sin(c.yaw) * Math.cos(c.pitch) * c.dist + sh, ty + Math.sin(c.pitch) * c.dist + sh, c.tz + Math.cos(c.yaw) * Math.cos(c.pitch) * c.dist);
   cam.lookAt(c.tx, ty + 1.5, c.tz);
+  // 遠景幕跟著鏡頭：圓心在鏡頭底下，畫的地平線（圖高一半）對齊鏡頭高度
+  const bg = V.bgMesh; bg.position.set(cam.position.x, cam.position.y - bg.userData.h * 0.06, cam.position.z); bg.rotation.y = c.yaw;
   V.shake = Math.max(0, V.shake - dt * 3);
   const sun = V.three.sun; sun.target.position.set(c.tx * 0.5, 0, c.tz * 0.5); sun.position.set(c.tx * 0.5 - 60, 90, c.tz * 0.5 + 50);
   V.fx.dust.mat.uniforms.uScale.value = V.fx.fire.mat.uniforms.uScale.value = V.three.renderer.domElement.height * 0.6;
 }
 const RAY = new THREE.Raycaster(), NDC = new THREE.Vector2(), PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), HIT = new THREE.Vector3();
+const clampYaw = y => V.yaw0 + clampN(angD(V.yaw0, y), -YAW_RANGE, YAW_RANGE);
 function groundAt(cx, cy) {
   const r = V.three.renderer.domElement.getBoundingClientRect();
   NDC.set((cx - r.left) / r.width * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
@@ -651,7 +705,7 @@ function input(cv) {
       const [a, b] = [...P.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y), ang = Math.atan2(b.y - a.y, b.x - a.x);
       V.camT.dist = clampN(pinch.dist * pinch.d / Math.max(20, d), 22, 170);
-      V.camT.yaw = pinch.yaw - (ang - pinch.ang);
+      V.camT.yaw = clampYaw(pinch.yaw - (ang - pinch.ang));
       V.focus = null;
       return;
     }
@@ -659,7 +713,7 @@ function input(cv) {
     if (Math.hypot(p.x - p.x0, p.y - p.y0) > 8) drag.moved = true;
     if (!drag.moved) return;
     V.focus = null;
-    if (drag.rot) { V.camT.yaw -= e.movementX * 0.006; V.camT.pitch = clampN(V.camT.pitch + e.movementY * 0.004, 0.22, 1.25); V.camS.yaw = V.camT.yaw; V.camS.pitch = V.camT.pitch; return; }
+    if (drag.rot) { V.camT.yaw = clampYaw(V.camT.yaw - e.movementX * 0.004); V.camT.pitch = clampN(V.camT.pitch + e.movementY * 0.004, 0.14, 0.9); V.camS.yaw = V.camT.yaw; V.camS.pitch = V.camT.pitch; return; }
     const g = groundAt(e.clientX, e.clientY);
     if (g && drag.g) {
       V.camT.tx = clampN(V.camT.tx - (g.x - drag.g.x), -RT.HALF_X - 10, RT.HALF_X + 10); V.camT.tz = clampN(V.camT.tz - (g.z - drag.g.z), -RT.HALF_Z - 10, RT.HALF_Z + 10);
@@ -1002,6 +1056,7 @@ function dispose() {
   const { renderer, scene } = V.three;
   scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) { if (m.map) m.map.dispose(); m.dispose(); } } });
   if (scene.background && scene.background.dispose) scene.background.dispose();
+  if (V.spr) V.spr.mesh.material.uniforms.uMap.value.dispose();
   renderer.dispose();
   $('screen-rt').innerHTML = '';
   $('screen-rt').classList.remove('paused');
