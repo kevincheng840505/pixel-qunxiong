@@ -49,8 +49,13 @@ export async function runRT(env, plan, mySide, opts = {}) {
   loading = true;
   E = env;
   let models;
-  try { models = await loadModels(); } finally { loading = false; }
-  return new Promise(resolve => {
+  try { models = await loadModels(); } catch (e) { MODELS = null; throw e; } finally { loading = false; }
+  return new Promise((resolve, reject) => {
+    try { start(models, plan, mySide, opts, resolve); } catch (e) { abort(); reject(e); }
+  });
+}
+function start(models, plan, mySide, opts, resolve) {
+  {
     const rb = RT.createRT(E.S, plan);
     rb.auto[mySide] = false; rb.auto[mySide === 'A' ? 'D' : 'A'] = true;
     V = { rb, mySide, resolve, opts, sel: null, mode: null, paused: true, speed: 1, slow: 1, slowT: 0, acc: 0, raf: 0, started: false, ended: false, lastLog: 0, clashT: 0, numT: 0, focus: null, shake: 0 };
@@ -61,7 +66,14 @@ export async function runRT(env, plan, mySide, opts = {}) {
     onResize();
     if (rb.over) { V.paused = false; }
     V.raf = requestAnimationFrame(frame);
-  });
+  }
+}
+// 開戰前初始化失敗（例如暫時拿不到 WebGL）：清掉半成品，下次還能再開
+function abort() {
+  if (!V) return;
+  try { if (V.three) dispose(); } catch (e) { /* 盡力清理 */ }
+  if (V) { if (V.key) removeEventListener('keydown', V.key); if (V.ro) V.ro.disconnect(); V = null; }
+  const scr = $('screen-rt'); if (scr) scr.innerHTML = '';
 }
 
 // ---------- 建場景 ----------
