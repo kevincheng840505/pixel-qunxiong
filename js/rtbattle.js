@@ -2,6 +2,8 @@
 // 沿用 tactics.js 建好的戰場（武將、兵力、兵種、精兵、陣形、疲勞），改成兩軍同時行動：
 // 部隊在平面上移動、接敵就持續廝殺；看士氣決勝負，側翼與背後受襲、騎兵衝鋒、友軍潰逃都會打擊士氣。
 // 世界座標：x 為兩軍對峙方向（攻方在左、守方在右），z 為縱深；1 單位約 2 公尺。
+// 攻城戰：城牆是 x = WALL.xc 一線（沿 z 延伸），攻方在牆外、城內在右。部隊分三區：牆外 out、牆上 wall、城內 in。
+// 牆外要進城只能走破掉的城門或爬雲梯；牆上守軍居高臨下，可放落石。攻方佔住本陣或打垮守軍就破城，撐到時限則守方勝。
 import * as T from './tactics.js';
 import { chance, clamp } from './rules.js';
 import { sigOf, SIG_TAC } from './signature.js';
@@ -9,6 +11,8 @@ import { ELITES, FORMS } from './elite.js';
 
 export const STEP = 0.1;              // 模擬一步 0.1 秒（遊戲時間）
 export const LIMIT = 180;             // 三分鐘未分勝負：天色已晚，各自收兵
+export const SIEGE_LIMIT = 240;       // 攻城給四分鐘；守軍撐過就算守住
+export const WALL = { x0: 21.5, x1: 27.5, xc: 24.5, h: 5, gate: 9 };   // 牆外緣、內緣、中線、牆高、城門寬
 export const HALF_X = 66, HALF_Z = 40;  // 戰場範圍
 const EXCH = 10;                       // 一次「交鋒」的秒數：棋盤一次攻擊的傷害攤在這段時間內
 const BOW_RANGE = 44, BOW_CD = 3;
@@ -26,6 +30,7 @@ export const RT_TACTICS = {
   fire:    { name: '火計', cost: 30, range: 52, desc: '在敵陣放火，燒十二秒' },
   confuse: { name: '混亂', cost: 25, range: 52, desc: '敵隊八秒內無法作戰' },
   rouse:   { name: '鼓舞', cost: 20, range: 0, desc: '提振自身與附近友軍士氣，收攏潰兵' },
+  rocks:   { name: '落石', cost: 20, range: 0, desc: '從城頭砸下滾木礌石，打擊牆下與雲梯上的敵軍', siege: true },
 };
 
 // 六角格 ↔ 世界座標（棋盤的佈陣與地形直接搬過來）
@@ -70,9 +75,21 @@ export function createRT(s, plan) {
     ru.morale = ru.morale0;
     rb.units.push(ru);
   }
+  rb.siege = !b.field;
+  rb.limit = rb.siege ? SIEGE_LIMIT : LIMIT;
+  for (const ru of rb.units) { ru.zone = 'out'; ru.climb = 0; }
+  if (rb.siege) {
+    rb.gates = Object.keys(b.gateHp).map(k => { const [q, r] = k.split(',').map(Number); return { k, z: hexXZ(q, r).z }; });
+    rb.keep = hexXZ(b.keep.q, b.keep.r); rb.keepT = 0;
+    for (const ru of rb.units) {
+      if (ru.side === 'A') continue;
+      // 騎兵上不了城頭，改在城門後待命
+      if (ru.u.q === 11 && ru.type !== 'cav') { ru.zone = 'wall'; ru.x = WALL.xc; } else { ru.zone = 'in'; if (ru.x < WALL.x1 + 6) ru.x = WALL.x1 + 8; }
+    }
+  }
   resize(rb);
   if (b.over) { rb.over = true; rb.winner = b.winner; }
-  else note(rb, plan.ambush ? '伏兵四起！' : `兩軍在${b.kind}列陣`);
+  else note(rb, rb.siege ? `兵臨${b.cityName}城下` : plan.ambush ? '伏兵四起！' : `兩軍在${b.kind}列陣`);
   return rb;
 }
 
@@ -86,6 +103,8 @@ export const totals = rb => ({ A: rb.units.filter(x => x.side === 'A').reduce((a
 function resize(rb) {
   for (const ru of rb.units) {
     const alive = Math.max(1, Math.ceil(ru.f.n * Math.max(0, ru.troops) / ru.max));
+    // 牆上只排得下兩列，沿著城牆拉長
+    if (ru.zone === 'wall') { ru.depth = 2 * 1.3; ru.width = Math.ceil(alive / 2) * 1.15; continue; }
     ru.depth = Math.max(1, Math.ceil(alive / ru.f.cols)) * ru.f.sz;
     ru.width = Math.min(ru.f.cols, alive) * ru.f.sx;
   }
@@ -141,6 +160,12 @@ function rate(rb, a, e, ranged = false) {
 
 function hurt(rb, e, d, from, mor = 1) {
   if (!(e.troops > 0) || d <= 0) return 0;
+  if (e.climb > 0) { d *= 1.35; mor *= 1.2; }   // 攀在雲梯上無從招架
+  if (rb.siege && e.zone !== 'out') {
+    // 城垛與屋舍擋住牆外的箭與火；守城的兵背後就是家，不容易潰
+    if (from && from.zone === 'out' && !(from.climb > 0)) { d *= e.zone === 'wall' ? 0.5 : 0.7; mor *= 0.5; }
+    else mor *= 0.75;
+  }
   const real = Math.min(e.troops, d);
   e.troops -= real; e.dmgTaken += real; e.lastHit = rb.t;
   if (from) { from.dmgDealt += real; }
@@ -163,6 +188,7 @@ function destroy(rb, e, by) {
 function rout(rb, e) {
   if (e.state === 'rout' || e.state === 'dead' || e.state === 'gone') return;
   e.state = 'rout'; e.order = { k: 'flee' }; e.hold = false; e.sigT = 0;
+  if (e.climb > 0) { e.climb = 0; rb.ev.push({ k: 'unclimb', id: e.id }); }
   rb.ev.push({ k: 'rout', id: e.id });
   note(rb, `${e.name}隊潰逃！`, 'bad');
   for (const x of rb.units) if (x.state !== 'dead' && Math.hypot(x.x - e.x, x.z - e.z) < 30 && fighting(x) && x.side !== e.side) { x.kills += 1; x.u.fs = (x.u.fs || 0) + 1; break; }
@@ -219,6 +245,8 @@ export function canTactic(rb, ru, kind, at) {
   const T2 = RT_TACTICS[kind];
   if (!ru || !fighting(ru) || ru.conf > 0 || rb.over || ru.energy < T2.cost) return false;
   if (kind === 'rouse') return true;
+  if (kind === 'rocks') return rb.siege && ru.zone === 'wall';
+  if (T2.siege && !rb.siege) return false;
   if (!at) return true;
   return Math.hypot(at.x - ru.x, at.z - ru.z) <= T2.range + 6;
 }
@@ -234,6 +262,17 @@ export function useTactic(rb, id, kind, at = null) {
   const p = tacticChance(rb, ru, kind, tgt);
   if (sigFire) { ru.sigUsed = true; ru.u.sig = true; rb.ev.push({ k: 'sig', id: ru.id, name: ru.sig.n, line: ru.sig.line, tid: tgt ? tgt.id : null }); note(rb, `${ru.name}發動「${ru.sig.n}」！`, 'sig'); }
   const ok = rb.rng() * 100 < p;
+  if (kind === 'rocks') {
+    let hit = 0;
+    for (const e of rb.units) {
+      if (e.side === ru.side || !fighting(e) || e.zone !== 'out') continue;
+      if (e.x + extent(e, 1, 0) < WALL.x0 - 12 || Math.abs(e.z - ru.z) > ru.width / 2 + 10) continue;
+      hurt(rb, e, (110 + ru.u.int * 1.5 + ru.u.str * 1.5) * (e.climb > 0 ? 1.4 : 1), ru, 1.4); hit++;
+    }
+    rb.ev.push({ k: 'tac', id: ru.id, tac: 'rocks', ok: true, x: WALL.x0 - 3, z: ru.z, w: ru.width + 10 });
+    note(rb, hit ? `${ru.name}隊從城頭砸下滾木礌石！` : `${ru.name}隊砸下礌石，牆下無人。`, hit ? 'good' : '');
+    return { ok: true, p: 100 };
+  }
   if (kind === 'rouse') {
     for (const x of rb.units) {
       if (x.side !== ru.side || x.state === 'dead' || x.state === 'gone') continue;
@@ -269,10 +308,11 @@ export function retreat(rb, side) {
 }
 
 // ---------- 模擬一步 ----------
+const bowRange = ru => BOW_RANGE + (ru.zone === 'wall' ? 12 : 0);   // 城頭居高，射得更遠
 function bowTarget(rb, ru) {
-  let best = null, bd = BOW_RANGE;
+  let best = null, bd = bowRange(ru);
   const want = ru.order.k === 'atk' ? unitById(rb, ru.order.id) : null;
-  if (want && fighting(want) && Math.hypot(want.x - ru.x, want.z - ru.z) <= BOW_RANGE) return want;
+  if (want && fighting(want) && Math.hypot(want.x - ru.x, want.z - ru.z) <= bd) return want;
   for (const e of rb.units) {
     if (e.side === ru.side || e.state === 'dead' || e.state === 'gone') continue;
     const d = Math.hypot(e.x - ru.x, e.z - ru.z) - (e.state === 'rout' ? -8 : 0);
@@ -306,6 +346,20 @@ function steer(rb, ru, dt) {
     for (const e of rb.units) if (e.side !== ru.side && fighting(e)) { const d = Math.hypot(e.x - ru.x, e.z - ru.z); if (d < bd) { bd = d; best = e; } }
     if (best && bd < 70) faceTo = best;
   }
+  ru.cross = false;
+  let routed = false;
+  if (rb.siege && tx != null && ru.state !== 'rout') { const r = route(rb, ru, tx, tz); routed = r.x !== tx || r.z !== tz; tx = r.x; tz = r.z; }
+  else if (rb.siege && ru.state === 'rout' && ru.zone === 'wall') tx = HALF_X + 40;
+  else if (rb.siege && ru.state === 'rout' && ru.side === 'A' && ru.zone === 'in') { const g = openGate(rb, ru.z); if (g) ({ x: tx, z: tz } = viaGate(rb, ru, g, tx, ru.z)); }
+  ru.goIn = rb.siege && ru.zone === 'wall' && tx != null && tx > WALL.x1;
+  if (rb.siege && ru.zone === 'wall' && tx != null && !ru.goIn) {
+    // 牆上只能沿著城牆走
+    const dz2 = tz - ru.z, st = Math.min(Math.abs(dz2), speedOf(rb, ru) * 0.8 * dt);
+    ru.z += Math.sign(dz2) * st; ru.moving = st > 0.01; ru.run = 0;
+    if (ru.order.k === 'move' && Math.abs(dz2) - st <= 0.5) ru.order = { k: 'hold' };
+    wallClamp(rb, ru); ru.z = clamp(ru.z, -HALF_Z, HALF_Z);
+    return;
+  }
   let dx = 0, dz = 0, dist = 0;
   if (tx != null) { dx = tx - ru.x; dz = tz - ru.z; dist = Math.hypot(dx, dz); }
   const want = dist > stopAt ? Math.atan2(dz, dx) : faceTo ? Math.atan2(faceTo.z - ru.z, faceTo.x - ru.x) : ru.face;
@@ -319,17 +373,104 @@ function steer(rb, ru, dt) {
     ru.x += Math.cos(ru.face) * step; ru.z += Math.sin(ru.face) * step;
     ru.moving = step > 0.01;
     if (ru.moving && sp >= k.speed * 0.8) ru.run += dt; else ru.run = Math.max(0, ru.run - dt * 2);
-    if (o.k === 'move' && dist - step <= stopAt) ru.order = { k: 'hold' };
+    // 繞城門、貼牆的中途點不算抵達
+    if (o.k === 'move' && dist - step <= stopAt && !routed) ru.order = { k: 'hold' };
   } else ru.run = Math.max(0, ru.run - dt * 2);
+  if (rb.siege) wallClamp(rb, ru);
   if (ru.state !== 'rout') { ru.x = clamp(ru.x, -HALF_X, HALF_X); ru.z = clamp(ru.z, -HALF_Z, HALF_Z); }
   else if (Math.abs(ru.x) > HALF_X + 30) { ru.state = 'gone'; rb.ev.push({ k: 'gone', id: ru.id }); }
+}
+
+// ---------- 攻城 ----------
+export const gateOpen = (rb, g) => (rb.b.gateHp[g.k] ?? 1) <= 0;
+const inGate = (rb, g, z, w = 0) => Math.abs(z - g.z) < WALL.gate / 2 + w;
+export function openGate(rb, z) { return rb.siege ? rb.gates.filter(g => gateOpen(rb, g)).sort((a, c) => Math.abs(a.z - z) - Math.abs(c.z - z))[0] || null : null; }
+const zoneAt = x => (x < WALL.x0 ? 'out' : x > WALL.x1 ? 'in' : 'wall');
+const canClimb = ru => ru.side === 'A' && ru.type === 'spear';
+// 經城門繞過去：先到門口正前方，對準了再穿過
+function viaGate(rb, ru, g, tx, tz) {
+  const outside = ru.zone === 'out', fx = outside ? WALL.x0 - 7 : WALL.x1 + 7;
+  if (!inGate(rb, g, ru.z, -1.5) && (outside ? ru.x < WALL.x0 - 2 : ru.x > WALL.x1 + 2)) return { x: fx, z: g.z };
+  return { x: outside ? Math.max(tx, WALL.x1 + 8) : Math.min(tx, WALL.x0 - 8), z: g.z + clamp(tz - g.z, -2, 2) };
+}
+// 目標在牆的另一邊時，換成可走的路：破門就穿門，否則槍兵去爬雲梯、其他兵種停在牆下
+function route(rb, ru, tx, tz) {
+  const tzn = zoneAt(tx);
+  if (ru.zone === tzn || (ru.zone === 'in' && tzn === 'wall') || (ru.zone === 'wall' && tzn === 'in')) return { x: tx, z: tz };
+  if (ru.zone === 'wall') return { x: WALL.xc, z: tz };        // 牆上守軍沿牆移動，不出城
+  const g = openGate(rb, (ru.z + tz) / 2);
+  if (g) return viaGate(rb, ru, g, tx, tz);
+  ru.cross = true;
+  const face = ru.zone === 'out' ? WALL.x0 - extent(ru, 1, 0) - 0.2 : WALL.x1 + extent(ru, 1, 0) + 0.2;
+  // 城門還關著：靠近城門的就去撞門
+  const gc = rb.gates.slice().sort((a, c) => Math.abs(a.z - tz) - Math.abs(c.z - tz))[0];
+  if (ru.zone === 'out' && (ru.type === 'siege' || !canClimb(ru)) && gc && ru.type !== 'bow') return { x: face + 0.5, z: gc.z };
+  return { x: face + (ru.zone === 'out' ? 0.5 : -0.5), z: tz };
+}
+function wallClamp(rb, ru) {
+  const ext = extent(ru, 1, 0);
+  const g = rb.gates.find(g2 => gateOpen(rb, g2) && inGate(rb, g2, ru.z, 1));
+  if (ru.zone === 'out') {
+    if (!g && ru.x + ext > WALL.x0) ru.x = WALL.x0 - ext;
+    if (ru.x > WALL.x1) { ru.zone = 'in'; resize(rb); }
+  } else if (ru.zone === 'in') {
+    if (!g && ru.x - ext < WALL.x1) {
+      // 城內的兵往牆邊走：上城頭（從階梯）
+      if (ru.order.k === 'move' && zoneAt(ru.order.x) === 'wall' && ru.type !== 'cav' && ru.type !== 'siege') { ru.zone = 'wall'; ru.x = WALL.xc; ru.order = { k: 'hold' }; ru.hold = true; resize(rb); }
+      else ru.x = WALL.x1 + ext;
+    }
+    if (ru.x < WALL.x0) { ru.zone = 'out'; resize(rb); }
+  } else {
+    if (ru.x > WALL.x1 + 1) { ru.zone = 'in'; resize(rb); }
+    else if (!ru.goIn || ru.state === 'rout' && ru.side === 'A') { ru.x = WALL.xc; if (!ru.engaged.length) ru.face = ru.side === 'A' ? 0 : Math.PI; }
+  }
+}
+// 兩隊是否接觸得到：同一區、城門口內外、雲梯上的攻方與牆上守軍
+export function canTouch(rb, a, e) {
+  if (!rb.siege || a.zone === e.zone) return true;
+  const pair = z => (a.zone === z[0] && e.zone === z[1]) || (a.zone === z[1] && e.zone === z[0]);
+  if (pair(['wall', 'in'])) return true;
+  if (pair(['out', 'in'])) { const g = openGate(rb, (a.z + e.z) / 2); return !!g && inGate(rb, g, a.z, 2) && inGate(rb, g, e.z, 2); }
+  if (pair(['out', 'wall'])) { const c = a.zone === 'out' ? a : e, w = c === a ? e : a; return c.climb > 0 && Math.abs(c.z - w.z) < (c.width + w.width) / 2; }
+  return false;
+}
+function siegeStep(rb, dt) {
+  for (const ru of rb.units) {
+    if (ru.side !== 'A' || ru.zone !== 'out') continue;
+    const press = fighting(ru) && ru.conf <= 0 && ru.cross && ru.x + extent(ru, 1, 0) >= WALL.x0 - 0.8;
+    // 撞城門：衝車威力大，其他兵種慢慢砍
+    const g = rb.gates.find(g2 => !gateOpen(rb, g2) && inGate(rb, g2, ru.z, ru.width / 2));
+    if (press && g && !canClimb(ru)) {
+      const u = ru.u, ty = T.TYPES[ru.type] || T.TYPES.spear;
+      const d = ru.troops * 0.085 * (0.55 + u.str / 110) * ty.atk / EXCH * (ru.type === 'siege' ? 9 : 0.6) * (0.6 + 0.4 * clamp(ru.morale / 60, 0, 1)) * dt;
+      rb.b.gateHp[g.k] = Math.max(0, rb.b.gateHp[g.k] - d);
+      ru.ramT = (ru.ramT || 0) + dt;
+      if (ru.ramT > 1.4) { ru.ramT = 0; rb.ev.push({ k: 'ram', id: ru.id, z: g.z }); }
+      if (rb.b.gateHp[g.k] <= 0) { rb.ev.push({ k: 'gatebreak', z: g.z, k2: g.k }); note(rb, `${ru.name}隊攻破了城門！`, 'good'); for (const x of rb.units) if (x.side === 'D' && fighting(x)) { x.morale = Math.max(0, x.morale - 10); if (x.morale <= 0) rout(rb, x); } }
+      continue;
+    }
+    // 爬雲梯：槍兵頂著落石與箭雨往上攀
+    if (press && canClimb(ru)) {
+      if (ru.climb === 0) { rb.ev.push({ k: 'ladder', id: ru.id, z: ru.z }); if (!ru.laddered) { ru.laddered = true; note(rb, `${ru.name}隊架起雲梯攻城！`); } }
+      ru.climb = Math.min(1, ru.climb + dt / 14 * (0.5 + ru.morale / 120));
+      if (ru.climb >= 1) {
+        ru.climb = 0; ru.zone = 'wall'; ru.x = WALL.xc; ru.order = { k: 'hold' }; resize(rb);
+        rb.ev.push({ k: 'scaled', id: ru.id, z: ru.z }); note(rb, `${ru.name}隊登上城頭！`, 'good');
+        for (const x of rb.units) if (x.side === 'D' && fighting(x) && Math.abs(x.z - ru.z) < 20) x.morale = Math.max(0, x.morale - 8);
+      }
+    } else if (ru.climb > 0) { ru.climb = Math.max(0, ru.climb - dt / 5); if (ru.climb === 0) rb.ev.push({ k: 'unclimb', id: ru.id }); }
+  }
+  // 佔住本陣：城內的攻方守在本陣旁，附近沒有守軍，六秒後破城
+  const near = (side, r) => rb.units.some(x => x.side === side && fighting(x) && Math.hypot(x.x - rb.keep.x, x.z - rb.keep.z) < r);
+  if (near('A', 9) && !near('D', 12)) { rb.keepT += dt; if (rb.keepT >= 6) { note(rb, `攻方攻入本陣，${rb.b.cityName}陷落！`, 'good'); end(rb, 'A'); } }
+  else rb.keepT = Math.max(0, rb.keepT - dt);
 }
 
 // 自動接敵：步騎在待命時，敵軍靠近就迎上去；弓兵自動放箭
 function autoEngage(rb, ru) {
   if (!fighting(ru) || ru.conf > 0 || ru.type === 'bow' || ru.order.k !== 'hold' || ru.engaged.length) return;
   let best = null, bd = ru.hold ? 4 : 14;
-  for (const e of rb.units) if (e.side !== ru.side && fighting(e)) { const g = gap(ru, e); if (g < bd) { bd = g; best = e; } }
+  for (const e of rb.units) if (e.side !== ru.side && fighting(e) && canTouch(rb, ru, e)) { const g = gap(ru, e); if (g < bd) { bd = g; best = e; } }
   if (best) ru.order = { k: 'atk', id: best.id, auto: true };
 }
 
@@ -353,7 +494,7 @@ export function step(rb, dt = STEP) {
   const D = rb.units.filter(x => x.side === 'D' && x.state !== 'dead' && x.state !== 'gone');
   for (const a of A) for (const e of D) {
     const g = gap(a, e), key = e.id;
-    if (g < 0.6) {
+    if (g < 0.6 && canTouch(rb, a, e)) {
       if (fighting(a) || fighting(e)) { if (fighting(a)) a.engaged.push(e.id); if (fighting(e)) e.engaged.push(a.id); }
       if (!a.contactWith.has(key)) { a.contactWith.add(key); e.contactWith.add(a.id); impact(rb, a, e); impact(rb, e, a); }
       // 重疊時推開（交戰的兩隊保持在接觸距離）
@@ -375,7 +516,7 @@ export function step(rb, dt = STEP) {
   // 追擊：潰兵被附近的敵軍砍殺
   for (const e of rb.units) {
     if (e.state !== 'rout') continue;
-    for (const a of rb.units) if (a.side !== e.side && fighting(a) && a.conf <= 0 && a.type !== 'bow' && gap(a, e) < 1.5) hurt(rb, e, rate(rb, a, e) * 0.5 * dt, a, 0);
+    for (const a of rb.units) if (a.side !== e.side && fighting(a) && a.conf <= 0 && a.type !== 'bow' && gap(a, e) < 1.5 && canTouch(rb, a, e)) hurt(rb, e, rate(rb, a, e) * 0.5 * dt, a, 0);
   }
   // 弓弩
   for (const a of rb.units) {
@@ -419,6 +560,7 @@ export function step(rb, dt = STEP) {
       if (!ru.rallied && ru.morale >= 25 && ru.troops > ru.max * 0.25 && rb.t - ru.lastHit > 7) { ru.rallied = true; ru.state = 'idle'; ru.order = { k: 'hold' }; rb.ev.push({ k: 'rally', id: ru.id }); note(rb, `${ru.name}收攏潰兵，重整旗鼓。`, 'good'); }
     }
   }
+  if (rb.siege) siegeStep(rb, dt);
   resize(rb);
   checkEnd(rb);
 }
@@ -464,13 +606,16 @@ function checkEnd(rb) {
   if (!a && !d) return end(rb, 'D', true);
   if (!a) return end(rb, 'D');
   if (!d) return end(rb, 'A');
-  if (rb.t >= LIMIT) { rb.draw = true; note(rb, '天色已晚，兩軍各自收兵。'); end(rb, 'D'); }
+  if (rb.t >= rb.limit) {
+    if (rb.siege) { note(rb, `${rb.b.cityName}守軍堅守到日落，攻方退兵。`); return end(rb, 'D'); }
+    rb.draw = true; note(rb, '天色已晚，兩軍各自收兵。'); end(rb, 'D');
+  }
 }
 function end(rb, w, draw = false) {
   if (rb.over) return;
   rb.over = true; rb.winner = w; if (draw) rb.draw = true;
   rb.ev.push({ k: 'over', winner: w, draw: rb.draw });
-  if (!rb.draw) note(rb, w === 'A' ? '攻方大獲全勝！' : '守方擊退了敵軍！');
+  if (!rb.draw) note(rb, rb.siege ? (w === 'A' ? `攻方拿下了${rb.b.cityName}！` : `守方擊退了攻城的敵軍！`) : w === 'A' ? '攻方大獲全勝！' : '守方擊退了敵軍！');
 }
 
 // 寫回棋盤戰場物件：兵力、陣亡、被俘；之後交給 T.result 結算
@@ -507,6 +652,7 @@ function ai(rb, side) {
       const t = foes.filter(e => Math.hypot(e.x - ru.x, e.z - ru.z) < RT_TACTICS.fire.range).sort((a, c) => c.troops - a.troops)[0];
       if (t && tacticChance(rb, ru, 'fire', t) >= 45) { useTactic(rb, ru.id, 'fire', { x: t.x, z: t.z }); continue; }
     }
+    if (rb.siege && siegeAI(rb, ru, mine, foes)) continue;
     if (ru.engaged.length && ru.order.k !== 'move') continue;
     const near = (list) => list.slice().sort((a, c) => Math.hypot(a.x - ru.x, a.z - ru.z) - Math.hypot(c.x - ru.x, c.z - ru.z))[0];
     if (ru.type === 'bow') {
@@ -538,8 +684,56 @@ function ai(rb, side) {
   }
 }
 
+// 攻城 AI：回傳 true 表示已下令
+function siegeAI(rb, ru, mine, foes) {
+  const near = (list, p = ru) => list.slice().sort((a, c) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(c.x - p.x, c.z - p.z))[0];
+  if (ru.engaged.length && ru.order.k !== 'move') return true;
+  const gate = openGate(rb, ru.z);
+  if (ru.side === 'A') {
+    const inner = foes.filter(e => e.zone !== 'out');
+    if (ru.type === 'bow') { const t = near(foes); if (t) order(rb, ru.id, { k: 'atk', id: t.id }); return true; }
+    if (ru.zone !== 'out' || gate) {
+      // 進得去了：先掃城內與牆上守軍，沒人就直取本陣
+      const t = near(foes.filter(e => e.zone !== 'out' || ru.zone === 'out'));
+      if (t && Math.hypot(t.x - ru.x, t.z - ru.z) < 40) order(rb, ru.id, { k: 'atk', id: t.id });
+      else order(rb, ru.id, { k: 'move', x: rb.keep.x, z: rb.keep.z });
+      return true;
+    }
+    const outside = foes.filter(e => e.zone === 'out');
+    if (outside.length && ru.type !== 'siege') { const t = near(outside); if (Math.hypot(t.x - ru.x, t.z - ru.z) < 30) { order(rb, ru.id, { k: 'atk', id: t.id }); return true; } }
+    const gc = near(rb.gates.map(g => ({ ...g, x: WALL.x0 })));
+    if (ru.type === 'siege' || (ru.type === 'spear' && ru.id % 2 === 0)) { order(rb, ru.id, { k: 'move', x: WALL.x1 + 8, z: gc.z }); return true; }
+    if (ru.type === 'spear') { const t = near(inner.filter(e => e.zone === 'wall')) || near(inner); if (t) order(rb, ru.id, { k: 'atk', id: t.id }); return true; }
+    // 騎兵：門沒破就在箭程外待命
+    order(rb, ru.id, { k: 'move', x: WALL.x0 - 50, z: clamp(gc.z, -HALF_Z + 4, HALF_Z - 4) });
+    return true;
+  }
+  // 守方
+  const below = foes.filter(e => e.zone === 'out' && e.x + extent(e, 1, 0) > WALL.x0 - 6);
+  if (ru.zone === 'wall') {
+    if (ru.energy >= RT_TACTICS.rocks.cost && below.some(e => Math.abs(e.z - ru.z) < ru.width / 2 + 8) && rb.rng() < 0.35) { useTactic(rb, ru.id, 'rocks'); return true; }
+    const inside = foes.filter(e => e.zone !== 'out');
+    if (inside.length && ru.type !== 'bow') { const t = near(inside); order(rb, ru.id, { k: 'atk', id: t.id }); return true; }
+    if (ru.type === 'bow') { const t = near(foes); if (t) order(rb, ru.id, { k: 'atk', id: t.id }); return true; }
+    const climber = foes.filter(e => e.climb > 0).sort((a, c) => Math.abs(a.z - ru.z) - Math.abs(c.z - ru.z))[0];
+    if (climber && !mine.some(m => m !== ru && m.zone === 'wall' && Math.abs(m.z - climber.z) < m.width / 2)) order(rb, ru.id, { k: 'move', x: WALL.xc, z: climber.z });
+    else if (ru.order.k !== 'hold') order(rb, ru.id, { k: 'hold' });
+    return true;
+  }
+  if (ru.zone === 'in') {
+    const inside = foes.filter(e => e.zone !== 'out');
+    if (inside.length) { order(rb, ru.id, { k: 'atk', id: near(inside).id }); return true; }
+    if (ru.type === 'bow') { const t = near(foes); if (t && Math.hypot(t.x - ru.x, t.z - ru.z) < bowRange(ru)) order(rb, ru.id, { k: 'atk', id: t.id }); return true; }
+    // 城門破了：堵在門後
+    if (gate) { order(rb, ru.id, { k: 'move', x: WALL.x1 + extent(ru, 1, 0) + 2, z: gate.z }); return true; }
+    if (ru.order.k !== 'hold') order(rb, ru.id, { k: 'hold' });
+    return true;
+  }
+  return false;
+}
+
 // 無畫面跑完整場（雙方都交給 AI），測試與自動交戰用
-export function autoRun(rb, maxT = LIMIT + 1) {
+export function autoRun(rb, maxT = (rb.limit || LIMIT) + 1) {
   rb.auto.A = rb.auto.D = true;
   while (!rb.over && rb.t < maxT) step(rb);
   return rb;

@@ -16,6 +16,7 @@ KINDS = {'ji': 2.4, 'dao': 2.4, 'nu': 2.4, 'cav': 3.1, 'gen': 3.4, 'siege': 3.0,
 POSES = {'ji': ['walk', 'attack', 'down'], 'dao': ['walk', 'attack', 'down'], 'nu': ['walk', 'attack', 'down'],
          'cav': ['run', 'attack', 'down'], 'gen': ['walk', 'attack', 'down'], 'siege': ['walk'], 'tree': ['pine', 'broad']}
 MAXPX = 360   # 單張立繪最大邊長（像素）
+ANIMPX = 220  # 動畫每格最大邊長：十支動畫、每支十幾格，要塞進手機也吃得下的圖集（4096 以內）
 
 _rembg = None
 def cutout(im):
@@ -73,7 +74,7 @@ def strip(mp4, out):
     L = max(b[3] - b[1] for b in boxes)
     left = max(ax - b[0] for (ax, _), b in zip(anc, boxes)); right = max(b[2] - ax for (ax, _), b in zip(anc, boxes))
     cw, ch = int(left + right) + 2, L + 2
-    k = MAXPX / max(cw, ch)
+    k = ANIMPX / max(cw, ch)
     cw2, ch2 = max(1, round(cw * k)), max(1, round(ch * k))
     sheet = Image.new('RGBA', (cw2 * len(cut), ch2), (0, 0, 0, 0))
     for i, (im, (ax, ay)) in enumerate(zip(cut, anc)):
@@ -107,6 +108,7 @@ def main(src):
                 fh = H if pose == POSES[kind][0] else H * fig_h / ref
                 h = fh * cell_h / fig_h
                 meta[name] = {'w': round(h * asp, 3), 'h': round(h, 3), 'n': n}
+                if pose == POSES[kind][0]: meta[name]['src_h'] = fig_h
                 continue
             if path:
                 im = clean(cutout(Image.open(path)))
@@ -115,8 +117,11 @@ def main(src):
                 im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
                 im.save(out, 'WEBP', quality=86, method=6)
                 print('立繪', name, im.size)
-            elif name in old and old[name].get('n'):
-                meta[name] = old[name]; continue      # 之前做好的動畫，沿用
+            elif name in old:
+                # 這次沒給來源：沿用之前的檔案與尺寸（縮過的圖已失去原本的比例尺，不能重算）
+                meta[name] = old[name]
+                if ref is None and 'src_h' in old[name]: ref = old[name]['src_h']
+                continue
             elif os.path.exists(out):
                 im = Image.open(out); src_h = None
             else:
@@ -125,6 +130,7 @@ def main(src):
             if ref is None: ref = src_h or im.height
             h = H if pose == POSES[kind][0] else H * (src_h or im.height) / ref
             meta[name] = {'w': round(h * im.width / im.height, 3), 'h': round(h, 3)}
+            if src_h and pose == POSES[kind][0]: meta[name]['src_h'] = src_h   # 比例尺，之後只換部分圖時沿用
     for name, size in (('rt-bg-plain', 2560), ('rt-bg-hill', 2560), ('rt-bg-river', 2560), ('rt-bg-pass', 2560), ('rt-ground-dirt', 1024), ('rt-ground-grass', 1024)):
         path = next((os.path.join(src, name + e) for e in ('.png', '.jpg', '.jpeg', '.webp') if os.path.exists(os.path.join(src, name + e))), None)
         out = os.path.join(OUT, name + '.webp')

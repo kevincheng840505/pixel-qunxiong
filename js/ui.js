@@ -1744,8 +1744,8 @@ async function battleHook(kind, plan, ctx) {
       ${plan.day != null ? `<p class="muted">${R.seasonName(S)}第 ${plan.day + 1} 日</p>` : ''}`;
   }
   AU.sfx(side === 'A' ? 'horn' : 'march');
-  // 陸上野戰可選即時會戰（試玩版）；攻城與水戰仍用棋盤
-  const rt = kind !== 'siege' && !plan.water;
+  // 陸上野戰與攻城可選即時會戰（試玩版）；水戰仍用棋盤
+  const rt = !plan.water;
   const opts = rt ? [{ label: '即時會戰', cls: 'red' }, { label: '棋盤指揮' }, { label: '自動交戰' }] : [{ label: '親自指揮', cls: 'red' }, { label: '自動交戰' }];
   let k = await choose(title, body + (rt ? '<p class="muted">即時會戰：兩軍同時行動，可隨時暫停下令（試玩版）。</p>' : ''), opts);
   if (!rt && k === 1) k = 2;
@@ -2075,12 +2075,12 @@ async function runRealtime(plan, mySide, opts = {}) {
   }
 }
 // 試玩：我方最強五將對上最強的鄰國，打完不影響本局
-async function rtDemo() {
+async function rtDemo(siege) {
   if (busy) return;
   busy = true;
-  try { await rtDemoRun(); } finally { busy = false; }
+  try { await rtDemoRun(siege); } finally { busy = false; }
 }
-async function rtDemoRun() {
+async function rtDemoRun(siege) {
   const strongest = fid => S.generals.filter(g => g.faction === fid && g.status === 'active').sort((a, b) => (b.str + b.int / 3) - (a.str + a.int / 3)).slice(0, 5);
   const mine = strongest(S.player);
   const foe = Object.values(S.factions).filter(f => f.id !== S.player && R.citiesOf(S, f.id).length).sort((a, b) => strongest(b.id).reduce((x, g) => x + g.str, 0) - strongest(a.id).reduce((x, g) => x + g.str, 0))[0];
@@ -2088,6 +2088,13 @@ async function rtDemoRun() {
   const types = list => list.map((g, i) => (i === list.length - 1 && list.length >= 4 ? 'bow' : B.prefType(S, g) === 'bow' && i === 0 ? 'spear' : B.prefType(S, g)));
   const plan = { field: true, terrain: 'P', faction: S.player, defFaction: foe.id, seed: 1 + Math.floor(Math.random() * 999), name: '平原',
     units: mine.map((g, i) => ({ genId: g.id, troops: 5000, type: types(mine)[i] })), defUnits: strongest(foe.id).map((g, i, l) => ({ genId: g.id, troops: 5000, type: types(l)[i] })) };
+  if (siege) {
+    // 攻城：打敵國守將最多的城，帶一隊衝車
+    const c = R.citiesOf(S, foe.id).sort((a, b) => S.generals.filter(g => g.city === b.id && g.status === 'active').length - S.generals.filter(g => g.city === a.id && g.status === 'active').length || b.troops - a.troops)[0];
+    Object.assign(plan, { field: false, to: c.id, name: c.name });
+    delete plan.defUnits; delete plan.terrain;
+    plan.units.forEach((u, i) => { u.troops = 6000; if (i === 2) u.type = 'siege'; });
+  }
   const rng = S.rng;
   await runRealtime(plan, 'A', { demo: true });
   S.rng = rng;
@@ -2651,6 +2658,7 @@ function openMenu() {
     <div class="sec">經營</div><div class="row"><button class="btn" data-a="items">寶物</button><button class="btn" data-a="corps">軍團</button><button class="btn" data-a="fast">連續推進</button><button class="btn" data-a="reform">制度</button><button class="btn" data-a="family">家族</button><button class="btn" data-a="codex">圖鑑</button><span>寶物、軍團、一次推進數個月、制度改革、列傳圖鑑</span></div>
     <div class="sec">戰爭迷霧</div><div class="row"><span class="seg"><button class="btn small ${fogOn() ? 'sel' : ''}" data-a="fog" data-v="on">開啟</button><button class="btn small ${fogOn() ? '' : 'sel'}" data-a="fog" data-v="off">關閉</button></span><span>開啟時，遠處的敵軍與城池情報要靠斥候、細作、烽燧才看得到</span></div>
     <div class="sec">即時會戰</div><div class="row"><button class="btn red" data-a="rtdemo">試玩即時會戰</button><span>我方最強五將對上最強的敵國，在平原上即時廝殺；打完不影響本局</span></div>
+    <div class="row"><button class="btn red" data-a="rtsiege">試玩即時攻城</button><span>帶衝車與雲梯攻打最強敵國守將最多的城</span></div>
     <div class="sec">戰報</div><div class="row"><button class="btn" data-a="report">結算戰報</button><span>整理目前戰況成圖卡，可下載、分享到 Threads</span></div>
     <div class="sec">其他</div><div class="row"><button class="btn" data-a="loadm">讀取存檔</button><button class="btn" data-a="help">玩法說明</button><button class="btn danger" data-a="title">回到標題</button></div>`,
   (a, el) => {
@@ -2666,6 +2674,7 @@ function openMenu() {
     if (a === 'fog') { S.opt.fog = el.dataset.v; S.intel = S.intel || {}; renderAll(); openMenu(); }
     if (a === 'report') { closeModal(); openReport('settle'); }
     if (a === 'rtdemo' && !busy) { closeModal(); rtDemo(); }
+    if (a === 'rtsiege' && !busy) { closeModal(); rtDemo(true); }
     if (a === 'export') exportSave(SV.pack(S));
     if (a === 'import') importSave();
     if (a === 'help') openHelp();
