@@ -371,6 +371,8 @@ function steer(rb, ru, dt) {
     wallClamp(rb, ru); ru.z = clamp(ru.z, -HALF_Z, HALF_Z);
     return;
   }
+  // 水戰：目的地點在岸上時，改成江邊能到的地方，免得船頂著岸一直「行進」
+  if (rb.water && tx != null) { const ex = extent(ru, 1, 0); tx = clamp(tx, RIVER.x0 + ex, RIVER.x1 - ex); if (ru.state !== 'rout') tz = clamp(tz, -HALF_Z, HALF_Z); }
   let dx = 0, dz = 0, dist = 0;
   if (tx != null) { dx = tx - ru.x; dz = tz - ru.z; dist = Math.hypot(dx, dz); }
   const want = dist > stopAt ? Math.atan2(dz, dx) : faceTo ? Math.atan2(faceTo.z - ru.z, faceTo.x - ru.x) : ru.face;

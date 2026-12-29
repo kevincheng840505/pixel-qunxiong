@@ -243,6 +243,15 @@ test('水戰：火船撞上敵船就起火；艨艟全速撞擊重創敵船', ()
   assert.ok(rammed, '艨艟應撞擊');
 });
 
+test('水戰：點在岸上的目的地，船開到江邊就停，照樣放箭', () => {
+  const s = s0(), rb = RT.createRT(s, waterPlan(s, ['bow', 'bow', 'bow', 'bow', 'bow'], TD));
+  rb.auto.A = rb.auto.D = false;
+  const a = rb.units[0];
+  RT.order(rb, a.id, { k: 'move', x: -60, z: a.z });
+  for (let i = 0; i < 150; i++) RT.step(rb);
+  assert.equal(a.order.k, 'hold'); assert.ok(!a.moving);
+});
+
 let fail = 0;
 for (const [name, fn] of tests) {
   try { fn(); console.log('通過', name); } catch (e) { fail++; console.log('失敗', name, '\n ', e.message); }
