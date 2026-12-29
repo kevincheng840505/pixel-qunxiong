@@ -26,6 +26,9 @@ export const KINDS = {
   siege: { speed: 1.5, turn: 0.6, sx: 1.8, sz: 2.0 },
 };
 const TERRAIN_SPEED = { plain: 1, forest: 0.6, hill: 0.75, mountain: 0.3, river: 0.45 };
+// 水戰：同一兵種改乘戰船（艨艟、走舸、樓船、火船），只在江面行駛
+export const SHIP_SPEED = { spear: 3.4, cav: 4.8, bow: 2.5, siege: 3.8 };
+export const RIVER = { x0: -42, x1: 39 };   // 江面範圍（兩岸之間）
 export const RT_TACTICS = {
   fire:    { name: '火計', cost: 30, range: 52, desc: '在敵陣放火，燒十二秒' },
   confuse: { name: '混亂', cost: 25, range: 52, desc: '敵隊八秒內無法作戰' },
@@ -76,6 +79,7 @@ export function createRT(s, plan) {
     rb.units.push(ru);
   }
   rb.siege = !b.field;
+  rb.water = !!b.water; rb.wind = b.wind || null;
   rb.limit = rb.siege ? SIEGE_LIMIT : LIMIT;
   for (const ru of rb.units) { ru.zone = 'out'; ru.climb = 0; }
   if (rb.siege) {
@@ -89,7 +93,7 @@ export function createRT(s, plan) {
   }
   resize(rb);
   if (b.over) { rb.over = true; rb.winner = b.winner; }
-  else note(rb, rb.siege ? `兵臨${b.cityName}城下` : plan.ambush ? '伏兵四起！' : `兩軍在${b.kind}列陣`);
+  else note(rb, rb.siege ? `兵臨${b.cityName}城下` : rb.water ? `兩軍船隊在江上相遇，${rb.wind.name}${rb.wind.str > 1 ? '正急' : '徐來'}` : plan.ambush ? '伏兵四起！' : `兩軍在${b.kind}列陣`);
   return rb;
 }
 
@@ -130,12 +134,14 @@ const ASPECT_DMG = [1, 1.3, 1.6], ASPECT_MOR = [1, 1.7, 2.4];
 // 與棋盤 previewDamage 同一套加成（兵種相剋、特技、精兵、陣形、鍛冶、疲勞、宿敵、羈絆），換成「每秒」
 const BEATS = { spear: 'cav', cav: 'bow', bow: 'spear' };
 function rate(rb, a, e, ranged = false) {
-  const b = rb.b, u = a.u, x = e.u, ty = T.TYPES[a.type] || T.TYPES.spear;
+  const b = rb.b, u = a.u, x = e.u, ty = T.typeOf(b, a) || T.TYPES.spear;
   let d = a.troops * 0.085 * (0.55 + u.str / 110) * ty.atk / EXCH;
+  // 順風放箭射得更遠更狠
+  if (rb.water && ranged) d *= (e.x - a.x) * rb.wind.dir > 0 ? 1 + 0.07 * rb.wind.str : 1 - 0.05 * rb.wind.str;
   if (BEATS[a.type] === e.type) d *= 1.3; else if (BEATS[e.type] === a.type) d *= 0.8;
   if (u.trait === '突擊' && a.type === 'cav') d *= 1.15;
   if (u.trait === '神射' && a.type === 'bow') d *= 1.15;
-  d *= T.tdef(b, tileXZ(b, e.x, e.z).t) / (T.TYPES[e.type] || T.TYPES.spear).def;
+  d *= T.tdef(b, tileXZ(b, e.x, e.z).t) / (T.typeOf(b, e) || T.TYPES.spear).def;
   if (x.trait === '鐵壁') d *= 0.9;
   if (x.trait === '善守' && e.side === 'D') d *= 0.85;
   const F = FORMS[u.form] || {}, FE = FORMS[x.form] || {};
@@ -238,6 +244,8 @@ export function tacticChance(rb, ru, kind, tgt) {
   let c = kind === 'fire' ? 50 + (ru.u.int - ti) : 45 + (ru.u.int - ti) * 1.2;
   if (ru.sig && ru.sig.k === 'tac' && !ru.sigUsed) c += SIG_TAC;
   if (ru.u.trait === '火計' && kind === 'fire') c += 15;
+  // 水戰火攻看風向：順風燒過去容易，逆風難
+  if (kind === 'fire' && rb.water && tgt) c += (tgt.x - ru.x) * rb.wind.dir > 0 ? 5 + 4 * rb.wind.str : -12;
   return Math.round(clamp(c, 10, 95));
 }
 // 火計可以點地面（燒那一帶）；混亂要點敵隊
@@ -288,7 +296,7 @@ export function useTactic(rb, id, kind, at = null) {
   ru.u.fi = (ru.u.fi || 0) + 1;
   if (kind === 'fire') {
     const forest = tileXZ(rb.b, at.x, at.z).t === 'forest';
-    rb.fires.push({ x: at.x, z: at.z, r: forest ? 10 : 8, t: forest ? 18 : 12, dps: 40 + ru.u.int * 1.1, side: ru.side, by: ru.id });
+    rb.fires.push({ x: at.x, z: at.z, r: forest ? 10 : 8, t: forest ? 18 : 12, dps: (40 + ru.u.int * 1.1) * (rb.water ? 1.3 : 1), side: ru.side, by: ru.id });
     rb.ev.push({ k: 'tac', id: ru.id, tac: 'fire', ok: true, x: at.x, z: at.z });
     note(rb, `${ru.name}放火，烈焰沖天！`, 'sig');
   } else {
@@ -308,9 +316,9 @@ export function retreat(rb, side) {
 }
 
 // ---------- 模擬一步 ----------
-const bowRange = ru => BOW_RANGE + (ru.zone === 'wall' ? 12 : 0);   // 城頭居高，射得更遠
+const bowRange = (ru, rb) => BOW_RANGE + (ru.zone === 'wall' ? 12 : 0) + (rb && rb.water && ru.type === 'bow' ? 8 : 0);   // 城頭、樓船居高，射得更遠
 function bowTarget(rb, ru) {
-  let best = null, bd = bowRange(ru);
+  let best = null, bd = bowRange(ru, rb);
   const want = ru.order.k === 'atk' ? unitById(rb, ru.order.id) : null;
   if (want && fighting(want) && Math.hypot(want.x - ru.x, want.z - ru.z) <= bd) return want;
   for (const e of rb.units) {
@@ -320,7 +328,10 @@ function bowTarget(rb, ru) {
   }
   return best;
 }
-const speedOf = (rb, ru) => (KINDS[ru.type] || KINDS.spear).speed * (ru.type === 'cav' && tileXZ(rb.b, ru.x, ru.z).t === 'forest' ? 0.5 : TERRAIN_SPEED[tileXZ(rb.b, ru.x, ru.z).t] || 1) * (ru.state === 'rout' ? 1.15 : 1) * (ru.u.fat ? 1 - ru.u.fat / 300 : 1);
+const baseSpeed = (rb, ru) => (rb.water ? SHIP_SPEED[ru.type] || 3 : (KINDS[ru.type] || KINDS.spear).speed);
+// 船隨風：順風快、逆風慢
+const windF = (rb, ru) => (rb.water ? 1 + 0.07 * rb.wind.str * Math.cos(ru.face) * rb.wind.dir : 1);
+const speedOf = (rb, ru) => rb.water ? baseSpeed(rb, ru) * windF(rb, ru) * (ru.state === 'rout' ? 1.15 : 1) * (ru.u.fat ? 1 - ru.u.fat / 300 : 1) : (KINDS[ru.type] || KINDS.spear).speed * (ru.type === 'cav' && tileXZ(rb.b, ru.x, ru.z).t === 'forest' ? 0.5 : TERRAIN_SPEED[tileXZ(rb.b, ru.x, ru.z).t] || 1) * (ru.state === 'rout' ? 1.15 : 1) * (ru.u.fat ? 1 - ru.u.fat / 300 : 1);
 
 function steer(rb, ru, dt) {
   ru.moving = false;
@@ -329,12 +340,12 @@ function steer(rb, ru, dt) {
   const k = KINDS[ru.type] || KINDS.spear;
   let tx = null, tz = null, stopAt = 0.5, faceTo = null;
   const o = ru.order;
-  if (ru.state === 'rout') { tx = ru.side === 'A' ? -HALF_X - 40 : HALF_X + 40; tz = ru.z; }
+  if (ru.state === 'rout') { tx = ru.side === 'A' ? -HALF_X - 40 : HALF_X + 40; tz = ru.z; if (rb.water) { tx = ru.side === 'A' ? RIVER.x0 : RIVER.x1; tz = (ru.z >= 0 ? 1 : -1) * (HALF_Z + 45); } }
   else if (o.k === 'move') { tx = o.x; tz = o.z; }
   else if (o.k === 'atk') {
     const e = unitById(rb, o.id);
     if (!e || e.state === 'dead' || e.state === 'gone') { ru.order = { k: 'hold' }; }
-    else if (ru.type === 'bow' && Math.hypot(e.x - ru.x, e.z - ru.z) <= BOW_RANGE * 0.9) faceTo = e;
+    else if (ru.type === 'bow' && Math.hypot(e.x - ru.x, e.z - ru.z) <= bowRange(ru, rb) * 0.9) faceTo = e;
     else if (!ru.engaged.includes(e.id)) { tx = e.x; tz = e.z; }
   }
   // 交戰中：除非下令移動或潰逃，原地廝殺並轉向主要對手
@@ -372,11 +383,18 @@ function steer(rb, ru, dt) {
     const step = Math.min(dist, sp * dt);
     ru.x += Math.cos(ru.face) * step; ru.z += Math.sin(ru.face) * step;
     ru.moving = step > 0.01;
-    if (ru.moving && sp >= k.speed * 0.8) ru.run += dt; else ru.run = Math.max(0, ru.run - dt * 2);
+    if (ru.moving && sp >= baseSpeed(rb, ru) * 0.8) ru.run += dt; else ru.run = Math.max(0, ru.run - dt * 2);
     // 繞城門、貼牆的中途點不算抵達
     if (o.k === 'move' && dist - step <= stopAt && !routed) ru.order = { k: 'hold' };
   } else ru.run = Math.max(0, ru.run - dt * 2);
   if (rb.siege) wallClamp(rb, ru);
+  if (rb.water) {
+    // 船上不了岸；潰散的船順江逃出戰場
+    ru.x = clamp(ru.x, RIVER.x0 + extent(ru, 1, 0), RIVER.x1 - extent(ru, 1, 0));
+    if (ru.state !== 'rout') ru.z = clamp(ru.z, -HALF_Z, HALF_Z);
+    else if (Math.abs(ru.z) > HALF_Z + 30) { ru.state = 'gone'; rb.ev.push({ k: 'gone', id: ru.id }); }
+    return;
+  }
   if (ru.state !== 'rout') { ru.x = clamp(ru.x, -HALF_X, HALF_X); ru.z = clamp(ru.z, -HALF_Z, HALF_Z); }
   else if (Math.abs(ru.x) > HALF_X + 30) { ru.state = 'gone'; rb.ev.push({ k: 'gone', id: ru.id }); }
 }
@@ -543,6 +561,8 @@ export function step(rb, dt = STEP) {
     const f = rb.fires[i];
     f.t -= dt;
     if (f.t <= 0) { rb.fires.splice(i, 1); continue; }
+    // 江上的火隨風飄，順風延燒
+    if (rb.water) { f.x = clamp(f.x + rb.wind.dir * 0.9 * rb.wind.str * dt, RIVER.x0, RIVER.x1); }
     for (const e of rb.units) {
       if (e.state === 'dead' || e.state === 'gone') continue;
       const d = Math.hypot(e.x - f.x, e.z - f.z);
@@ -568,6 +588,7 @@ export function step(rb, dt = STEP) {
 // 接觸瞬間的衝擊：騎兵衝鋒、迎面的槍陣
 function impact(rb, a, e) {
   if (!fighting(a) || a.conf > 0) return;
+  if (rb.water) return shipImpact(rb, a, e);
   if (a.type !== 'cav' || a.run < 1.2) return;
   const asp = aspect(e, a);
   const braced = e.type === 'spear' && asp === 0 && fighting(e) && e.conf <= 0;
@@ -584,6 +605,26 @@ function impact(rb, a, e) {
     rb.ev.push({ k: 'charge', id: a.id, tid: e.id, braced: false, asp });
     note(rb, `${a.name}隊${asp === 2 ? '自背後' : asp === 1 ? '從側翼' : ''}衝入${e.name}隊！`, 'good');
   }
+  a.run = 0;
+}
+
+// 水戰接舷：艨艟全速撞上去重創敵船；火船撞上就點火，自己也燒掉大半
+function shipImpact(rb, a, e) {
+  if (a.type === 'siege') {
+    rb.fires.push({ x: (a.x + e.x) / 2, z: (a.z + e.z) / 2, r: 8, t: 14, dps: 60 + a.u.int * 1.2, side: a.side, by: a.id });
+    hurt(rb, e, rate(rb, a, e) * 4, a, 1.5);
+    // 第一次撞上燒掉三成，之後船已半毀、損耗較少
+    hurt(rb, a, a.troops * (a.fired ? 0.12 : 0.3), null, 0.3); a.fired = true;
+    rb.ev.push({ k: 'fireship', id: a.id, tid: e.id, x: (a.x + e.x) / 2, z: (a.z + e.z) / 2 });
+    note(rb, `${a.name}隊的火船撞上${e.name}隊，烈焰沖天！`, 'good');
+    return;
+  }
+  if (a.type !== 'spear' || a.run < 1.2) return;
+  const asp = aspect(e, a);
+  hurt(rb, e, rate(rb, a, e) * 2.4 * ASPECT_DMG[asp], a, 1.2);
+  hurt(rb, a, rate(rb, e, a) * 0.6, e, 0.4);
+  rb.ev.push({ k: 'charge', id: a.id, tid: e.id, braced: false, asp, ram: true });
+  note(rb, `${a.name}隊的艨艟${asp === 2 ? '自背後' : asp === 1 ? '從側舷' : ''}撞上${e.name}隊！`, 'good');
   a.run = 0;
 }
 
@@ -659,7 +700,7 @@ function ai(rb, side) {
       const close = foes.find(e => e.type !== 'bow' && gap(ru, e) < 9);
       if (close) { order(rb, ru.id, { k: 'move', x: ru.x - Math.cos(Math.atan2(close.z - ru.z, close.x - ru.x)) * 14, z: ru.z - Math.sin(Math.atan2(close.z - ru.z, close.x - ru.x)) * 10 }); continue; }
       const t = near(foes);
-      if (Math.hypot(t.x - ru.x, t.z - ru.z) > BOW_RANGE * 0.85) order(rb, ru.id, { k: 'atk', id: t.id });
+      if (Math.hypot(t.x - ru.x, t.z - ru.z) > bowRange(ru, rb) * 0.85) order(rb, ru.id, { k: 'atk', id: t.id });
       else if (ru.order.k !== 'atk' || ru.order.id !== t.id) order(rb, ru.id, { k: 'atk', id: t.id });
       continue;
     }
@@ -723,7 +764,7 @@ function siegeAI(rb, ru, mine, foes) {
   if (ru.zone === 'in') {
     const inside = foes.filter(e => e.zone !== 'out');
     if (inside.length) { order(rb, ru.id, { k: 'atk', id: near(inside).id }); return true; }
-    if (ru.type === 'bow') { const t = near(foes); if (t && Math.hypot(t.x - ru.x, t.z - ru.z) < bowRange(ru)) order(rb, ru.id, { k: 'atk', id: t.id }); return true; }
+    if (ru.type === 'bow') { const t = near(foes); if (t && Math.hypot(t.x - ru.x, t.z - ru.z) < bowRange(ru, rb)) order(rb, ru.id, { k: 'atk', id: t.id }); return true; }
     // 城門破了：堵在門後
     if (gate) { order(rb, ru.id, { k: 'move', x: WALL.x1 + extent(ru, 1, 0) + 2, z: gate.z }); return true; }
     if (ru.order.k !== 'hold') order(rb, ru.id, { k: 'hold' });

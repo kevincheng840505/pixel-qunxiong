@@ -204,6 +204,34 @@ test('攻城 AI 對打：兵多才攻得下；守到日落算守方勝，不是�
   assert.ok(rb.over); assert.equal(rb.winner, 'D'); assert.ok(!rb.draw); assert.ok(rb.t >= RT.SIEGE_LIMIT - 0.2);
 });
 
+// ---------- 水戰 ----------
+function waterPlan(s, ta, td, seed = 3) { return plan(s, LIU, DONG, ta, td, seed, { water: true, terrain: 'R', name: '長江' }); }
+
+test('水戰：戰船只在江面上，順風船快', () => {
+  const s = s0(), rb = RT.createRT(s, waterPlan(s, ['spear', 'cav', 'siege', 'spear', 'bow'], ['spear', 'cav', 'bow', 'spear', 'bow']));
+  assert.ok(rb.water && rb.wind);
+  RT.autoRun(rb);
+  for (const ru of rb.units) if (ru.state !== 'gone') assert.ok(ru.x >= RT.RIVER.x0 - 0.01 && ru.x <= RT.RIVER.x1 + 0.01, `${ru.name} 上岸了 ${ru.x}`);
+  assert.deepEqual(RT.settle(rb), T.result(s, rb.b));
+  const go = dir => { const s2 = s0(), r2 = RT.createRT(s2, waterPlan(s2, TL, TD)); r2.auto.A = r2.auto.D = false; const a = r2.units[0]; a.x = 0; a.face = dir > 0 ? 0 : Math.PI; RT.order(r2, a.id, { k: 'move', x: a.x + dir * 30, z: a.z }); const x0 = a.x; for (let i = 0; i < 40; i++) RT.step(r2); return { d: Math.abs(a.x - x0), w: r2.wind.dir }; };
+  const f = go(1), b = go(-1);
+  assert.ok(f.w > 0 ? f.d > b.d : b.d > f.d, JSON.stringify({ f, b }));
+});
+
+test('水戰：火船撞上敵船就起火；艨艟全速撞擊重創敵船', () => {
+  const s = s0(), rb = RT.createRT(s, waterPlan(s, ['siege', 'spear', 'bow', 'bow', 'bow'], TD));
+  rb.auto.A = rb.auto.D = false;
+  const [fs, ram] = rb.units, e = rb.units.find(u => u.side === 'D');
+  RT.order(rb, fs.id, { k: 'atk', id: e.id });
+  let fireship = false, rammed = false;
+  for (let i = 0; i < 900 && !fireship; i++) { RT.step(rb); if (rb.ev.some(x => x.k === 'fireship')) fireship = true; rb.ev.length = 0; }
+  assert.ok(fireship, '火船應撞上'); assert.ok(rb.fires.length > 0, '應起火');
+  const e2 = rb.units.filter(u => u.side === 'D')[1];
+  RT.order(rb, ram.id, { k: 'atk', id: e2.id });
+  for (let i = 0; i < 900 && !rammed; i++) { RT.step(rb); if (rb.ev.some(x => x.k === 'charge' && x.ram && x.id === ram.id)) rammed = true; rb.ev.length = 0; }
+  assert.ok(rammed, '艨艟應撞擊');
+});
+
 let fail = 0;
 for (const [name, fn] of tests) {
   try { fn(); console.log('通過', name); } catch (e) { fail++; console.log('失敗', name, '\n ', e.message); }

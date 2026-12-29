@@ -68,7 +68,7 @@ export async function runRT(env, plan, mySide, opts = {}) {
   E = env;
   let models;
   try {
-    const [art, sc] = await Promise.all([loadArt(), loadScene(plan.field ? T_KIND[plan.terrain] || '平原' : '平原')]);
+    const [art, sc] = await Promise.all([loadArt(), loadScene(plan.water ? '渡口' : plan.field ? T_KIND[plan.terrain] || '平原' : '平原')]);
     models = { ...art, ...sc };
   } catch (e) { ART = null; throw e; } finally { loading = false; }
   return new Promise((resolve, reject) => {
@@ -120,8 +120,9 @@ function build(models, plan) {
   V.H = heightField(V.rb.b);
   scene.add(ground(V.rb.b, models.gnd));
   V.bgMesh = backdrop(models.bg); scene.add(V.bgMesh);
-  const rv = rivers(V.rb.b); if (rv) scene.add(rv);
+  const rv = V.rb.water ? null : rivers(V.rb.b); if (rv) scene.add(rv);
   if (V.rb.siege) V.city = cityWalls(scene, models.gnd);
+  if (V.rb.water) V.water = waterSurface(scene, hz);
   V.yaw0 = V.rb.units.filter(u => u.side === V.mySide).reduce((a, u) => a + u.x, 0) <= 0 ? 0 : Math.PI;
   soldiers(models);
   V.fx = { dust: new Particles(scene, COARSE ? 700 : 1400, false), fire: new Particles(scene, 500, true), arrows: arrows(scene), scorch: [] };
@@ -176,6 +177,11 @@ function heightField(b) {
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const x = -W / 2 + i * S, z = -D / 2 + j * S;
     let v = Math.sin(x * 0.045 + 1.3) * Math.cos(z * 0.06) * 0.45 + Math.sin(x * 0.13 + z * 0.09) * 0.18;
+    if (b.water) {
+      // 水戰：整條江沿 z 方向流過，兩岸緩坡
+      const e = Math.min(x - (RT.RIVER.x0 - 4), (RT.RIVER.x1 + 4) - x);
+      v = v * 0.4 - 2.4 * clampN(e / 6 + 0.5, 0, 1) + (e < -6 ? Math.min(3, (-6 - e) * 0.12) : 0);
+    } else
     for (const [bx, bz, a, s] of bumps) { const d2 = (x - bx) ** 2 + (z - bz) ** 2; if (d2 < s * s * 9) v += a * Math.exp(-d2 / (2 * s * s)); }
     h[j * nx + i] = v;
   }
@@ -220,7 +226,9 @@ function ground(b, gndIm) {
 // ---------- 城牆 ----------
 // 漢代城牆是夯土牆：黃褐土色、牆頭有女牆垛口；城門上有門樓。手繪城牆圖到之前先用這組模型代替。
 const WALL_EXT = 160;
+let WATER_Y = -0.35;
 function surf(x, z) {
+  if (V.rb.water && x > RT.RIVER.x0 - 3 && x < RT.RIVER.x1 + 3) return WATER_Y;
   const y = V.H.at(x, z);
   if (!V.rb.siege || x < RT.WALL.x0 - 0.1 || x > RT.WALL.x1 + 0.1) return y;
   const g = V.rb.gates.find(g2 => Math.abs(z - g2.z) < RT.WALL.gate / 2);
@@ -308,6 +316,113 @@ function animCity(dt) {
   for (; li < V.ladders.length; li++) V.ladders[li].visible = false;
 }
 
+// ---------- 江面與戰船 ----------
+// 江水：一大片緩緩起伏的水面。手繪水面圖到之前先用單色。
+function waterSurface(scene, hz) {
+  const W = RT.RIVER.x1 - RT.RIVER.x0 + 14, L = 520;
+  const geo = new THREE.PlaneGeometry(W, L, Math.round(W / 2.5), 130); geo.rotateX(-Math.PI / 2); geo.translate((RT.RIVER.x0 + RT.RIVER.x1) / 2, WATER_Y, 0);
+  const col = new THREE.Color('#3d6470').lerp(hz, 0.18);
+  const m = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ color: col, specular: '#c8d4d0', shininess: 40, transparent: true, opacity: 0.94, flatShading: true }));
+  m.userData.base = Float32Array.from(geo.attributes.position.array);
+  scene.add(m);
+  return m;
+}
+function animWater(t) {
+  const m = V.water; if (!m) return;
+  const p = m.geometry.attributes.position, b = m.userData.base, w = V.rb.wind, dir = w ? w.dir : 1;
+  for (let i = 0; i < p.count; i++) { const x = b[i * 3], z = b[i * 3 + 2]; p.array[i * 3 + 1] = WATER_Y + Math.sin(x * 0.35 - t * 1.6 * dir) * 0.09 + Math.sin(z * 0.22 + x * 0.1 + t * 1.1) * 0.08; }
+  p.needsUpdate = true; m.geometry.computeVertexNormals();
+}
+const waveY = (x, z, t) => Math.sin(x * 0.35 - t * 1.6 * (V.rb.wind ? V.rb.wind.dir : 1)) * 0.09 + Math.sin(z * 0.22 + x * 0.1 + t * 1.1) * 0.08;
+// 漢代戰船（代用模型）：艨艟蒙牛皮的封閉衝撞船、走舸輕快小舟、樓船多層高樓、火船堆滿乾草油脂
+const SHIP = {
+  spear: { L: 10, B: 3.2, n: 3, deck: 0.9, crewY: 0.9 },
+  cav: { L: 7, B: 2.2, n: 4, deck: 0.6, crewY: 0.6 },
+  bow: { L: 15, B: 4.8, n: 2, deck: 1.1, crewY: 3.9 },
+  siege: { L: 7.5, B: 2.6, n: 3, deck: 0.7, crewY: 0.7 },
+};
+let SHIP_GEO = null;
+function shipGeo() {
+  if (SHIP_GEO) return SHIP_GEO;
+  const hull = (L, B, H) => {
+    const g = new THREE.BoxGeometry(L, H, B, 4, 1, 1), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i) / (L / 2), y = p.getY(i);
+      // 船首收尖上翹、船底收窄
+      if (x > 0.4) p.setZ(i, p.getZ(i) * (1 - (x - 0.4) / 0.6 * 0.85));
+      if (y < 0) p.setZ(i, p.getZ(i) * 0.6);
+      p.setY(i, y + Math.abs(x) ** 3 * 0.5);
+    }
+    g.computeVertexNormals();
+    return g.translate(0, H / 2 - 0.35, 0);
+  };
+  const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const roof = (w, h, d, x, y, z) => new THREE.ConeGeometry(1, 1, 4, 1).rotateY(Math.PI / 4).scale(w * 0.72, h, d * 0.72).translate(x, y, z);
+  const mast = (h, x) => new THREE.CylinderGeometry(0.08, 0.1, h, 5).translate(x, h / 2, 0);
+  SHIP_GEO = {
+    spear: { wood: hull(10, 3.2, 1.3), hide: mergeGeometries([box(5.6, 0.9, 2.6, -0.4, 1.35, 0), roof(5.8, 0.6, 2.8, -0.4, 2.05, 0)]) },
+    cav: { wood: mergeGeometries([hull(7, 2.2, 0.9), mast(4.2, 0.6)]) },
+    bow: { wood: mergeGeometries([hull(15, 4.8, 1.6), box(9, 2.6, 3.8, -0.6, 2.3, 0), box(6, 0.25, 4.3, -0.6, 3.75, 0)]), red: mergeGeometries([box(9.2, 0.5, 4, -0.6, 3.4, 0), box(3.4, 1.6, 2.4, -2.6, 4.7, 0)]), roof: roof(4.2, 1.1, 3.2, -2.6, 6.0, 0) },
+    siege: { wood: mergeGeometries([hull(7.5, 2.6, 1.0), mast(3.4, 1.4)]), straw: mergeGeometries([0, 1, 2, 3].map(i => new THREE.CylinderGeometry(0.55, 0.55, 2, 7).rotateX(Math.PI / 2).translate(-2 + i * 1.2, 1.2, 0))) },
+  };
+  return SHIP_GEO;
+}
+function makeShip(type, col) {
+  const G = shipGeo()[type] || shipGeo().spear, g = new THREE.Group();
+  const M = {
+    wood: new THREE.MeshLambertMaterial({ color: '#5a3e26' }), hide: new THREE.MeshLambertMaterial({ color: '#8a6a48' }),
+    red: new THREE.MeshLambertMaterial({ color: '#7a3428' }), roof: new THREE.MeshLambertMaterial({ color: '#3b3a3c' }), straw: new THREE.MeshLambertMaterial({ color: '#b49a5a' }),
+  };
+  for (const k in G) g.add(new THREE.Mesh(G[k], M[k]));
+  // 船尾陣營旗
+  const fl = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.9), new THREE.MeshLambertMaterial({ color: col, side: THREE.DoubleSide }));
+  const S = SHIP[type] || SHIP.spear; fl.position.set(-S.L / 2 + 0.6, (type === 'bow' ? 5.2 : 2.6), 0.75);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, type === 'bow' ? 5.6 : 3, 4), M.wood); pole.position.set(-S.L / 2 + 0.6, (type === 'bow' ? 2.8 : 1.5), 0);
+  g.add(fl, pole);
+  g.userData.flag = fl;
+  return g;
+}
+// 每隊幾條船排成橫隊；兵力減少就一條條沉下去
+function shipLocal(vis, j) {
+  const S = SHIP[vis.ru.type] || SHIP.spear, n = vis.ships.length, cols = Math.min(n, 3), row = Math.floor(j / cols), col = j % cols;
+  const inRow = Math.min(cols, n - row * cols);
+  return { fwd: -row * (S.L * 0.75), lat: (col - (inRow - 1) / 2) * Math.max(S.B + 2.2, vis.ru.width / cols) };
+}
+function animShips(dt, t) {
+  for (const vis of V.vis) {
+    if (!vis.ships) continue;
+    const ru = vis.ru, fx = Math.cos(ru.face), fz = Math.sin(ru.face), S = SHIP[ru.type] || SHIP.spear;
+    const alive = ru.state === 'dead' ? 0 : Math.ceil(vis.aliveN / vis.perShip);
+    vis.ships.forEach((sh, j) => {
+      const m = sh.mesh;
+      if (j >= alive) {
+        // 沉船：傾倒、慢慢沒入江中
+        sh.sink = Math.min(1, (sh.sink || 0) + dt * 0.25);
+        m.position.y = WATER_Y - sh.sink * 3.2; m.rotation.x = sh.sink * 0.6 * (j % 2 ? 1 : -1);
+        m.visible = sh.sink < 1;
+        return;
+      }
+      const l = shipLocal(vis, j);
+      const tx = ru.x + fx * l.fwd - fz * l.lat, tz = ru.z + fz * l.fwd + fx * l.lat;
+      sh.x += (tx - sh.x) * Math.min(1, dt * 2); sh.z += (tz - sh.z) * Math.min(1, dt * 2);
+      sh.yaw += angD(sh.yaw, ru.face) * Math.min(1, dt * 1.5);
+      m.position.set(sh.x, WATER_Y + waveY(sh.x, sh.z, t) - 0.05, sh.z);
+      m.rotation.set(Math.sin(t * 1.3 + j + ru.id) * 0.03, -sh.yaw, Math.sin(t * 0.9 + j) * 0.02);
+      const f = m.userData.flag; f.rotation.y = Math.sin(t * 3 + j) * 0.3;
+    });
+  }
+}
+// 船上的兵：站在甲板（樓船站在樓上）
+function crewPos(vis, s, t) {
+  const sh = vis.ships[Math.min(vis.ships.length - 1, Math.floor(s.slot / vis.perShip))], S = SHIP[vis.ru.type] || SHIP.spear;
+  const k = s.slot % vis.perShip, per = vis.perShip, cols = vis.ru.type === 'bow' ? 3 : 2, rows = Math.ceil(per / cols);
+  const r = Math.floor(k / cols), c = k % cols;
+  const len = vis.ru.type === 'bow' ? 7.5 : S.L * 0.62, wid = vis.ru.type === 'bow' ? 3.2 : S.B * 0.55;
+  const fwd = (rows > 1 ? (r / (rows - 1) - 0.5) * len : 0) + (vis.ru.type === 'bow' ? -0.6 : 0), lat = (cols > 1 ? (c / (cols - 1) - 0.5) * wid : 0);
+  const cy = Math.cos(sh.yaw), sy = Math.sin(sh.yaw);
+  return { x: sh.x + cy * fwd - sy * lat, z: sh.z + sy * fwd + cy * lat, y: S.crewY + waveY(sh.x, sh.z, t), sunk: sh.sink > 0 };
+}
+
 // 林地與遠處零星的樹：也是立繪（松、闊葉），不會動
 function treeSprites(b) {
   const out = [], add = (x, z, k, i) => out.push({ kind: 'tree', pose: hash(i, 91) < 0.55 ? 0 : 1, x, z, yaw: 0, sc: k, y: 0, rot: 0, fi: 0, dead: false, still: true, flip: hash(i, 92) < 0.5 });
@@ -320,6 +435,11 @@ function treeSprites(b) {
   // 戰場遠側（背對鏡頭那一邊）的樹叢，增加景深
   const far = V.yaw0 === 0 ? -1 : 1;
   for (let j = 0; j < 46; j++) add((hash(j, 71) - 0.5) * 260, far * (50 + hash(j, 73) * 70), 0.6 + hash(j, 74) * 0.5, i++);
+  // 水戰：江面上不長樹；兩岸多種一些
+  if (V.rb.water) {
+    for (let j = 0; j < 40; j++) { const side = j % 2 ? 1 : -1; add(side > 0 ? RT.RIVER.x1 + 8 + hash(j, 81) * 40 : RT.RIVER.x0 - 8 - hash(j, 81) * 40, (hash(j, 82) - 0.5) * 240, 0.6 + hash(j, 83) * 0.5, i++); }
+    return out.filter(t => t.x < RT.RIVER.x0 - 5 || t.x > RT.RIVER.x1 + 5);
+  }
   return out;
 }
 function rivers(b) {
@@ -377,18 +497,26 @@ function soldiers(art) {
   V.vis = []; V.sprites = [];
   for (const ru of rb.units) {
     // 衝車一輛就是一張大圖，只放幾輛
-    const n = ru.type === 'siege' ? Math.max(3, Math.round(ru.f.n * k / 7)) : Math.max(6, Math.round(ru.f.n * k));
+    const water = rb.water, S = SHIP[ru.type] || SHIP.spear;
+    const n = water ? S.n * Math.max(3, Math.min(ru.type === 'bow' ? 12 : 7, Math.round(ru.f.n * k / S.n))) : ru.type === 'siege' ? Math.max(3, Math.round(ru.f.n * k / 7)) : Math.max(6, Math.round(ru.f.n * k));
     const cols = ru.type === 'siege' ? Math.min(n, 3) : Math.max(2, Math.round(ru.f.cols * Math.sqrt(k))), rows = Math.ceil(n / cols);
     // 間距放大，讓排出來的方陣與規則層的隊形一樣大
     const sx = ru.f.cols * ru.f.sx / cols, sz = ru.f.rows * ru.f.sz / rows;
     const vis = { ru, n, cols, rows, sx, sz, per: ru.max / n, sold: [], slots: [], aliveN: n, flags: [], dmgSec: 0, lastTroops: ru.troops };
     for (let i = 0; i < n; i++) {
       const row = Math.floor(i / cols);
-      const kind = ru.type === 'cav' ? 'cav' : ru.type === 'bow' ? 'nu' : ru.type === 'siege' ? 'siege' : row === 0 ? 'dao' : 'ji';
+      const kind = water ? (ru.type === 'bow' ? 'nu' : ru.type === 'spear' && i % 3 ? 'ji' : 'dao') : ru.type === 'cav' ? 'cav' : ru.type === 'bow' ? 'nu' : ru.type === 'siege' ? 'siege' : row === 0 ? 'dao' : 'ji';
       const s = { vis, kind, slot: i, side: ru.side, x: 0, z: 0, yaw: 0, ph: hash(ru.id, i) * 6.28, jx: (hash(ru.id, i, 1) - 0.5) * 0.35, jz: (hash(ru.id, i, 2) - 0.5) * 0.35, dead: false, dieT: -1, sc: 0.92 + hash(ru.id, i, 4) * 0.16, rot: 0, y: 0, pose: 0, lunge: hash(ru.id, i, 3) };
       vis.sold.push(s); V.sprites.push(s);
     }
-    vis.gen = ru.genId ? { kind: 'gen', x: 0, z: 0, yaw: 0, ph: 0, sc: 1, dead: false, dieT: -1, rot: 0, y: 0, pose: 0, lead: true, vis, side: ru.side } : null;
+    if (water) {
+      // 戰船：每條船載一樣多的兵
+      const col = E.A.facColor(ru.side === 'A' ? rb.b.atk : rb.b.def);
+      vis.perShip = n / S.n;
+      vis.ships = Array.from({ length: S.n }, () => { const mesh = makeShip(ru.type, col); V.three.scene.add(mesh); return { mesh, x: ru.x, z: ru.z, yaw: ru.face, sink: 0 }; });
+      vis.ships.forEach((sh, j) => { const l = shipLocal(vis, j), fx = Math.cos(ru.face), fz = Math.sin(ru.face); sh.x = ru.x + fx * l.fwd - fz * l.lat; sh.z = ru.z + fz * l.fwd + fx * l.lat; });
+    }
+    vis.gen = ru.genId ? { kind: water ? 'dao' : 'gen', x: 0, z: 0, yaw: 0, ph: 0, sc: 1, dead: false, dieT: -1, rot: 0, y: 0, pose: 0, lead: true, vis, side: ru.side } : null;
     if (vis.gen) V.sprites.push(vis.gen);
     vis.flags = banners(ru);
     V.vis.push(vis);
@@ -491,6 +619,19 @@ function animSoldiers(dt, simDt, t) {
     const spd = (RT.KINDS[ru.type] || RT.KINDS.spear).speed;
     const foe = fight ? RT.unitById(V.rb, ru.engaged[0]) : null;
     for (const s of vis.sold) {
+      if (vis.ships) {
+        // 船上的兵跟著船走：位置直接取甲板，倒下的落水沉沒
+        if (s.dead) { dieStep(s, dt); if (s.dieT >= 1 && !s.gone) { s.gone = true; s.sc = 0; } continue; }
+        const c = crewPos(vis, s, t);
+        s.x = c.x; s.z = c.z; s.y = c.y; s.yaw = ru.face;
+        if (s.slot / vis.perShip >= Math.ceil(vis.aliveN / vis.perShip)) s.y -= 1;
+        const row = Math.floor((s.slot % vis.perShip) / 2);
+        s.rot = 0;
+        s.pose = fight && (row === 0 || ru.type === 'bow') && hash(Math.floor(t * 2 + s.ph), s.slot) > 0.5 ? 1 : 0;
+        if (ru.type === 'bow' && vis.shootT > 0) s.pose = 1;
+        animFrame(s, t, false);
+        continue;
+      }
       if (s.dead) { dieStep(s, dt); continue; }
       const l = slotLocal(vis, s.slot), row = l.row;
       let tx = ru.x + fx * l.fwd - fz * l.lat + s.jx, tz = ru.z + fz * l.fwd + fx * l.lat + s.jz;
@@ -530,7 +671,12 @@ function animSoldiers(dt, simDt, t) {
     if (vis.shootT > 0) vis.shootT -= simDt;
     // 主將在陣後
     const g = vis.gen;
-    if (g && !g.dead) {
+    if (g && !g.dead && vis.ships) {
+      const sh = vis.ships.find(x => !(x.sink > 0)) || vis.ships[0], S = SHIP[ru.type] || SHIP.spear, back = -S.L / 2 + 1.8;
+      g.x = sh.x + Math.cos(sh.yaw) * back; g.z = sh.z + Math.sin(sh.yaw) * back; g.y = S.crewY + (ru.type === 'bow' ? 1.6 : 0) + waveY(sh.x, sh.z, t); g.yaw = ru.face; g.sc = 1.15; g.rot = 0;
+      g.pose = ru.sigT > 0 || (ru.engaged.length && hash(Math.floor(t * 1.5), ru.id) > 0.6) ? 1 : 0;
+      animFrame(g, t, false);
+    } else if (g && !g.dead) {
       const back = -ru.depth / 2 - 1.6;
       const tx = ru.x + fx * back, tz = ru.z + fz * back, dx = tx - g.x, dz = tz - g.z, d = Math.hypot(dx, dz);
       if (d > 0.05) { const st = Math.min(d, (spd * 1.6 + 1) * simDt); g.x += dx / d * st; g.z += dz / d * st; if (simDt > 0 && st > 0.01) g.ph += simDt * 9; }
@@ -545,7 +691,8 @@ function animSoldiers(dt, simDt, t) {
       const back = -ru.depth / 2 - (i === 0 ? 2.8 : 0.8), lat = i === 0 ? 0 : (i === 1 ? -1 : 1) * ru.width * 0.38;
       const x = ru.x + fx * back - fz * lat, z = ru.z + fz * back + fx * lat;
       f.position.x += (x - f.position.x) * Math.min(1, dt * 3); f.position.z += (z - f.position.z) * Math.min(1, dt * 3);
-      f.position.y = surf(f.position.x, f.position.z) - 0.1;
+      f.position.y = surf(f.position.x, f.position.z) - 0.1 + (vis.ships ? (SHIP[ru.type] || SHIP.spear).deck : 0);
+      if (vis.ships && ru.state === 'dead') f.visible = false;
       f.rotation.y = Math.PI - ru.face + Math.PI / 2 + 0.6;
       const tilt = ru.state === 'dead' ? 1.45 : rout ? 0.5 : 0;
       f.rotation.z += (tilt * (i === 2 ? -1 : 1) - f.rotation.z) * Math.min(1, dt * 2);
@@ -572,6 +719,7 @@ function writeSprites(t) {
     A.iCol.setXYZW(i, dk, dk, dk, 1);
     A.iRot.setX(i, s.flip ? -s.rot : s.rot);
     S2.iPos.setXYZ(i, s.x, gy, s.z);
+    if (s.vis && s.vis.ships) { S2.iSize.setXY(i, 0, 0); return; }
     S2.iSize.setXY(i, f.w * sc * (s.dead ? 0.9 : s.still ? 0.7 : 0.75), (s.still ? 3 : s.kind === 'cav' || s.kind === 'gen' ? 1.3 : 0.9) * sc);
     if (s.dead && !s.untinted && s.dieT >= 1) { s.untinted = true; S2.iTint.setW(i, 0); S2.iTint.needsUpdate = true; }
   });
@@ -691,7 +839,7 @@ function emitFx(simDt, dt) {
     const ru = vis.ru;
     if (ru.state === 'dead' || ru.state === 'gone') continue;
     // 行軍揚塵：騎兵最多
-    if (ru.moving) {
+    if (ru.moving && !V.rb.water) {
       const rate = (ru.type === 'cav' ? 26 : 7) * simDt * (COARSE ? 0.5 : 1);
       for (let k = 0; k < rate + Math.random() - 0.5; k++) {
         const s = vis.sold[Math.floor(Math.random() * vis.sold.length)];
@@ -704,7 +852,7 @@ function emitFx(simDt, dt) {
       const fx = Math.cos(ru.face), fz = Math.sin(ru.face);
       for (let k = 0; k < (COARSE ? 2 : 4) * simDt * 10 * 0.6; k++) {
         const lt = (Math.random() - 0.5) * ru.width, x = ru.x + fx * ru.depth / 2 - fz * lt, z = ru.z + fz * ru.depth / 2 + fx * lt;
-        D.emit(x, V.H.at(x, z) + 0.3, z, (Math.random() - 0.5) * 1.2, 0.7 + Math.random(), (Math.random() - 0.5) * 1.2, 2 + Math.random() * 1.5, 1.4, 1.8, Math.random() < 0.5 ? DUST : DUST2, 0.32);
+        D.emit(x, surf(x, z) + 0.3, z, (Math.random() - 0.5) * 1.2, 0.7 + Math.random(), (Math.random() - 0.5) * 1.2, 2 + Math.random() * 1.5, 1.4, 1.8, Math.random() < 0.5 ? DUST : DUST2, 0.32);
       }
     }
   }
@@ -713,12 +861,12 @@ function emitFx(simDt, dt) {
   fires.forEach((f, i) => {
     const rate = (COARSE ? 14 : 30) * Math.max(simDt, dt * 0.2) * 10 * 0.3;
     for (let k = 0; k < rate; k++) {
-      const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * f.r, x = f.x + Math.cos(a) * r, z = f.z + Math.sin(a) * r, y = V.H.at(x, z);
+      const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * f.r, x = f.x + Math.cos(a) * r, z = f.z + Math.sin(a) * r, y = surf(x, z);
       F.emit(x, y + 0.3, z, (Math.random() - 0.5) * 0.5, 2 + Math.random() * 2.5, (Math.random() - 0.5) * 0.5, 0.6 + Math.random() * 0.6, 1.6 + Math.random() * 1.2, -1.2, Math.random() < 0.6 ? FLAME : FLAME2, 0.75);
       if (Math.random() < 0.35) D.emit(x, y + 2.5, z, 0.6, 2.2 + Math.random(), 0.2, 3.5 + Math.random() * 2, 2.2, 2.6, SMOKE, 0.38);
     }
     const L = V.fireLights[i];
-    if (L) { L.position.set(f.x, V.H.at(f.x, f.z) + 4, f.z); L.intensity = 60 + Math.sin(t * 17 + i) * 18 + Math.random() * 15; }
+    if (L) { L.position.set(f.x, surf(f.x, f.z) + 4, f.z); L.intensity = 60 + Math.sin(t * 17 + i) * 18 + Math.random() * 15; }
     if (!f.scorched) { f.scorched = true; scorch(f); }
   });
   V.fireLights.forEach((L, i) => { if (i >= fires.length) L.intensity = 0; });
@@ -887,7 +1035,7 @@ function onResize() {
 // ---------- 介面 ----------
 function hud(plan) {
   const b = V.rb.b;
-  $('rt-top').innerHTML = `<div class="rt-title">${E.esc(V.rb.siege ? `攻城・${b.cityName}` : `${b.ambush ? '伏擊' : '野戰'}・${b.kind}・${b.cityName}`)}</div>
+  $('rt-top').innerHTML = `<div class="rt-title">${E.esc(V.rb.siege ? `攻城・${b.cityName}` : V.rb.water ? `水戰・${b.cityName}・${V.rb.wind.name}${V.rb.wind.str > 1 ? '急' : ''}` : `${b.ambush ? '伏擊' : '野戰'}・${b.kind}・${b.cityName}`)}</div>
     <div class="rt-bal"><span class="rt-fa" id="rt-fa"></span><div class="rt-barw"><i id="rt-ba"></i><i id="rt-bd"></i></div><span class="rt-fd" id="rt-fd"></span></div>
     <div class="rt-clock" id="rt-clock"></div>`;
   $('rt-ctl').innerHTML = `<button class="btn rt-play red" data-a="play">▶ 開戰</button>
@@ -1089,6 +1237,7 @@ function events() {
       else if (ev.tac === 'rouse') { AU.sfx('buff'); burst(ru.x, ru.z, COARSE ? 16 : 30, GLOW, 1.3, 0.35); }
       else if (ev.tac === 'rocks') { AU.sfx('thud'); AU.sfx('gate'); for (let i = 0; i < 5; i++) burst(ev.x - Math.random() * 3, ev.z + (Math.random() - 0.5) * ev.w, COARSE ? 6 : 12, DUST, 2, 0.55); V.shake = 0.4; banner('落石！', ru.side === V.mySide ? 'good' : 'bad'); }
     }
+    else if (ev.k === 'fireship') { AU.sfx('fire'); AU.sfx('thud'); burst(ev.x, ev.z, COARSE ? 14 : 28, DUST, 2, 0.4); banner('火船！', ru.side === V.mySide ? 'fire' : 'bad'); V.shake = 0.5; }
     else if (ev.k === 'ram') { AU.sfx('thud'); burst(RT.WALL.x0 - 1, ev.z, COARSE ? 5 : 10, DUST, 1.6, 0.45); }
     else if (ev.k === 'gatebreak') { AU.sfx('gate'); AU.sfx('thud'); for (let i = 0; i < 4; i++) burst(RT.WALL.x0 + Math.random() * 4, ev.z + (Math.random() - 0.5) * 6, COARSE ? 12 : 26, DUST, 2.6, 0.6); V.shake = 1; banner('城門被攻破了！', V.mySide === 'A' ? 'good' : 'bad'); }
     else if (ev.k === 'scaled') { AU.sfx('clash'); banner(`${ru.name}隊登上城頭！`, ru.side === V.mySide ? 'good' : 'bad'); }
@@ -1113,7 +1262,7 @@ function frame(now) {
   const t = now / 1000;
   // 畫面的時間跟著模擬走（暫停時士卒也停住，只剩旗幟與煙）
   const visDt = V.paused ? 0 : Math.min(0.2, simDt || (V.rb.over ? dt * 0.4 : 0));
-  animSoldiers(dt, visDt, V.rb.t + (V.paused ? 0 : 0)); animCity(dt);
+  animShips(dt, V.rb.t); animSoldiers(dt, visDt, V.rb.t + (V.paused ? 0 : 0)); animCity(dt); animWater(V.rb.t);
   emitFx(visDt, dt);
   V.fx.dust.update(V.paused ? dt * 0.15 : Math.max(dt * 0.25, visDt)); V.fx.fire.update(V.paused ? dt * 0.15 : Math.max(dt * 0.25, visDt));
   animArrows(visDt);
@@ -1180,6 +1329,6 @@ function dispose() {
 // advance(秒)：不靠畫面更新直接推進模擬與動畫（無 GPU 的測試機也能截到戰鬥中段）
 function advance(sec) {
   const n = Math.round(sec / RT.STEP);
-  for (let i = 0; i < n && !V.rb.over; i++) { RT.step(V.rb); events(); animSoldiers(RT.STEP, RT.STEP, V.rb.t); animCity(RT.STEP); emitFx(RT.STEP, RT.STEP); V.fx.dust.update(RT.STEP); V.fx.fire.update(RT.STEP); animArrows(RT.STEP); }
+  for (let i = 0; i < n && !V.rb.over; i++) { RT.step(V.rb); events(); animShips(RT.STEP, V.rb.t); animSoldiers(RT.STEP, RT.STEP, V.rb.t); animCity(RT.STEP); emitFx(RT.STEP, RT.STEP); V.fx.dust.update(RT.STEP); V.fx.fire.update(RT.STEP); animArrows(RT.STEP); }
 }
 if (typeof location !== 'undefined' && location.search.includes('debug')) window.__rt = { get V() { return V; }, RT, advance, cam: o => Object.assign(V.camT, o) && Object.assign(V.camS, o) };
