@@ -80,7 +80,7 @@ export async function runRT(env, plan, mySide, opts = {}) {
 function start(models, plan, mySide, opts, resolve) {
   {
     const rb = RT.createRT(E.S, plan);
-    rb.auto[mySide] = false; rb.auto[mySide === 'A' ? 'D' : 'A'] = true;
+    rb.auto[mySide] = false; rb.auto[mySide === 'A' ? 'D' : 'A'] = true; rb.free[mySide] = true;
     V = { rb, mySide, resolve, opts, sel: null, mode: null, paused: true, speed: 1, slow: 1, slowT: 0, acc: 0, raf: 0, started: false, ended: false, lastLog: 0, clashT: 0, numT: 0, focus: null, shake: 0 };
     build(models, plan);
     hud(plan);
@@ -1090,8 +1090,8 @@ function tap(cx, cy, right) {
   }
   if (hit && hit.side === V.mySide && RT.fighting(hit) && !right) { select(hit.id); return; }
   if (me && RT.fighting(me)) {
-    if (hit && hit.side !== V.mySide) { RT.order(V.rb, me.id, { k: 'atk', id: hit.id }); AU.sfx('drum'); flashMarker(hit.x, hit.z, '#ff6a4a'); }
-    else { RT.order(V.rb, me.id, { k: 'move', x: p.x, z: p.z }); AU.sfx('click'); flashMarker(p.x, p.z, '#cfe3ff'); }
+    if (hit && hit.side !== V.mySide) { RT.command(V.rb, me.id, { k: 'atk', id: hit.id }); AU.sfx('drum'); flashMarker(hit.x, hit.z, '#ff6a4a'); }
+    else { RT.command(V.rb, me.id, { k: 'move', x: p.x, z: p.z }); AU.sfx('click'); flashMarker(p.x, p.z, '#cfe3ff'); }
     drawCmd(); return;
   }
   if (hit && hit.side !== V.mySide) hint(`${hit.name}隊・${TYPE_NAME[hit.type]} ${Math.round(hit.troops)}・士氣 ${Math.round(hit.morale)}`);
@@ -1141,7 +1141,8 @@ function hud(plan) {
     if (a === 'sig') { RT.useSig(V.rb, me.id); }
     else if (a === 'rouse' || a === 'rocks') castTac(me, a);
     else if (a === 'fire' || a === 'confuse') { V.mode = V.mode === a ? null : a; hint(V.mode ? (a === 'fire' ? '點選要放火的地點或敵隊' : '點選要擾亂的敵隊') : ''); }
-    else if (a === 'hold') { RT.order(V.rb, me.id, { k: 'hold' }); hint(`${me.name}隊原地固守`); }
+    else if (a === 'free') { RT.release(V.rb, me.id); hint(`${me.name}隊自由作戰，會自己找敵人打`); }
+    else if (a === 'hold') { RT.command(V.rb, me.id, { k: 'hold' }); hint(`${me.name}隊原地固守，不會自己出擊`); }
     else if (a === 'desel') select(null);
     drawCmd();
   });
@@ -1165,7 +1166,7 @@ function hud(plan) {
     const me = V.sel && RT.unitById(V.rb, V.sel);
     if (ru.side === V.mySide) { if (V.mode) { tap0(ru); return; } select(ru.id); }
     else if (me && V.mode) tap0(ru);
-    else if (me) { RT.order(V.rb, me.id, { k: 'atk', id: ru.id }); AU.sfx('drum'); flashMarker(ru.x, ru.z, '#ff6a4a'); drawCmd(); }
+    else if (me) { RT.command(V.rb, me.id, { k: 'atk', id: ru.id }); AU.sfx('drum'); flashMarker(ru.x, ru.z, '#ff6a4a'); drawCmd(); }
   });
   V.plq = Object.fromEntries(V.rb.units.map(ru => [ru.id, $('rtp-' + ru.id)]));
   drawCards(); drawCmd(); drawSpeed();
@@ -1189,8 +1190,9 @@ function stateTag(ru) {
   if (ru.conf > 0) return '<em class="c">混亂</em>';
   if (ru.sigT > 0) return '<em class="s">必殺</em>';
   if (ru.engaged.length) return '<em class="f">交戰</em>';
-  if (ru.moving) return '<em>行軍</em>';
-  return '';
+  if (ru.moving) return RT.isFree(ru) ? '<em>自主進擊</em>' : '<em>行軍</em>';
+  if (ru.hold && ru.order.manual) return '<em>固守</em>';
+  return RT.isFree(ru) ? '<em>自主</em>' : '<em>待命</em>';
 }
 function drawCards() {
   const mine = V.rb.units.filter(x => x.side === V.mySide);
@@ -1214,7 +1216,7 @@ function drawCmd() {
     : `<span class="rt-note">謀略必殺「${E.esc(me.sig.n)}」：${me.sigUsed ? '已發動' : '第一次火計或混亂成功率 +20'}</span>`) : '';
   const tb = k => { const t = RT.RT_TACTICS[k]; const ok = me.energy >= t.cost && me.conf <= 0; return `<button class="btn small ${V.mode === k ? 'sel' : ''}" data-a="${k}" ${ok ? '' : 'disabled'} title="${t.desc}">${t.name} ${t.cost}</button>`; };
   el.innerHTML = `<div class="rt-cmdh"><b>${E.esc(me.name)}隊</b><span>${TYPE_NAME[me.type]}・兵 ${Math.round(me.troops)}・士氣 ${Math.round(me.morale)}・氣力 ${Math.floor(me.energy)}</span><button class="btn small close-x" data-a="desel">✕</button></div>
-    <div class="rt-cmdb">${sigBtn}${V.rb.siege && me.zone === 'wall' ? tb('rocks') : ''}${tb('fire')}${tb('confuse')}${tb('rouse')}<button class="btn small ${me.hold ? 'sel' : ''}" data-a="hold" title="停下結陣，受到的傷害 -15%">固守</button></div>`;
+    <div class="rt-cmdb">${sigBtn}${V.rb.siege && me.zone === 'wall' ? tb('rocks') : ''}${tb('fire')}${tb('confuse')}${tb('rouse')}<button class="btn small ${me.hold ? 'sel' : ''}" data-a="hold" title="停下結陣，受到的傷害 -15%">固守</button><button class="btn small ${RT.isFree(me) ? 'sel' : ''}" data-a="free" title="不再聽你的單獨命令，自己找敵人打">自由作戰</button></div>`;
   el.classList.add('on');
   V.cmdKey = cmdKey();
 }
@@ -1332,7 +1334,8 @@ function events() {
 let lastT = 0;
 function frame(now) {
   if (!V) return;
-  const dt = Math.min(0.05, lastT ? (now - lastT) / 1000 : 0.016); lastT = now;
+  // 掉幀時照樣按真實時間推進模擬（最多補 0.25 秒），戰鬥不會因為手機慢就跟著變慢
+  const dt = Math.min(0.25, lastT ? (now - lastT) / 1000 : 0.016); lastT = now;
   if (V.slowT > 0) { V.slowT -= dt; if (V.slowT <= 0) V.slow = 1; }
   if (V.focusT > 0) { V.focusT -= dt; if (V.focusT <= 0) V.focus = null; }
   let simDt = 0;
@@ -1371,9 +1374,19 @@ function over(ev) {
   AU.sfx(ev.draw ? 'thud' : won ? 'win' : 'lose');
   setTimeout(finish, 2200);
 }
+// 結算出錯也一定要回到地圖，不能卡在戰場上
 function finish() {
+  try { finishInner(); } catch (e) {
+    console.error('即時會戰結算失敗', e);
+    const done = V && V.resolve, rb = V && V.rb;
+    let res = V && V.res || null; if (!res) try { res = RT.settle(rb); } catch (e2) { /* 已盡力 */ }
+    if (V) dispose();
+    if (done) done(res || { winner: rb ? rb.winner : 'D', draw: true, survA: 0, survD: 0, capturedA: [], capturedD: [], units: [] });
+  }
+}
+function finishInner() {
   const rb = V.rb, b = rb.b;
-  const res = RT.settle(rb);
+  const res = V.res || (V.res = RT.settle(rb));
   const t = RT.totals(rb);
   const myStart = V.mySide === 'A' ? b.startA : b.startD, enStart = V.mySide === 'A' ? b.startD : b.startA;
   const myNow = V.mySide === 'A' ? t.A : t.D, enNow = V.mySide === 'A' ? t.D : t.A;

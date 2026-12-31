@@ -63,7 +63,7 @@ export function formation(type, max) {
 // plan 與棋盤野戰相同；回傳的 rb.b 是 tactics 的戰場物件，結束後可直接交給 T.result
 export function createRT(s, plan) {
   const b = T.createTactical(s, plan);
-  const rb = { b, s, t: 0, over: b.over, winner: b.winner, draw: false, units: [], ev: [], log: [], fires: [], shots: [], rng: mulberry(plan.seed || 7), auto: { A: false, D: true }, aiT: 0, seq: 0 };
+  const rb = { b, s, t: 0, over: b.over, winner: b.winner, draw: false, units: [], ev: [], log: [], fires: [], shots: [], rng: mulberry(plan.seed || 7), auto: { A: false, D: true }, free: { A: false, D: false }, aiT: 0, seq: 0 };
   for (const u of b.units) {
     const p = hexXZ(u.q, u.r), f = formation(u.type, u.max);
     const ru = {
@@ -220,6 +220,11 @@ export function order(rb, id, o) {
   ru.order = o; ru.hold = o.k === 'hold';
   return true;
 }
+// 玩家沒下令（或命令已完成）的部隊：free 模式下交給 AI 自己找仗打；親自下的令、固守則照令行事
+export const isFree = ru => !ru.order.manual;
+export function command(rb, id, o) { return order(rb, id, { ...o, manual: true }); }
+export function release(rb, id) { const ru = unitById(rb, id); if (!ru || !fighting(ru)) return false; ru.order = { k: 'hold' }; ru.hold = false; return true;
+}
 
 export function canSig(rb, ru) {
   if (!ru || !fighting(ru) || !ru.sig || ru.sigUsed || ru.conf > 0 || rb.over) return false;
@@ -367,7 +372,7 @@ function steer(rb, ru, dt) {
     // 牆上只能沿著城牆走
     const dz2 = tz - ru.z, st = Math.min(Math.abs(dz2), speedOf(rb, ru) * 0.8 * dt);
     ru.z += Math.sign(dz2) * st; ru.moving = st > 0.01; ru.run = 0;
-    if (ru.order.k === 'move' && Math.abs(dz2) - st <= 0.5) ru.order = { k: 'hold' };
+    if (ru.order.k === 'move' && Math.abs(dz2) - st <= 0.5) ru.order = { k: 'hold', manual: ru.order.manual };
     wallClamp(rb, ru); ru.z = clamp(ru.z, -HALF_Z, HALF_Z);
     return;
   }
@@ -387,7 +392,7 @@ function steer(rb, ru, dt) {
     ru.moving = step > 0.01;
     if (ru.moving && sp >= baseSpeed(rb, ru) * 0.8) ru.run += dt; else ru.run = Math.max(0, ru.run - dt * 2);
     // 繞城門、貼牆的中途點不算抵達
-    if (o.k === 'move' && dist - step <= stopAt && !routed) ru.order = { k: 'hold' };
+    if (o.k === 'move' && dist - step <= stopAt && !routed) ru.order = { k: 'hold', manual: o.manual };
   } else ru.run = Math.max(0, ru.run - dt * 2);
   if (rb.siege) wallClamp(rb, ru);
   if (rb.water) {
@@ -436,7 +441,7 @@ function wallClamp(rb, ru) {
   } else if (ru.zone === 'in') {
     if (!g && ru.x - ext < WALL.x1) {
       // 城內的兵往牆邊走：上城頭（從階梯）
-      if (ru.order.k === 'move' && zoneAt(ru.order.x) === 'wall' && ru.type !== 'cav' && ru.type !== 'siege') { ru.zone = 'wall'; ru.x = WALL.xc; ru.order = { k: 'hold' }; ru.hold = true; resize(rb); }
+      if (ru.order.k === 'move' && zoneAt(ru.order.x) === 'wall' && ru.type !== 'cav' && ru.type !== 'siege') { ru.zone = 'wall'; ru.x = WALL.xc; ru.order = { k: 'hold', manual: ru.order.manual }; ru.hold = true; resize(rb); }
       else ru.x = WALL.x1 + ext;
     }
     if (ru.x < WALL.x0) { ru.zone = 'out'; resize(rb); }
@@ -501,7 +506,7 @@ export function step(rb, dt = STEP) {
   rb.t += dt;
   // AI
   rb.aiT -= dt;
-  if (rb.aiT <= 0) { rb.aiT = 0.5; for (const side of ['A', 'D']) if (rb.auto[side]) ai(rb, side); }
+  if (rb.aiT <= 0) { rb.aiT = 0.5; for (const side of ['A', 'D']) if (rb.auto[side]) ai(rb, side); else if (rb.free[side]) ai(rb, side, true); }
   for (const ru of rb.units) {
     if (ru.conf > 0) ru.conf = Math.max(0, ru.conf - dt);
     if (ru.sigT > 0) ru.sigT = Math.max(0, ru.sigT - dt);
@@ -680,8 +685,8 @@ export function settle(rb) {
 
 // ---------- AI ----------
 // 每半秒重新判斷：弓兵保持距離放箭、騎兵繞側翼與背後、步兵結陣推進
-function ai(rb, side) {
-  const mine = live(rb, side), foes = live(rb, other(side));
+function ai(rb, side, onlyFree = false) {
+  const mine = live(rb, side).filter(x => !onlyFree || isFree(x)), foes = live(rb, other(side));
   if (!foes.length) return;
   const dir = side === 'A' ? 1 : -1;
   const front = foes.reduce((m, e) => (side === 'A' ? Math.min(m, e.x) : Math.max(m, e.x)), side === 'A' ? 1e9 : -1e9);
