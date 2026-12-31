@@ -66,7 +66,7 @@ def cloth_verts(bm):
 zn = wrap_part('zhangni', cloth_verts, M_CLOTH, 0.03, 0.012)
 for o in (sad, zn):
     o.vertex_groups.clear(); g = o.vertex_groups.new(name='H_spine'); g.add(range(len(o.data.vertices)), 1.0, 'REPLACE')
-    md = o.modifiers.new('arm', 'ARMATURE'); md.object = hr
+    md = o.modifiers.new('arm', 'ARMATURE'); md.object = hr; o.parent = hr   # 跟著馬一起移動（export 會把馬移開烘焙）
 
 # ---------- 騎姿 ----------
 # 騎手跟著馬背（H_spine）上下起伏與俯仰：每一格先取馬在該格的姿勢，再擺騎手
@@ -85,26 +85,49 @@ def seat(tgt, q):
     ax, an = q.to_axis_angle()
     if abs(an) > 1e-4: rotb('pelvis', ax, an)
     for s, sg in (('l', 1), ('r', -1)):
-        aimb('thigh_' + s, Vector((0.6 * sg, -0.55, -0.6)))
-        aimb('calf_' + s, Vector((0.18 * sg, 0.12, -1)))
-        aimb('foot_' + s, Vector((0.08 * sg, -1, -0.7)))
+        aimb('thigh_' + s, q @ Vector((0.6 * sg, -0.55, -0.6)))
+        aimb('calf_' + s, q @ Vector((0.18 * sg, 0.12, -1)))
+        aimb('foot_' + s, q @ Vector((0.08 * sg, -1, -0.7)))
 HACT = None
-def rider(f, lean=0.1, rh=Vector((-0.24, -0.12, 0.3)), d=Vector((0.05, -0.25, 1)), sway=0.0, head=0.0, slump=0.0):
+def rider(f, lean=0.1, rh=Vector((-0.24, -0.12, 0.3)), d=Vector((0.05, -0.25, 1)), sway=0.0, head=0.0, slump=0.0, side=0.0):
     tgt, q = hseat(HACT, f)
     reset(); seat(tgt, q)
-    if lean: rotb('spine_01', Vector((1, 0, 0)), lean * 0.5); rotb('spine_02', Vector((1, 0, 0)), lean * 0.5)
-    if sway: rotb('spine_02', Vector((0, 1, 0)), sway)
-    if slump: rotb('spine_03', Vector((0, 1, 0)), slump); rotb('neck_01', Vector((1, 0, 0)), slump * 0.6)
-    if head: rotb('neck_01', Vector((1, 0, 0)), head)
+    X, Y = q @ Vector((1, 0, 0)), q @ Vector((0, 1, 0))
+    if lean: rotb('spine_01', X, lean * 0.5); rotb('spine_02', X, lean * 0.5)
+    if sway: rotb('spine_02', Y, sway)
+    if side: rotb('spine_01', Y, side * 0.5); rotb('spine_02', Y, side * 0.5)
+    if slump: rotb('spine_03', Y, slump); rotb('neck_01', X, slump * 0.6)
+    if head: rotb('neck_01', X, head)
     base = pb['pelvis'].head
-    ik('r', base + rh, Vector((-1, 0.3, -0.6))); point_ji(d)
-    ik('l', base + Vector((0.12, -0.38, 0.2 - slump * 0.2)), Vector((1, 0, -0.8)))   # 左手握韁
+    ik('r', base + q @ rh, q @ Vector((-1, 0.3, -0.6))); point_ji(q @ d)
+    ik('l', base + q @ Vector((0.12, -0.38, 0.2 - slump * 0.2)), q @ Vector((1, 0, -0.8)))   # 左手握韁
     key(None, f)
 def clip_r(name, hact, n, fn):
     global HACT; HACT = hact
     act = bpy.data.actions.new('C_' + name); act.use_fake_user = True; rig.animation_data.action = act
     for f in range(1, n + 1): fn(f, (f - 1) / (n - 1))
 TAU = math.tau
+hp = hr.pose.bones
+def hrot(n, axis, ang):
+    p = hp[n]; m = p.matrix.copy(); nm = Matrix.Rotation(ang, 4, axis) @ m.to_3x3().to_4x4(); nm.translation = m.translation; p.matrix = nm; upd()
+def hkey(f):
+    for p in hp: p.keyframe_insert('rotation_quaternion', frame=f); p.keyframe_insert('location', frame=f)
+hd = bpy.data.actions.new('H_death2'); hd.use_fake_user = True; hr.animation_data.action = hd
+PIV = Vector((0.42, 0, 0))
+def ease(x): x = max(0, min(1, x)); return x * x * (3 - 2 * x)
+for f in range(1, 26):
+    t = (f - 1) / 24
+    for p in hp: p.matrix_basis = Matrix.Identity(4)
+    upd()
+    buck = ease(t / 0.3); roll = 1.5 * ease((t - 0.2) / 0.55) ** 1.6 + 0.06 * math.sin(max(0, t - 0.75) / 0.25 * math.pi)
+    sink = 0.12 * buck * (1 - ease((t - 0.3) / 0.3))
+    r = hp['H_root']; M = Matrix.Translation(PIV) @ Matrix.Rotation(roll, 4, 'Y') @ Matrix.Translation(-PIV) @ Matrix.Translation((0, 0, -sink))
+    r.matrix = M @ r.bone.matrix_local; upd()
+    for sd in ('L', 'R'):
+        hrot('H_f_fore.' + sd, M.to_3x3() @ Vector((1, 0, 0)), -0.6 * buck * (1 - ease((t - 0.4) / 0.4)))
+    hrot('H_neck1', M.to_3x3() @ Vector((1, 0, 0)), -0.25 * buck)
+    hrot('H_neck1', M.to_3x3() @ Vector((0, 1, 0)), 0.5 * ease((t - 0.55) / 0.4))
+    hkey(f)
 clip_r('idle', 'H_idle', 25, lambda f, t: rider(f, 0.08, sway=0.03 * math.sin(TAU * t), head=0.05 * math.sin(TAU * t)))
 clip_r('walk', 'H_walk', 33, lambda f, t: rider(f, 0.1, sway=0.04 * math.sin(TAU * t)))
 clip_r('run', 'H_run', 17, lambda f, t: rider(f, 0.35 + 0.05 * math.sin(TAU * t), Vector((-0.24, -0.15, 0.32)), Vector((0.0, -1, 0.55))))
@@ -117,9 +140,9 @@ def atk(f, t):
             u = (t - t0) / (t1 - t0); u = u * u * (3 - 2 * u)
             return rider(f, l0 + (l1 - l0) * u, r0.lerp(r1, u), d0.lerp(d1, u))
 clip_r('attack', 'H_run', 17, atk)
-clip_r('death', 'H_death', 25, lambda f, t: rider(f, 0.1 + 0.6 * min(1, t * 1.5), Vector((-0.3, 0.0, 0.1)), Vector((-0.5, -0.4, 0.3)), slump=0.5 * min(1, t * 1.5)))
+clip_r('death', 'H_death2', 25, lambda f, t: rider(f, 0.1 - 0.3 * ease(t / 0.5), Vector((-0.3, 0.05, 0.25)), Vector((-0.3, -0.5, 0.6)), slump=0.3 * ease(t / 0.5), side=0.7 * ease((t - 0.5) / 0.4)))
 rig.animation_data.action = bpy.data.actions['C_idle']
 hr.data.pose_position = 'REST'
-CAV = {'idle': ('C_idle', 'H_idle'), 'walk': ('C_walk', 'H_walk'), 'run': ('C_run', 'H_run'), 'attack': ('C_attack', 'H_run'), 'death': ('C_death', 'H_death')}
+CAV = {'idle': ('C_idle', 'H_idle'), 'walk': ('C_walk', 'H_walk'), 'run': ('C_run', 'H_run'), 'attack': ('C_attack', 'H_run'), 'death': ('C_death', 'H_death2')}
 import json as _j; bpy.context.scene['CAV'] = _j.dumps(CAV)
 print('CAV READY')

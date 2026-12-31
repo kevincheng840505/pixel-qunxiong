@@ -13,6 +13,14 @@ rig.animation_data.action = None
 rig.data.pose_position = 'REST'
 for pb in rig.pose.bones: pb.matrix_basis = Matrix.Identity(4)
 bpy.context.view_layer.update()
+CAV = json.loads(sc['CAV']) if 'CAV' in sc else None
+HX = 2.5   # 騎兵：烘焙時把馬移開，免得和站著的騎手重疊；輸出時再移回來
+if CAV:
+    hr = bpy.data.objects['horse_rig']; hr.location.x = HX; hr.data.pose_position = 'REST'
+    hr.animation_data.action = None
+    for p_ in hr.pose.bones: p_.matrix_basis = Matrix.Identity(4)
+    bpy.context.view_layer.update()
+HORSE = {'horse_body': 1500, 'horse_hair': 520, 'saddle': 220, 'zhangni': 160} if CAV else {}
 dg = bpy.context.evaluated_depsgraph_get()
 
 def from_eval(o, name, mods_off=()):
@@ -42,7 +50,7 @@ ARM = {'cuirass': ['cuirass', 'cuirass_lace'], 'pauldron_l': ['pauldron_l'], 'pa
 CLOTH = {'robe_top': 300, 'robe_skirt': 240, 'pants': 160, 'legwrap': 200, 'shoes': 160, 'collar': 48, 'belt': 64}
 ARMT = {'cuirass': 560, 'pauldron_l': 150, 'pauldron_r': 150, 'helmet': 340}
 HIGH_NAMES = ['Human', 'Human.eyebrow001', 'Human.high-poly', 'belt', 'collar', 'crown', 'cuirass', 'cuirass_lace', 'cuirass_lining', 'helmet_lam',
-              'legwrap', 'pants', 'pauldron_l', 'pauldron_r', 'robe_skirt', 'robe_top', 'shoes', 'Sphere', 'ji'] + (['shield'] if 'shield' in bpy.data.objects else [])
+              'legwrap', 'pants', 'pauldron_l', 'pauldron_r', 'robe_skirt', 'robe_top', 'shoes', 'Sphere', 'ji'] + (['shield'] if 'shield' in bpy.data.objects else []) + list(HORSE) + (['horse_eye'] if CAV else [])
 body = bpy.data.objects['Human']
 
 # ---------- 高模（烘焙來源）：套用所有修改器，靜止姿勢 ----------
@@ -82,6 +90,17 @@ def build_low(k, sfx):
             for n, x in acc.items():
                 if n not in vgs: vgs[n] = ob.vertex_groups.new(name=n)
                 vgs[n].add([v.index], x / tot, 'REPLACE')
+    # 馬、鞍：沿用馬骨架自己的權重（按頂點序號複製，減面前）
+    for n, t in HORSE.items():
+        o = bpy.data.objects[n]; ob = from_eval(o, 'L_' + n + sfx, mods_off=('SOLIDIFY', 'SUBSURF'))
+        ob.vertex_groups.clear(); src = {g.index: g.name for g in o.vertex_groups}; vgs = {}
+        assert len(ob.data.vertices) == len(o.data.vertices), n
+        for v in o.data.vertices:
+            for ge in v.groups:
+                nm = src[ge.group]
+                if nm not in vgs: vgs[nm] = ob.vertex_groups.new(name=nm)
+                vgs[nm].add([v.index], ge.weight, 'REPLACE')
+        decimate(ob, int(t * k)); low.append(ob)
     # 戟：整支跟右手
     ji = from_eval(bpy.data.objects['ji'], 'L_ji' + sfx); ji.vertex_groups.clear()
     g = ji.vertex_groups.new(name='hand_r'); g.add(range(len(ji.data.vertices)), 1.0, 'REPLACE'); low.append(ji)
@@ -161,6 +180,11 @@ def export_vat(OB, OUTD):
     os.makedirs(OUTD, exist_ok=True)
     me = OB.data
     arm = OB.modifiers.new('arm', 'ARMATURE'); arm.object = rig
+    if CAV:
+        a2 = OB.modifiers.new('arm2', 'ARMATURE'); a2.object = hr; hr.data.pose_position = 'POSE'
+        hn = {g.index for g in OB.vertex_groups if g.name.startswith('H_')}
+        hmask = np.array([any(ge.group in hn and ge.weight > 0 for ge in v.groups) for v in me.vertices])
+        print('HORSE verts', int(hmask.sum()))
     uvl = me.uv_layers.active.data; keymap = {}; vid, uvs, idx = [], [], []
     for p in me.polygons:
         for li in p.loop_indices:
@@ -172,8 +196,11 @@ def export_vat(OB, OUTD):
     pos, nrm, meta, row = [], [], {}, 0
     lo, hi = np.full(3, 1e9), np.full(3, -1e9)
     for name, step, loop in CLIPS:
-        act = bpy.data.actions[name]; rig.animation_data.action = act
+        act = bpy.data.actions[CAV[name][0] if CAV else name]; rig.animation_data.action = act
         if hasattr(rig.animation_data, 'action_slot') and act.slots: rig.animation_data.action_slot = act.slots[0]
+        if CAV:
+            ha = bpy.data.actions[CAV[name][1]]; hr.animation_data.action = ha
+            if ha.slots: hr.animation_data.action_slot = ha.slots[0]
         f0, f1 = int(act.frame_range[0]), int(act.frame_range[1])
         frames = list(range(f0, f1 + (0 if loop else 1), step))
         for f in frames:
@@ -181,6 +208,7 @@ def export_vat(OB, OUTD):
             co = np.empty(NV * 3, np.float32); m2.vertices.foreach_get('co', co); co = co.reshape(-1, 3)
             nn = np.empty(NV * 3, np.float32); m2.vertices.foreach_get('normal', nn); nn = nn.reshape(-1, 3)
             ev.to_mesh_clear()
+            if CAV: co[hmask, 0] -= HX
             co = np.stack([co[:, 0], co[:, 2], -co[:, 1]], 1); nn = np.stack([nn[:, 0], nn[:, 2], -nn[:, 1]], 1)
             lo = np.minimum(lo, co.min(0)); hi = np.maximum(hi, co.max(0))
             pos.append(co); nrm.append(nn)

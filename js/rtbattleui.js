@@ -48,7 +48,7 @@ function loadArt() {
   return ART;
 }
 // 3D 寫實步兵：立繪種類 → 模型（戟兵、刀盾兵）；載入失敗的種類退回手繪立繪
-const U3D_KINDS = { ji: 'ji', dao: 'dao', nu: 'nu' };
+const U3D_KINDS = { ji: 'ji', dao: 'dao', nu: 'nu', cav: 'cav' };
 let U3D = null;
 async function load3D() {
   if (typeof localStorage !== 'undefined' && localStorage.getItem('pxqx.rt3d') === 'off') return null;
@@ -833,12 +833,13 @@ function writeSprites(t) {
         const G = V.crowdOf[s.is3d], U = G.c0.U, C = G.c1 && (s.x - CP.x) ** 2 + (s.z - CP.z) ** 2 > FAR2 ? G.c1 : G.c0;
         if (s.dead) C.add(s.x, y, s.z, s.yaw, s.sc, 'death', Math.max(0, s.dieT), dk);
         else if (s.fr || s.pose === 1) { const ph = t / clipSec(U, 'attack') + s.lunge; C.add(s.x, y, s.z, s.yaw, s.sc, 'attack', ph - Math.floor(ph), dk); }
-        else if (s.mv) C.add(s.x, y, s.z, s.yaw, s.sc, s.run ? 'run' : 'walk', s.ph / (Math.PI * 2) * (s.run ? 0.75 : 1), dk);
+        else if (s.mv) C.add(s.x, y, s.z, s.yaw, s.sc, s.run ? 'run' : 'walk', s.ph / (Math.PI * 2) * (s.is3d === 'cav' ? (s.run ? 1 : 0.5) : s.run ? 0.75 : 1), dk);
         else C.add(s.x, y, s.z, s.yaw, s.sc, 'idle', t / clipSec(U, 'idle') + s.lunge, dk);
       }
       A.iSize.setXY(i, 0, 0);
       S2.iPos.setXYZ(i, s.x, gy, s.z);
-      S2.iSize.setXY(i, s.sc > 0 ? (s.dead ? 1.3 : 0.75) * s.sc : 0, (s.dead ? 1.1 : 0.75) * s.sc);
+      const hk = s.is3d === 'cav' ? 1.7 : 1;
+      S2.iSize.setXY(i, s.sc > 0 ? (s.dead ? 1.3 : 0.75) * s.sc * hk : 0, (s.dead ? 1.1 : 0.75) * s.sc * hk);
       if (s.dead && !s.untinted && s.dieT >= 1) { s.untinted = true; S2.iTint.setW(i, 0); S2.iTint.needsUpdate = true; }
       return;
     }

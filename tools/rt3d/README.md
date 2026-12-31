@@ -2,9 +2,10 @@
 
 產出 `img/rt3d/<兵種>-*`：遊戲裡的寫實 3D 士兵（js/rt3d.js 載入，js/rtbattleui.js 使用）。
 
-## 素材來源（都是 CC0）
+## 素材來源（馬以外都是 CC0）
 - 人體：MakeHuman / MPFB 2（Blender 擴充）＋ makehuman_system_assets_cc0
 - 布料、皮革、金屬貼圖與 HDRI：Poly Haven（放在 `~/w3d/tex/`，`hdri.hdr` = farmland_overcast）
+- 馬："Horse" by sevketkabatas6153（Sketchfab，經 Objaverse），**CC BY 4.0，必須標註作者**。原骨架不用，`horse/horse.py` 重新綁骨架並手做步態。
 - 動作：CMU Graphics Lab Motion Capture（BVH，sparse clone `meshula/cmu-mocap` 到 `~/mh/cmu`）
 
 ## 步驟（腳本假設工作目錄是 `~/w3d`）
@@ -18,6 +19,14 @@ $B -b human.blend --python outfit2.py --python anim.py --python export.py -- ~/w
 python3 topack.py ~/w3d/out <repo>/img/rt3d ji
 UNIT=dao $B -b human.blend --python outfit2.py --python anim.py --python export.py -- ~/w3d/out-dao && python3 topack.py ~/w3d/out-dao <repo>/img/rt3d dao
 ```
+
+騎兵：
+```
+$B -b --python horse/horse.py                 # 馬：縮放、重綁 24 根骨頭（H_ 前綴）、慢步／奔馳／待機／倒地 → horse/horse.blend
+$B -b human.blend --python cav.py --python cavsheet.py -- /tmp/cav run,attack,idle 0.3   # 騎兵接觸表
+$B -b human.blend --python cav.py --python export.py -- ~/w3d/out-cav && python3 topack.py ~/w3d/out-cav <repo>/img/rt3d cav
+```
+`cav.py` 自己先跑 outfit2 與 anim，再載入馬、做低鞍（無馬鐙）與障泥，騎手每格跟著馬背起伏。export 烘焙時把馬移開 2.5 m 免得和站姿騎手重疊，輸出頂點動畫時再移回。
 
 ## 檔案
 - `outfit2.py`：`UNIT=ji` 戟兵（預設）／`UNIT=dao` 刀盾兵（環首刀、紅漆木盾）／`UNIT=nu` 弩兵（木臂銅機漢弩）。漢代步兵——絳色袍、褲、行縢、履、札甲（甲片沿身體截面排列）、兜鍪、卜字戟。不加馬鐙或後代甲冑。
