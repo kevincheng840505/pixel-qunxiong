@@ -21,10 +21,14 @@ async function loadGeo(B) {
 }
 // 載入一個兵種：近景模型（<name>-*）、遠景減面模型（<name>1-*，各有自己的貼圖）。
 // farOnly（手機）：只載減面模型，近景也用它，省下載量與顯卡
+// name 可寫成 'gen:cav'：貼圖用 gen、模型與動作借用 cav（主將只換馬色，不必再下載一份）
+const GEO = new Map();
+const geoOnce = B => { if (!GEO.has(B)) GEO.set(B, loadGeo(B).catch(e => { GEO.delete(B); throw e; })); return GEO.get(B); };
 export async function loadUnit(name, farOnly = false) {
+  const [tn, gn = tn] = name.split(':');
   const tex = B => Promise.all([loadTex(B + 'albedo.webp', true), loadTex(B + 'normal.webp'), loadTex(B + 'orm.webp')]).then(([map, normalMap, orm]) => ({ map, normalMap, orm }));
-  const near = B => Promise.all([loadGeo(B), tex(B)]).then(([g, t]) => ({ ...g, ...t }));
-  const [u0, u1] = await Promise.all([farOnly ? null : near(`img/rt3d/${name}-`), near(`img/rt3d/${name}1-`).catch(e => { if (farOnly) throw e; return null; })]);
+  const near = sfx => Promise.all([geoOnce(`img/rt3d/${gn}${sfx}-`), tex(`img/rt3d/${tn}${sfx}-`)]).then(([g, t]) => ({ ...g, ...t }));
+  const [u0, u1] = await Promise.all([farOnly ? null : near(''), near('1').catch(e => { if (farOnly) throw e; return null; })]);
   if (!u0) return { ...u1, lod1: null };
   return { ...u0, lod1: u1 };
 }
