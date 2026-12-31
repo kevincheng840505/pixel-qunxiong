@@ -252,6 +252,36 @@ test('水戰：點在岸上的目的地，船開到江邊就停，照樣放箭',
   assert.equal(a.order.k, 'hold'); assert.ok(!a.moving);
 });
 
+test('玩家沒下令：我軍部隊自己找敵人打，野戰、攻城、水戰都能打完', () => {
+  const runs = [
+    ['野戰', s => RT.createRT(s, plan(s, LIU, DONG, TL, TD, 4))],
+    ['攻城', s => RT.createRT(s, siegePlan(s, LIU, ['spear', 'spear', 'siege', 'bow', 'bow'], 9000))],
+    ['水戰', s => RT.createRT(s, waterPlan(s, ['spear', 'cav', 'siege', 'bow', 'bow'], TD))],
+  ];
+  for (const [name, mk] of runs) {
+    const s = s0(), rb = mk(s);
+    rb.auto.A = false; rb.free.A = true;
+    let hits = 0;
+    for (let i = 0; i < (rb.limit || RT.LIMIT) * 10 + 5 && !rb.over; i++) { RT.step(rb); hits += rb.ev.filter(e => e.k === 'volley' || e.k === 'charge').length; rb.ev.length = 0; }
+    const lostD = rb.units.filter(u => u.side === 'D').reduce((a, u) => a + (u.max - u.troops), 0);
+    assert.ok(rb.over, `${name}沒打完`);
+    assert.ok(lostD > 1500, `${name}：我軍沒有主動進攻（敵損 ${Math.round(lostD)}）`);
+  }
+});
+
+test('玩家下令固守的部隊不會被 AI 拉走；命令完成後才回到自主', () => {
+  const s = s0(), rb = RT.createRT(s, plan(s, LIU, DONG, TL, TD, 4));
+  rb.auto.A = false; rb.free.A = true;
+  const [h, m] = rb.units.filter(u => u.side === 'A');
+  RT.command(rb, h.id, { k: 'hold' });
+  RT.command(rb, m.id, { k: 'move', x: m.x, z: m.z + 20 });
+  assert.ok(!RT.isFree(h) && !RT.isFree(m));
+  for (let i = 0; i < 80; i++) RT.step(rb);
+  assert.ok(h.order.k === 'hold' && h.order.manual && h.hold, '固守的部隊不該被 AI 改令');
+  assert.ok(!RT.isFree(m), '走到定點後守住位置，不馬上被 AI 拉走');
+  RT.release(rb, m.id); assert.ok(RT.isFree(m));
+});
+
 let fail = 0;
 for (const [name, fn] of tests) {
   try { fn(); console.log('通過', name); } catch (e) { fail++; console.log('失敗', name, '\n ', e.message); }
