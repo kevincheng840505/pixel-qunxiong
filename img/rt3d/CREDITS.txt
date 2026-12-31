@@ -1,0 +1,5 @@
+3D 士兵素材授權
+- 騎兵的馬："Horse" by sevketkabatas6153 (Sketchfab)，CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ — 已重新綁骨架、減面、烘焙、加鞍。
+- 人體：MakeHuman / MPFB system assets，CC0。
+- 貼圖、HDRI：Poly Haven，CC0。
+- 動作：CMU Graphics Lab Motion Capture Database。

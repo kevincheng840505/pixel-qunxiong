@@ -471,7 +471,7 @@ function siegeStep(rb, dt) {
       const u = ru.u, ty = T.TYPES[ru.type] || T.TYPES.spear;
       const d = ru.troops * 0.085 * (0.55 + u.str / 110) * ty.atk / EXCH * (ru.type === 'siege' ? 9 : 0.6) * (0.6 + 0.4 * clamp(ru.morale / 60, 0, 1)) * dt;
       rb.b.gateHp[g.k] = Math.max(0, rb.b.gateHp[g.k] - d);
-      ru.ramT = (ru.ramT || 0) + dt;
+      ru.ramT = (ru.ramT || 0) + dt; ru.batterAt = rb.t;   // 介面用：正在撞門
       if (ru.ramT > 1.4) { ru.ramT = 0; rb.ev.push({ k: 'ram', id: ru.id, z: g.z }); }
       if (rb.b.gateHp[g.k] <= 0) { rb.ev.push({ k: 'gatebreak', z: g.z, k2: g.k }); note(rb, `${ru.name}隊攻破了城門！`, 'good'); for (const x of rb.units) if (x.side === 'D' && fighting(x)) { x.morale = Math.max(0, x.morale - 10); if (x.morale <= 0) rout(rb, x); } }
       continue;
