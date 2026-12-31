@@ -1,0 +1,113 @@
+# 戟兵動作：走、跑、待機（CMU 動捕轉骨架，右臂固定握戟），刺擊、倒地（關鍵格手調）
+import bpy, sys, math
+from mathutils import Matrix, Vector, Quaternion
+sys.path.insert(0, '/root/w3d'); import retarget as R
+sc = bpy.context.scene; rig = bpy.data.objects['Human.rig']; pb = rig.pose.bones
+HOLD = ['clavicle_r', 'upperarm_r', 'lowerarm_r', 'hand_r']
+# outfit2 擺好的握戟姿勢（骨架空間矩陣）
+bpy.context.view_layer.update()
+hold = {n: pb[n].matrix.copy() for n in HOLD}
+def fix_hold(p): p.matrix = hold[p.name]
+fixed = {n: fix_hold for n in HOLD}
+for n in R.ORDER: pb[n].matrix_basis = Matrix.Identity(4)
+CLIPS = {}
+def clip(name, bvh, f0, f1, n, skip=HOLD, fx=fixed):
+    src = R.import_bvh(bvh)
+    act = R.retarget(rig, src, f0, f1, n, name, skip=skip, fixed=fx)
+    bpy.data.objects.remove(src)
+    CLIPS[name] = (act, n)
+clip('walk', '/root/mh/cmu/data/007/07_01.bvh', 131, 261, 24)
+clip('run', '/root/mh/cmu/data/009/09_01.bvh', 37, 125, 16)
+clip('idle', '/root/mh/cmu/data/077/77_02.bvh', 200, 296, 24, skip=HOLD + ['neck_01', 'head'])
+print('CLIPS', {k: v[1] for k, v in CLIPS.items()})
+
+# ---------- 手調動作 ----------
+ji = bpy.data.objects['ji']
+def upd(): bpy.context.view_layer.update()
+def reset():
+    for n in R.ORDER: pb[n].matrix_basis = Matrix.Identity(4)
+    upd()
+def aimb(name, d):
+    p = pb[name]; m = p.matrix.copy(); y = (m.to_3x3() @ Vector((0, 1, 0))).normalized()
+    q = y.rotation_difference(d.normalized()); nm = q.to_matrix().to_4x4() @ m.to_3x3().to_4x4(); nm.translation = m.translation
+    p.matrix = nm; upd()
+def rotb(name, axis, ang):
+    p = pb[name]; m = p.matrix.copy(); nm = Matrix.Rotation(ang, 4, axis) @ m.to_3x3().to_4x4(); nm.translation = m.translation; p.matrix = nm; upd()
+def ik(side, target, pole, a1='upperarm_', a2='lowerarm_'):
+    """兩節解析 IK：把末端放到 target（骨架空間），中間關節朝 pole 方向"""
+    up, lo = pb[a1 + side], pb[a2 + side]
+    a = up.bone.length; b = lo.bone.length
+    s = up.head.copy(); d = target - s; L = min(d.length, (a + b) * 0.999)
+    cosA = (a * a + L * L - b * b) / (2 * a * L); A = math.acos(max(-1, min(1, cosA)))
+    dn = d.normalized(); pl = (pole - dn * pole.dot(dn)).normalized()
+    elbow = s + (dn * math.cos(A) + pl * math.sin(A)) * a
+    aimb(a1 + side, elbow - s); aimb(a2 + side, target - pb[a2 + side].head)
+# 戟杆在右手骨空間的方向（握戟姿勢時是直立）
+reset()
+FOOT0 = {k: pb['foot_' + k].head.copy() for k in 'lr'}
+FOOTDIR = {k: (pb['foot_' + k].tail - pb['foot_' + k].head) for k in 'lr'}
+for n in HOLD: pb[n].matrix = hold[n]; upd()
+hm = pb['hand_r'].matrix.to_3x3()
+pole_w = (rig.matrix_world.inverted().to_3x3() @ (ji.matrix_world.to_3x3() @ Vector((0, 0, 1)))).normalized()
+pole_local = hm.inverted() @ pole_w
+grip_off = hm.inverted() @ ((rig.matrix_world.inverted() @ ji.matrix_world.translation) - pb['hand_r'].head)
+def point_ji(d):
+    p = pb['hand_r']; m = p.matrix.copy(); cur = (m.to_3x3() @ pole_local).normalized()
+    q = cur.rotation_difference(d.normalized()); nm = q.to_matrix().to_4x4() @ m.to_3x3().to_4x4(); nm.translation = m.translation; p.matrix = nm; upd()
+def key(act, f):
+    for n in R.ORDER:
+        pb[n].keyframe_insert('rotation_quaternion', frame=f)
+    pb['pelvis'].keyframe_insert('location', frame=f)
+def body(crouch=0.0, twist=0.0, lean=0.0, stance=0.0):
+    p = pb['pelvis']; p.location = Vector((0, 0, 0)); upd()
+    # 下蹲：骨盆往下，大腿前傾、小腿後收
+    if crouch:
+        p.location = p.bone.matrix_local.to_3x3().inverted() @ Vector((0, 0, -crouch)); upd()
+    # 腳踩在地上（兩節 IK），左腳在前、右腳在後
+    for s, sg in (('l', 1), ('r', -1)):
+        fwd = stance * (1 if s == 'l' else -0.7)
+        r0 = FOOT0[s]
+        ik(s, Vector((r0.x + 0.03 * sg, r0.y - fwd, r0.z)), Vector((0, -1, 0.2)), 'thigh_', 'calf_')
+        aimb('foot_' + s, FOOTDIR[s])
+    if twist: rotb('spine_01', Vector((0, 0, 1)), twist)
+    if lean: rotb('spine_02', Vector((1, 0, 0)), lean)
+def stab(f, rh, lh, d, crouch=0.12, twist=0.0, lean=0.0, stance=0.25):
+    reset(); body(crouch, twist, lean, stance)
+    ik('r', rh, Vector((-1, 0.3, -0.6)))
+    point_ji(d)
+    # 左手握在戟杆上：右手握點往前 0.45 m
+    from mathutils.geometry import intersect_point_line
+    A = rig.matrix_world.inverted() @ (ji.matrix_world @ Vector((0, 0, -1))); B = rig.matrix_world.inverted() @ (ji.matrix_world @ Vector((0, 0, 1)))
+    hr = pb['hand_r'].head; pr, _ = intersect_point_line(hr, A, B); axis = (B - A).normalized()
+    pl = pr + axis * 0.38; off = Vector((0.0, 0.0, 0.0))
+    ik('l', pl + off, Vector((1, 0, -0.8)))
+    key(None, f)
+act = bpy.data.actions.new('attack'); rig.animation_data.action = act
+# 準備：戟平端腰間，戟尖朝前略上；刺出：雙手前送、身體前傾；收回
+D0 = Vector((0.08, -1, 0.22)); D1 = Vector((0.04, -1, 0.08))
+stab(1, Vector((-0.2, 0.08, 0.98)), Vector((-0.02, -0.32, 1.08)), D0, 0.12, 0.25, 0.0)
+stab(7, Vector((-0.2, 0.14, 0.98)), Vector((-0.04, -0.26, 1.06)), D0, 0.13, 0.32, -0.05)
+stab(11, Vector((-0.08, -0.32, 1.06)), Vector((0.0, -0.62, 1.16)), D1, 0.16, -0.05, 0.22)
+stab(15, Vector((-0.1, -0.28, 1.05)), Vector((0.0, -0.58, 1.15)), D1, 0.16, -0.02, 0.18)
+stab(25, Vector((-0.2, 0.08, 0.98)), Vector((-0.02, -0.32, 1.08)), D0, 0.12, 0.25, 0.0)
+CLIPS['attack'] = (act, 24)
+# 倒地：中箭後仰、膝軟、仰倒在地
+act = bpy.data.actions.new('death'); rig.animation_data.action = act
+def fall(f, back, drop, knee, arms):
+    reset(); p = pb['pelvis']
+    body(knee, 0, 0, 0.1)
+    m = p.matrix.copy(); nm = Matrix.Rotation(back, 4, 'X') @ m.to_3x3().to_4x4(); hp = 0.93; nm.translation = m.translation + Vector((0, hp * math.sin(back), -min(drop, hp * (1 - math.cos(back)) + 0.0))); p.matrix = nm; upd()
+    # 腿保持朝下一些，免得穿到地面
+    rotb('spine_02', Vector((1, 0, 0)), back * 0.25); rotb('neck_01', Vector((1, 0, 0)), back * 0.3)
+    ik('r', Vector((-0.3 - arms * 0.3, 0.1 + back * 0.5, 1.0 - drop + arms * 0.4 * (1 - min(1, back / 1.3)))), Vector((-1, 0, -0.5)))
+    ik('l', Vector((0.3 + arms * 0.35, 0.05 + back * 0.5, 1.0 - drop + arms * 0.3 * (1 - min(1, back / 1.3)))), Vector((1, 0, -0.5)))
+    if back > 1.0: point_ji(Vector((-0.6, 0.3, -0.12)))
+    key(None, f)
+fall(1, 0.0, 0.0, 0.03, 0)
+fall(5, 0.25, 0.04, 0.1, 0.4)
+fall(11, 0.6, 0.35, 0.3, 0.7)
+fall(18, 1.35, 0.72, 0.15, 0.9)
+fall(22, 1.5, 0.82, 0.05, 1.0)
+fall(25, 1.52, 0.83, 0.05, 1.0)
+CLIPS['death'] = (act, 24)
+print('CLIPS', {k: v[1] for k, v in CLIPS.items()})

@@ -6,6 +6,7 @@ import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { RT_ART } from './rtart.js';
 import * as RT from './rtbattle.js';
 import * as AU from './audio.js';
+import { loadUnit, Crowd, clipSec } from './rt3d.js';
 
 const $ = id => document.getElementById(id);
 const T_KIND = { P: '平原', H: '丘陵', F: '林地', M: '山地', G: '山道', S: '沼澤', R: '渡口' };
@@ -46,6 +47,13 @@ function loadArt() {
   });
   return ART;
 }
+// 3D 寫實步兵（戟兵）；載入失敗就全用手繪立繪
+let U3D = null;
+async function load3D() {
+  if (typeof localStorage !== 'undefined' && localStorage.getItem('pxqx.rt3d') === 'off') return null;
+  if (!U3D) U3D = loadUnit('ji').catch(e => { console.warn('3D 士兵載入失敗，改用立繪', e); U3D = null; return null; });
+  return U3D;
+}
 // 這一仗的遠景與地面（依地形挑，每場重新載入）
 async function loadScene(kind) {
   const [bgN, gN] = SCENE[kind] || SCENE.平原;
@@ -70,8 +78,8 @@ export async function runRT(env, plan, mySide, opts = {}) {
   E = env;
   let models;
   try {
-    const [art, sc] = await Promise.all([loadArt(), loadScene(plan.water ? '水戰' : plan.field ? T_KIND[plan.terrain] || '平原' : '攻城')]);
-    models = { ...art, ...sc };
+    const [art, sc, u3d] = await Promise.all([loadArt(), loadScene(plan.water ? '水戰' : plan.field ? T_KIND[plan.terrain] || '平原' : '攻城'), load3D()]);
+    models = { ...art, ...sc, u3d };
   } catch (e) { ART = null; throw e; } finally { loading = false; }
   return new Promise((resolve, reject) => {
     try { start(models, plan, mySide, opts, resolve); } catch (e) { abort(); reject(e); }
@@ -99,6 +107,21 @@ function abort() {
   const scr = $('screen-rt'); if (scr) scr.innerHTML = '';
 }
 
+// 天空到地面的漸層環境貼圖（PMREM），只給 3D 兵的金屬與布料反光用
+function envFrom(renderer, sky, hz) {
+  const es = new THREE.Scene(), g = new THREE.SphereGeometry(10, 32, 16), P = g.attributes.position, col = new Float32Array(P.count * 3);
+  const top = sky.clone().lerp(new THREE.Color(1, 1, 1), 0.35), gnd = new THREE.Color('#6b5a40'), c = new THREE.Color();
+  for (let i = 0; i < P.count; i++) {
+    const y = P.getY(i) / 10;
+    if (y >= 0) c.copy(hz).lerp(top, Math.pow(y, 0.6)); else c.copy(hz).lerp(gnd, Math.min(1, -y * 4));
+    col.set([c.r, c.g, c.b], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  es.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  const pm = new THREE.PMREMGenerator(renderer), tex = pm.fromScene(es, 0.02).texture;
+  pm.dispose(); g.dispose();
+  return tex;
+}
 // ---------- 建場景 ----------
 function build(models, plan) {
   const scr = $('screen-rt');
@@ -120,6 +143,8 @@ function build(models, plan) {
   sun.position.set(-60, 90, 50);
   scene.add(sun); scene.add(sun.target);
   V.three = { renderer, scene, cam, sun };
+  // 3D 兵的鐵甲要有東西可反射：用天色、地平線霧色、地面色做一張簡單的環境光
+  if (models.u3d) scene.environment = envFrom(renderer, sky, hz);
   V.H = heightField(V.rb.b);
   scene.add(ground(V.rb.b, models.gnd));
   V.bgMesh = backdrop(models.bg); scene.add(V.bgMesh);
@@ -596,6 +621,9 @@ function soldiers(art) {
     V.vis.push(vis);
     placeInit(vis);
   }
+  // 陸上的步兵（戟、刀）改畫 3D 模型
+  let n3 = 0;
+  if (art.u3d) for (const s of V.sprites) if ((s.kind === 'ji' || s.kind === 'dao') && !(s.vis && s.vis.ships)) { s.is3d = true; n3++; }
   V.sprites.push(...treeSprites(rb.b));
   // 城門與雲梯車立繪（不動的物件，不畫腳下陰影）
   if (V.paintedCity && V.gateVis) {
@@ -619,6 +647,9 @@ function soldiers(art) {
   const smesh = new THREE.Mesh(sgeo, new THREE.ShaderMaterial({ vertexShader: SHADOW_VS, fragmentShader: SHADOW_FS, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
   smesh.frustumCulled = false; smesh.renderOrder = -1; scene.add(smesh);
   V.spr = { mesh, geo, sgeo, uv: art.uv };
+  V.crowd = n3 ? new Crowd(scene, art.u3d, n3) : null;
+  // 遠處的兵用減面模型
+  V.crowd1 = n3 && art.u3d.lod1 ? new Crowd(scene, art.u3d.lod1, n3) : null;
 }
 const WHITE = new THREE.Color(1, 1, 1);
 
@@ -747,6 +778,7 @@ function animSoldiers(dt, simDt, t) {
       if (fight && row <= 1) s.rot = -lunge * 0.12;
       if (ru.type === 'bow' && vis.shootT > 0) s.pose = 1;
       if (ru.type === 'cav' && ru.run >= 1.2) s.pose = 1;
+      s.mv = moving; s.fr = fight && row <= 1; s.climb = climbing; s.run = rout || ru.run >= 1.2;
       animFrame(s, t, moving);
     }
     if (vis.shootT > 0) vis.shootT -= simDt;
@@ -788,7 +820,26 @@ const CR = new THREE.Vector3();
 function writeSprites(t) {
   const { geo, sgeo, uv } = V.spr, A = geo.attributes, S2 = sgeo.attributes;
   const cam = V.three.cam; cam.updateMatrixWorld(); CR.setFromMatrixColumn(cam.matrixWorld, 0);
+  const C0 = V.crowd, C1 = V.crowd1, U = C0 && C0.U, CP = cam.position, FAR2 = (COARSE ? 24 : 34) ** 2;
+  if (C0) C0.begin(); if (C1) C1.begin();
   V.sprites.forEach((s, i) => {
+    if (s.is3d) {
+      // 3D 兵：立繪縮成 0，只留腳下陰影；動作交給頂點動畫
+      const gy = surf(s.x, s.z), y = gy + (s.climb ? s.y : 0);
+      const dk = s.dead ? 0.7 : s.vis && s.vis.ru.conf > 0 ? 0.85 : 1;
+      if (s.sc > 0) {
+        const C = C1 && (s.x - CP.x) ** 2 + (s.z - CP.z) ** 2 > FAR2 ? C1 : C0;
+        if (s.dead) C.add(s.x, y, s.z, s.yaw, s.sc, 'death', Math.max(0, s.dieT), dk);
+        else if (s.fr || s.pose === 1) { const ph = t / clipSec(U, 'attack') + s.lunge; C.add(s.x, y, s.z, s.yaw, s.sc, 'attack', ph - Math.floor(ph), dk); }
+        else if (s.mv) C.add(s.x, y, s.z, s.yaw, s.sc, s.run ? 'run' : 'walk', s.ph / (Math.PI * 2) * (s.run ? 0.75 : 1), dk);
+        else C.add(s.x, y, s.z, s.yaw, s.sc, 'idle', t / clipSec(U, 'idle') + s.lunge, dk);
+      }
+      A.iSize.setXY(i, 0, 0);
+      S2.iPos.setXYZ(i, s.x, gy, s.z);
+      S2.iSize.setXY(i, s.sc > 0 ? (s.dead ? 1.3 : 0.75) * s.sc : 0, (s.dead ? 1.1 : 0.75) * s.sc);
+      if (s.dead && !s.untinted && s.dieT >= 1) { s.untinted = true; S2.iTint.setW(i, 0); S2.iTint.needsUpdate = true; }
+      return;
+    }
     const name = SPR[s.kind][s.dead ? 2 : s.pose], f = RT_ART[name], uu = uv[name], u = uu[(s.fi || 0) % uu.length];
     // 立繪預設朝右；面向與鏡頭右方相反就翻面
     if (!s.still) { const face = Math.cos(s.yaw) * CR.x + Math.sin(s.yaw) * CR.z; if (Math.abs(face) > 0.2 || s.flip == null) s.flip = face < 0; }
@@ -806,6 +857,7 @@ function writeSprites(t) {
     if (s.dead && !s.untinted && s.dieT >= 1) { s.untinted = true; S2.iTint.setW(i, 0); S2.iTint.needsUpdate = true; }
   });
   for (const a of [A.iPos, A.iSize, A.iUV, A.iCol, A.iRot, S2.iPos, S2.iSize]) a.needsUpdate = true;
+  if (C0) C0.end(); if (C1) C1.end();
 }
 // 有影片抽出的動畫時：行進跟著步伐相位播、攻擊照時間播；動作已在畫裡，就不再用程式上下搖
 function animFrame(s, t, moving) {
@@ -1413,6 +1465,7 @@ function dispose() {
   const { renderer, scene } = V.three;
   scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) { if (m.map) m.map.dispose(); m.dispose(); } } });
   if (scene.background && scene.background.dispose) scene.background.dispose();
+  if (scene.environment) scene.environment.dispose();
   if (V.spr) V.spr.mesh.material.uniforms.uMap.value.dispose();
   renderer.dispose();
   $('screen-rt').innerHTML = '';
