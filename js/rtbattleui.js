@@ -780,7 +780,7 @@ function animSoldiers(dt, simDt, t) {
       if (fight && row <= 1) s.rot = -lunge * 0.12;
       if (ru.type === 'bow' && vis.shootT > 0) s.pose = 1;
       if (ru.type === 'cav' && ru.run >= 1.2) s.pose = 1;
-      s.mv = moving; s.fr = fight && row <= 1; s.climb = climbing; s.run = rout || ru.run >= 1.2;
+      s.mv = moving; s.fr = (fight && row <= 1) || (ru.type === 'siege' && ru.batterAt != null && V.rb.t - ru.batterAt < 0.5); s.climb = climbing; s.run = rout || ru.run >= 1.2;
       animFrame(s, t, moving);
     }
     if (vis.shootT > 0) vis.shootT -= simDt;

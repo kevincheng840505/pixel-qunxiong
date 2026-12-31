@@ -97,6 +97,8 @@ for o, bn in PARTS:
 bpy.ops.object.select_all(action='DESELECT')
 for o, _ in PARTS: o.select_set(True)
 OB = PARTS[0][0]; bpy.context.view_layer.objects.active = OB; bpy.ops.object.join(); OB.name = 'RAM'
+# 合併後原點是第一根樑的位置；套用位置，讓頂點座標以地面中心為原點
+bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.mesh.quads_convert_to_tris()
 bpy.ops.mesh.remove_doubles(threshold=0.0001)
 bpy.ops.object.mode_set(mode='OBJECT')
