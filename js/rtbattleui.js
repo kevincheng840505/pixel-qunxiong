@@ -48,7 +48,7 @@ function loadArt() {
   return ART;
 }
 // 3D 寫實步兵：立繪種類 → 模型（戟兵、刀盾兵）；載入失敗的種類退回手繪立繪
-const U3D_KINDS = { ji: 'ji', dao: 'dao', nu: 'nu', cav: 'cav', siege: 'ram', gen: 'gen:cav' };
+const U3D_KINDS = { ji: 'ji', dao: 'dao', nu: 'nu', cav: 'cav', siege: 'ram', gen: 'gen' };
 let U3D = null;
 async function load3D() {
   if (typeof localStorage !== 'undefined' && localStorage.getItem('pxqx.rt3d') === 'off') return null;

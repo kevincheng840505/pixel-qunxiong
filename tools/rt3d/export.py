@@ -49,7 +49,8 @@ def decimate(ob, target, **kw):
 ARM = {'cuirass': ['cuirass', 'cuirass_lace'], 'pauldron_l': ['pauldron_l'], 'pauldron_r': ['pauldron_r'], 'helmet': ['helmet_lam', 'crown', 'Sphere']}
 CLOTH = {'robe_top': 300, 'robe_skirt': 240, 'pants': 160, 'legwrap': 200, 'shoes': 160, 'collar': 48, 'belt': 64}
 ARMT = {'cuirass': 560, 'pauldron_l': 150, 'pauldron_r': 150, 'helmet': 340}
-HIGH_NAMES = ['Human', 'Human.eyebrow001', 'Human.high-poly', 'belt', 'collar', 'crown', 'cuirass', 'cuirass_lace', 'cuirass_lining', 'helmet_lam',
+EXTRA = json.loads(sc['EXTRA']) if 'EXTRA' in sc else {}   # 主將的披風、紅纓等（權重照樣從人體轉）
+HIGH_NAMES = list(EXTRA) + ['Human', 'Human.eyebrow001', 'Human.high-poly', 'belt', 'collar', 'crown', 'cuirass', 'cuirass_lace', 'cuirass_lining', 'helmet_lam',
               'legwrap', 'pants', 'pauldron_l', 'pauldron_r', 'robe_skirt', 'robe_top', 'shoes', 'Sphere', 'ji'] + (['shield'] if 'shield' in bpy.data.objects else []) + list(HORSE) + (['horse_eye'] if CAV else [])
 body = bpy.data.objects['Human']
 
@@ -60,7 +61,7 @@ high = [from_eval(bpy.data.objects[n], 'H_' + n) for n in HIGH_NAMES]
 def build_low(k, sfx):
     low = []
     hb = from_eval(body, 'L_body' + sfx); decimate(hb, int(950 * k)); low.append(hb)
-    for n, t in CLOTH.items():
+    for n, t in list(CLOTH.items()) + list(EXTRA.items()):
         o = bpy.data.objects[n]; ob = from_eval(o, 'L_' + n + sfx, mods_off=('SOLIDIFY', 'SUBSURF')); decimate(ob, int(t * k)); low.append(ob)
     for n, parts in ARM.items():
         obs = [from_eval(bpy.data.objects[p], 'L_' + p + sfx) for p in parts]

@@ -154,7 +154,49 @@ if os.environ.get('GEN'):
             if not inp.links: continue
             src = inp.links[0].from_socket
             # 白馬：原貼圖只留一點明暗細節，底色換成灰白（直接提亮會變成斑點）
-            mx = nt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'; mx.inputs['Factor'].default_value = 0.8
+            mx = nt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'; mx.inputs['Factor'].default_value = 0.97
             nt.links.new(src, mx.inputs[6]); mx.inputs[7].default_value = (0.78, 0.76, 0.72, 1) if on == 'horse_body' else (0.86, 0.84, 0.8, 1)
             nt.links.new(mx.outputs[2], inp)
     print('GEN white horse')
+# 主將：披風（肩到腰，深絳色）＋兜鍪頂上紅纓
+if os.environ.get('GEN'):
+    rig.data.pose_position = 'REST'; upd()
+    hb = bpy.data.objects['Human']; dg_ = bpy.context.evaluated_depsgraph_get(); me_ = hb.evaluated_get(dg_).to_mesh()
+    BV = [hb.matrix_world @ v.co for v in me_.vertices]
+    def back_y(z, x):   # 身體在 (x, z) 附近最靠後（+y）的位置
+        c = [v.y for v in BV if abs(v.z - z) < 0.03 and abs(v.x - x) < 0.04]
+        return max(c) if c else None
+    zt = max(v.z for v in BV if abs(v.x) < 0.05 and v.y > 0) ; zt = pb['neck_01'].head.z - 0.02
+    zb = pb['pelvis'].head.z + 0.02
+    bm = bmesh.new(); NX, NZ = 10, 9; rows = []
+    for j in range(NZ + 1):
+        u = j / NZ; z = zt + (zb - zt) * u; half = 0.17 + 0.13 * u; row = []
+        for i in range(NX + 1):
+            s_ = i / NX * 2 - 1; x = s_ * half
+            by = back_y(z, max(-0.2, min(0.2, x))) or 0.12
+            y = by + 0.085 + 0.03 * u - 0.05 * s_ * s_ * (1 - u * 0.5)   # 從背後包到兩肩，下擺稍外飄
+            if j == 0: y -= 0.03 * (1 - abs(s_))
+            row.append(bm.verts.new((x, y, z - 0.02 * math.sin(s_ * math.pi * 3) * u * 0.3)))
+        rows.append(row)
+    for j in range(NZ):
+        for i in range(NX): bm.faces.new((rows[j][i], rows[j + 1][i], rows[j + 1][i + 1], rows[j][i + 1]))
+    cme = bpy.data.meshes.new('cape'); bm.to_mesh(cme); bm.free(); cape = bpy.data.objects.new('cape', cme); sc.collection.objects.link(cape)
+    so_ = cape.modifiers.new('so', 'SOLIDIFY'); so_.thickness = 0.008; so_.offset = 1
+    bpy.context.view_layer.objects.active = cape; bpy.ops.object.select_all(action='DESELECT'); cape.select_set(True); bpy.ops.object.modifier_apply(modifier='so')
+    for p_ in cape.data.polygons: p_.use_smooth = True
+    put(cape, pbr('cape', 'rough_linen', 5, (0.42, 0.03, 0.035), 1.0, 0.9, 0, 1.0, 0.25))
+    # 紅纓：兜鍪頂上一束
+    cr = bpy.data.objects['crown']; top = max((cr.matrix_world @ Vector(c)).z for c in cr.bound_box)
+    cx = sum((cr.matrix_world @ Vector(c)).x for c in cr.bound_box) / 8; cy = sum((cr.matrix_world @ Vector(c)).y for c in cr.bound_box) / 8
+    bpy.ops.mesh.primitive_cone_add(vertices=10, radius1=0.012, radius2=0.055, depth=0.16, location=(cx, cy + 0.02, top + 0.07), rotation=(-0.35, 0, 0))
+    pl = bpy.context.object; pl.name = 'plume'
+    bm = bmesh.new(); bm.from_mesh(pl.data)
+    for v in bm.verts:
+        if v.co.z > 0.05: v.co.x *= 1.15; v.co.y += 0.03
+    bm.to_mesh(pl.data); bm.free()
+    for p_ in pl.data.polygons: p_.use_smooth = True
+    put(pl, pbr('plume', 'rough_linen', 8, (0.55, 0.03, 0.03), 1.0, 1.0, 0, 1.0, 0.4))
+    hb.evaluated_get(dg_).to_mesh_clear()
+    rig.data.pose_position = 'POSE'
+    sc['EXTRA'] = _j.dumps({'cape': 260, 'plume': 60})
+    print('GEN cape+plume', len(cape.data.vertices), top)
