@@ -144,8 +144,9 @@ test('城牆擋路：城門未破時騎兵進不了城', () => {
   hold(rb, 'D'); rb.auto.A = false;
   const a = RT.live(rb, 'A')[0];
   RT.order(rb, a.id, { k: 'move', x: rb.keep.x, z: rb.keep.z });
-  run(rb, 40);
-  assert.equal(a.zone, 'out'); assert.ok(a.x < RT.WALL.x0, `x ${a.x}`);
+  // 騎兵會去撞門（比衝車慢得多）；門還沒破之前，一步都進不了城
+  const g = rb.gates[0];
+  for (let i = 0; i < 400 && !RT.gateOpen(rb, g); i++) { RT.step(rb); assert.equal(a.zone, 'out'); assert.ok(a.x < RT.WALL.x0, `x ${a.x}`); }
 });
 
 test('衝車撞破城門後，部隊可以從城門進城', () => {

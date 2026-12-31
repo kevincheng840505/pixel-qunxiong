@@ -91,7 +91,7 @@ function start(models, plan, mySide, opts, resolve) {
   {
     const rb = RT.createRT(E.S, plan);
     rb.auto[mySide] = false; rb.auto[mySide === 'A' ? 'D' : 'A'] = true; rb.free[mySide] = true;
-    V = { rb, mySide, resolve, opts, sel: null, mode: null, paused: true, speed: 1, slow: 1, slowT: 0, acc: 0, raf: 0, started: false, ended: false, lastLog: 0, clashT: 0, numT: 0, focus: null, shake: 0 };
+    V = { cardK: {}, cardEl: {}, rb, mySide, resolve, opts, sel: null, mode: null, paused: true, speed: 1, slow: 1, slowT: 0, acc: 0, raf: 0, started: false, ended: false, lastLog: 0, clashT: 0, numT: 0, focus: null, shake: 0 };
     build(models, plan);
     hud(plan);
     E.show('screen-rt');
@@ -131,13 +131,18 @@ function build(models, plan) {
     <div id="rt-top"></div><div id="rt-ctl"></div><div id="rt-log"></div><div id="rt-bottom"><div id="rt-cmd"></div><div id="rt-cards"></div></div>`;
   const cv = $('rtc');
   const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: !COARSE, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, COARSE ? 1.5 : 2));
+  // 解析度分級：跑不動就自動降一級（記在 localStorage，下一場直接從那一級開始）
+  V.prs = COARSE ? [2, 1.5, 1.2, 1, 0.8] : [Math.min(devicePixelRatio || 1, 2), 1.5, 1.2, 1];
+  // 手機從 1.5 倍起跳，夠順就升到 2 倍（畫面才不糊）
+  const q0 = localStorage.getItem('pxqx.rtq');
+  V.q = clampN(q0 == null ? (COARSE ? 1 : 0) : +q0 || 0, 0, V.prs.length - 1); V.q0 = V.q; V.qN = 0; V.qSum = 0; V.qWarm = 2.5;
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, V.prs[V.q]));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   // 霧色取背景圖地平線附近的顏色，地面遠處才會融進畫裡
   // 攻城、水戰的背景圖地平線較低（城中屋舍、江面），霧色取畫面下方的地面或水面
   const hz = sampleRow(models.bg, V.rb.siege ? 0.82 : V.rb.water ? 0.8 : 0.47).lerp(new THREE.Color(1, 1, 1), 0.12), sky = sampleRow(models.bg, 0.04);
-  scene.fog = new THREE.Fog(hz, 70, 240);
+  scene.fog = new THREE.Fog(hz, innerHeight > innerWidth ? 120 : 70, innerHeight > innerWidth ? 330 : 240);
   scene.background = sky;
   const cam = new THREE.PerspectiveCamera(38, 1, 0.5, 1200);
   scene.add(new THREE.HemisphereLight('#f2efe6', '#8a7a60', 1.7));
@@ -159,16 +164,21 @@ function build(models, plan) {
   V.ring = selRing(scene, '#7fb4ff'); V.tring = selRing(scene, '#ff6a4a');
   V.marker = selRing(scene, '#cfe3ff'); V.marker.visible = false;
   V.line = orderLine(scene);
-  V.fireLights = [0, 1, 2].map(() => { const l = new THREE.PointLight('#ff8a3a', 0, 40, 1.6); scene.add(l); return l; });
+  V.fireLights = (COARSE ? [] : [0, 1, 2]).map(() => { const l = new THREE.PointLight('#ff8a3a', 0, 40, 1.6); scene.add(l); return l; });
   // 鏡頭：從側面略高處看，我軍在畫面左邊；開場由高處降下
   const tall = innerHeight > innerWidth;
   const myX = V.rb.units.filter(u => u.side === V.mySide).reduce((a, u, i, l) => a + u.x / l.length, 0);
   // 攻城：斜著看城牆，看得到牆面、牆頭與城內
-  const yaw = (myX <= 0 ? 0 : Math.PI) + (V.rb.siege ? (myX <= 0 ? -0.38 : 0.38) : 0);
+  // 直式手機（3D 兵）：改從我軍背後往敵陣看，我軍在畫面下方、敵軍與城牆在上方，兩軍都進得了窄畫面
+  V.axial = tall && !!models.u3d && !V.rb.water;
+  const yaw = V.axial ? (myX <= 0 ? -Math.PI / 2 : Math.PI / 2) + (V.rb.siege ? (myX <= 0 ? 0.22 : -0.22) : 0)
+    : (myX <= 0 ? 0 : Math.PI) + (V.rb.siege ? (myX <= 0 ? -0.38 : 0.38) : 0);
   V.yaw0 = yaw;
   const cx = V.rb.siege ? (myX <= 0 ? 0 : 30) : myX * 0.45;
   V.camS = { tx: myX * 0.4, tz: 0, yaw, pitch: 0.75, dist: 150 };
-  V.camT = tall ? { tx: V.rb.siege ? cx : myX * 0.6, tz: 0, yaw, pitch: V.rb.siege ? 0.42 : 0.3, dist: 96 } : { tx: cx, tz: 0, yaw, pitch: V.rb.siege ? 0.29 : 0.27, dist: V.rb.siege ? 76 : 66 };
+  const foeX = V.rb.units.filter(u => u.side !== V.mySide).reduce((a, u, i, l) => a + u.x / l.length, 0);
+  V.camT = V.axial ? { tx: V.rb.siege ? myX * 0.3 + (myX <= 0 ? RT.WALL.x0 : RT.WALL.x1) * 0.7 : (myX * 0.55 + foeX * 0.45), tz: 0, yaw, pitch: 0.5, dist: V.rb.siege ? 88 : 92 }
+    : tall ? { tx: V.rb.siege ? cx : myX * 0.6, tz: 0, yaw, pitch: V.rb.siege ? 0.42 : 0.3, dist: 96 } : { tx: cx, tz: 0, yaw, pitch: V.rb.siege ? 0.29 : 0.27, dist: V.rb.siege ? 76 : 66 };
   input(cv);
   V.ro = new ResizeObserver(onResize); V.ro.observe($('rt-wrap'));
 }
@@ -227,7 +237,7 @@ const clampN = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 function ground(b, gndIm) {
   const { W, D, at } = V.H;
-  const geo = new THREE.PlaneGeometry(W, D, W / 2, D / 2); geo.rotateX(-Math.PI / 2);
+  const seg = COARSE ? 4 : 2, geo = new THREE.PlaneGeometry(W, D, W / seg, D / seg); geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position, col = new Float32Array(pos.count * 3);
   const cGrass = new THREE.Color('#7d8a4e'), cGrass2 = new THREE.Color('#9a9358'), cDirt = new THREE.Color('#a48a5e'), cHill = new THREE.Color('#8c7a4c'), cSand = new THREE.Color('#b9a57a'), cForest = new THREE.Color('#556a3a'), tmp = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
@@ -532,9 +542,10 @@ function treeSprites(b) {
 }
 function rivers(b) {
   const geos = [];
-  for (const t of b.tiles) if (t.t === 'river') { const p = RT.hexXZ(t.q, t.r); geos.push(new THREE.CircleGeometry(4.2, 6).rotateX(-Math.PI / 2).rotateY(Math.PI / 6).translate(p.x, -0.35, p.z)); }
+  // 每格一塊圓形水面，相鄰的連成彎曲的河道（不要一格格六角形）
+  for (const t of b.tiles) if (t.t === 'river') { const p = RT.hexXZ(t.q, t.r); geos.push(new THREE.CircleGeometry(4.7, 18).rotateX(-Math.PI / 2).translate(p.x, -0.35, p.z)); }
   if (!geos.length) return null;
-  return new THREE.Mesh(mergeGeometries(geos), new THREE.MeshLambertMaterial({ color: '#4d7486', transparent: true, opacity: 0.85 }));
+  return new THREE.Mesh(mergeGeometries(geos), new THREE.MeshLambertMaterial({ color: '#557079' }));
 }
 
 // ---------- 士卒 ----------
@@ -897,7 +908,7 @@ class Particles {
       transparent: true, depthWrite: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending,
       uniforms: { uScale: { value: 400 } },
       vertexShader: `attribute vec3 aCol; attribute float aAl; attribute float aSz; varying vec3 vC; varying float vA; uniform float uScale;
-        void main(){ vC=aCol; vA=aAl; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*mv; gl_PointSize=aSz*uScale/(-mv.z); }`,
+        void main(){ vC=aCol; vA=aAl; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*mv; gl_PointSize=aAl>0.002?aSz*uScale/(-mv.z):0.0; }`,
       fragmentShader: `varying vec3 vC; varying float vA; void main(){ vec2 p=gl_PointCoord-.5; float d=dot(p,p)*4.0; if(d>1.0) discard; gl_FragColor=vec4(vC, vA*(1.0-d)*(1.0-d)); }`,
     });
     this.pts = new THREE.Points(g, m); this.pts.frustumCulled = false; scene.add(this.pts); this.mat = m;
@@ -972,6 +983,8 @@ function animArrows(dt) {
   }
   A.mesh.instanceMatrix.needsUpdate = true;
 }
+// 每幀要發幾顆粒子：小數部分用機率補，幀率高低發出的總量都一樣
+const nEmit = x => Math.floor(x + Math.random());
 function emitFx(simDt, dt) {
   const D = V.fx.dust, F = V.fx.fire, t = performance.now() / 1000;
   if (simDt > 0) for (const vis of V.vis) {
@@ -980,7 +993,7 @@ function emitFx(simDt, dt) {
     // 行軍揚塵：騎兵最多
     if (ru.moving && !V.rb.water) {
       const rate = (ru.type === 'cav' ? 26 : 7) * simDt * (COARSE ? 0.5 : 1);
-      for (let k = 0; k < rate + Math.random() - 0.5; k++) {
+      for (let k = 0, kn = nEmit(rate); k < kn; k++) {
         const s = vis.sold[Math.floor(Math.random() * vis.sold.length)];
         if (s.dead) continue;
         D.emit(s.x + (Math.random() - 0.5), V.H.at(s.x, s.z) + 0.2, s.z + (Math.random() - 0.5), (Math.random() - 0.5) * 0.6, 0.5 + Math.random() * 0.5, (Math.random() - 0.5) * 0.6, 1.6 + Math.random() * 1.4, ru.type === 'cav' ? 1.6 : 1.0, 1.4, Math.random() < 0.5 ? DUST : DUST2, ru.type === 'cav' ? 0.42 : 0.3);
@@ -989,7 +1002,7 @@ function emitFx(simDt, dt) {
     // 交鋒處塵煙翻滾
     if (ru.engaged.length && ru.state !== 'rout') {
       const fx = Math.cos(ru.face), fz = Math.sin(ru.face);
-      for (let k = 0; k < (COARSE ? 2 : 4) * simDt * 10 * 0.6; k++) {
+      for (let k = 0, kn = nEmit((COARSE ? 2 : 4) * simDt * 10 * 0.6); k < kn; k++) {
         const lt = (Math.random() - 0.5) * ru.width, x = ru.x + fx * ru.depth / 2 - fz * lt, z = ru.z + fz * ru.depth / 2 + fx * lt;
         D.emit(x, surf(x, z) + 0.3, z, (Math.random() - 0.5) * 1.2, 0.7 + Math.random(), (Math.random() - 0.5) * 1.2, 2 + Math.random() * 1.5, 1.4, 1.8, Math.random() < 0.5 ? DUST : DUST2, 0.32);
       }
@@ -999,7 +1012,7 @@ function emitFx(simDt, dt) {
   const fires = V.rb.fires;
   fires.forEach((f, i) => {
     const rate = (COARSE ? 14 : 30) * Math.max(simDt, dt * 0.2) * 10 * 0.3;
-    for (let k = 0; k < rate; k++) {
+    for (let k = 0, kn = nEmit(rate); k < kn; k++) {
       const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * f.r, x = f.x + Math.cos(a) * r, z = f.z + Math.sin(a) * r, y = surf(x, z);
       F.emit(x, y + 0.3, z, (Math.random() - 0.5) * 0.5, 2 + Math.random() * 2.5, (Math.random() - 0.5) * 0.5, 0.6 + Math.random() * 0.6, 1.6 + Math.random() * 1.2, -1.2, Math.random() < 0.6 ? FLAME : FLAME2, 0.75);
       if (Math.random() < 0.35) D.emit(x, y + 2.5, z, 0.6, 2.2 + Math.random(), 0.2, 3.5 + Math.random() * 2, 2.2, 2.6, SMOKE, 0.38);
@@ -1112,7 +1125,7 @@ function input(cv) {
     const g = groundAt(e.clientX, e.clientY);
     if (g && drag.g) {
       V.camT.tx = clampN(V.camT.tx - (g.x - drag.g.x), -RT.HALF_X - 10, RT.HALF_X + 10); V.camT.tz = clampN(V.camT.tz - (g.z - drag.g.z), -RT.HALF_Z - 10, RT.HALF_Z + 10);
-      V.camS.tx = V.camT.tx; V.camS.tz = V.camT.tz;
+      V.camS.tx = V.camT.tx; V.camS.tz = V.camT.tz; V.panAt = performance.now();
       camApply(0);
     }
   });
@@ -1166,7 +1179,7 @@ function onResize() {
   const w = $('rt-wrap').clientWidth, h = $('rt-wrap').clientHeight;
   if (!w || !h) return;
   V.three.renderer.setSize(w, h, false);
-  V.three.cam.aspect = w / h; V.three.cam.updateProjectionMatrix();
+  V.three.cam.aspect = w / h; V.three.cam.updateProjectionMatrix(); V.vw = w; V.vh = h;
   // 直式手機：鏡頭拉遠一點才看得到兩軍
   V.portrait = h > w;
 }
@@ -1207,7 +1220,7 @@ function hud(plan) {
     const el = e.target.closest('[data-id]'); if (!el) return;
     const id = +el.dataset.id, ru = RT.unitById(V.rb, id);
     if (!ru || !RT.fighting(ru)) return;
-    if (V.sel === id) { V.camT.tx = ru.x; V.camT.tz = ru.z; V.focus = null; }
+    if (V.sel === id) { V.camT.tx = ru.x; V.camT.tz = ru.z; V.focus = null; V.panAt = performance.now(); }
     select(id);
   });
   // 頭像牌
@@ -1305,7 +1318,7 @@ function floatNum(ru, n, cls) {
 }
 const PV = new THREE.Vector3();
 function hudFrame(t) {
-  const rb = V.rb, cam = V.three.cam, w = $('rt-wrap').clientWidth, h = $('rt-wrap').clientHeight;
+  const rb = V.rb, cam = V.three.cam, w = V.vw || 1, h = V.vh || 1, placed = [];
   for (const ru of rb.units) {
     const el = V.plq[ru.id];
     if (!el) continue;
@@ -1313,7 +1326,12 @@ function hudFrame(t) {
     PV.set(ru.x, surf(ru.x, ru.z) + 6.5, ru.z).project(cam);
     if (PV.z > 1 || Math.abs(PV.x) > 1.1 || Math.abs(PV.y) > 1.1) { el.style.display = 'none'; continue; }
     el.style.display = '';
-    el.style.left = `${(PV.x * 0.5 + 0.5) * w}px`; el.style.top = `${(-PV.y * 0.5 + 0.5) * h}px`;
+    let px = Math.round((PV.x * 0.5 + 0.5) * w), py = Math.round((-PV.y * 0.5 + 0.5) * h);
+    // 兩隊站得很近時名牌會疊在一起：往上錯開一格
+    const pw = el._w || (el._w = el.offsetWidth || 120), ph = el._h || (el._h = el.offsetHeight || 26);
+    for (let k = 0; k < placed.length; k++) { const q = placed[k]; if (Math.abs(q.x - px) < (q.w + pw) / 2 && Math.abs(q.y - py) < ph) { py = q.y - ph - 2; k = -1; } }
+    placed.push({ x: px, y: py, w: pw });
+    if (el._x !== px || el._y !== py) { el._x = px; el._y = py; el.style.left = `${px}px`; el.style.top = `${py}px`; }
     const k = `${Math.round(ru.troops / ru.max * 50)}|${Math.round(ru.morale / 2)}|${ru.state}|${ru.conf > 0}|${ru.sigT > 0}|${ru.engaged.length > 0}|${ru.moving}|${V.sel === ru.id}`;
     if (el._k !== k) {
       el._k = k;
@@ -1324,14 +1342,21 @@ function hudFrame(t) {
     }
   }
   const tot = RT.totals(rb), a = tot.A, d = tot.D, my = V.mySide === 'A' ? a : d, en = V.mySide === 'A' ? d : a;
-  $('rt-fa').textContent = `我軍 ${E.fmt(Math.round(my))}`; $('rt-fd').textContent = `${E.fmt(Math.round(en))} 敵軍`;
-  $('rt-ba').style.width = `${my / Math.max(1, my + en) * 100}%`; $('rt-bd').style.width = `${en / Math.max(1, my + en) * 100}%`;
-  const left = Math.max(0, rb.limit - rb.t);
-  $('rt-clock').textContent = `${V.paused ? '⏸ ' : ''}${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+  const left = Math.max(0, rb.limit - rb.t), topK = `${Math.round(my)}|${Math.round(en)}|${V.paused}|${Math.floor(left)}`;
+  if (V.topK !== topK) {
+    V.topK = topK;
+    $('rt-fa').textContent = `我軍 ${E.fmt(Math.round(my))}`; $('rt-fd').textContent = `${E.fmt(Math.round(en))} 敵軍`;
+    $('rt-ba').style.width = `${my / Math.max(1, my + en) * 100}%`; $('rt-bd').style.width = `${en / Math.max(1, my + en) * 100}%`;
+    $('rt-clock').textContent = `${V.paused ? '⏸ ' : ''}${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+  }
   // 卡片數字
   for (const ru of rb.units) {
     if (ru.side !== V.mySide) continue;
-    const n = document.querySelector(`[data-n="${ru.id}"]`); if (n) n.innerHTML = `${Math.round(ru.troops)}${stateTag(ru)}`;
+    // 數字有變才改 DOM（每幀改字會讓手機每幀重排版面）
+    const ck = `${Math.round(ru.troops)}|${stateTag(ru)}|${Math.round(ru.morale)}`;
+    if (V.cardK[ru.id] === ck && V.cardEl[ru.id] && V.cardEl[ru.id].isConnected) continue;
+    V.cardK[ru.id] = ck; V.cardEl[ru.id] = document.querySelector(`[data-n="${ru.id}"]`);
+    const n = V.cardEl[ru.id]; if (n) n.innerHTML = `${Math.round(ru.troops)}${stateTag(ru)}`;
     const tb = document.querySelector(`[data-tb="${ru.id}"]`); if (tb) tb.style.width = `${ru.troops / ru.max * 100}%`;
     const mb = document.querySelector(`[data-mb="${ru.id}"]`); if (mb) { mb.style.width = `${ru.morale}%`; mb.classList.toggle('low', ru.morale < 30); }
   }
@@ -1342,7 +1367,7 @@ function hudFrame(t) {
   if (log.length > V.lastLog) {
     const box = $('rt-log');
     for (let i = V.lastLog; i < log.length; i++) { const d2 = document.createElement('div'); d2.className = 'rtl ' + (log[i].kind || ''); d2.textContent = log[i].text; box.appendChild(d2); setTimeout(() => d2.classList.add('old'), 5000); }
-    while (box.children.length > 5) box.firstChild.remove();
+    while (box.children.length > (V.vh > V.vw ? 3 : 5)) box.firstChild.remove();
     V.lastLog = log.length;
   }
 }
@@ -1388,6 +1413,49 @@ function events() {
 }
 
 // ---------- 主迴圈 ----------
+// 直式手機的鏡頭自己跟著戰況走：對準我軍與最近的敵軍中間（玩家拖過鏡頭就停 8 秒）
+function follow(dt, now) {
+  if (!V.axial || V.paused || V.focus || (V.panAt && now - V.panAt < 8000)) return;
+  const mine = V.rb.units.filter(u => u.side === V.mySide && RT.fighting(u));
+  if (!mine.length) return;
+  const mx = mine.reduce((a, u) => a + u.x, 0) / mine.length, mz = mine.reduce((a, u) => a + u.z, 0) / mine.length;
+  let foe = null, bd = 1e9;
+  for (const e of V.rb.units) if (e.side !== V.mySide && RT.fighting(e)) { const d = Math.hypot(e.x - mx, e.z - mz); if (d < bd) { bd = d; foe = e; } }
+  const tx = foe ? mx * 0.55 + foe.x * 0.45 : mx, tz = foe ? mz * 0.6 + foe.z * 0.4 : mz;
+  const k = Math.min(1, dt * 0.35);
+  V.camT.tx += (clampN(tx, -RT.HALF_X, RT.HALF_X) - V.camT.tx) * k; V.camT.tz += (clampN(tz, -RT.HALF_Z, RT.HALF_Z) - V.camT.tz) * k;
+}
+// 每 60 幀看一次平均幀時間：低於約 40fps 就降解析度；很順而且比開場那級低時升回去
+function quality(dt) {
+  if (V.paused || V.rb.over || dt > 0.2) return;
+  if (V.qWarm > 0) { V.qWarm -= dt; return; }   // 開場編譯著色器、載貼圖，不算
+  V.qN++; V.qSum += dt;
+  if (V.qN < 60) return;
+  const avg = V.qSum / V.qN; V.qN = 0; V.qSum = 0;
+  let q = V.q;
+  if (avg > 0.025 && q < V.prs.length - 1) q++;
+  else if (avg < 0.0175 && q > V.q0 - 1 && q > 0 && !V.qDown) q--;
+  if (q === V.q) return;
+  if (q > V.q) V.qDown = true;      // 降過一次就不再往上試，免得忽高忽低
+  V.q = q; localStorage.setItem('pxqx.rtq', String(q));
+  V.three.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, V.prs[q])); onResize();
+  V.qWarm = 0.5;
+}
+// 模擬每 0.1 秒一步；畫面在兩步之間內插部隊的位置與朝向，移動才會滑順
+function keepPrev(rb) { for (const ru of rb.units) { ru._px = ru.x; ru._pz = ru.z; ru._pf = ru.face; } }
+function lerpUnits(rb, a) {
+  if (a >= 1) return null;
+  const saved = [];
+  for (const ru of rb.units) {
+    if (ru._px == null) continue;
+    // 瞬移（上城頭、出城）不內插
+    if (Math.abs(ru.x - ru._px) > 6 || Math.abs(ru.z - ru._pz) > 6) continue;
+    saved.push(ru, ru.x, ru.z, ru.face);
+    ru.x = ru._px + (ru.x - ru._px) * a; ru.z = ru._pz + (ru.z - ru._pz) * a; ru.face = ru._pf + angD(ru._pf, ru.face) * a;
+  }
+  return saved;
+}
+function restoreUnits(saved) { if (saved) for (let i = 0; i < saved.length; i += 4) { const ru = saved[i]; ru.x = saved[i + 1]; ru.z = saved[i + 2]; ru.face = saved[i + 3]; } }
 let lastT = 0;
 function frame(now) {
   if (!V) return;
@@ -1398,12 +1466,15 @@ function frame(now) {
   let simDt = 0;
   if (!V.paused && !V.rb.over) {
     V.acc += dt * V.speed * V.slow;
-    while (V.acc >= RT.STEP) { RT.step(V.rb); V.acc -= RT.STEP; simDt += RT.STEP; if (V.rb.over) break; }
+    while (V.acc >= RT.STEP) { keepPrev(V.rb); RT.step(V.rb); V.acc -= RT.STEP; simDt += RT.STEP; if (V.rb.over) break; }
   } else if (V.ended && V.rb.over) simDt = dt * 0.4;
   events();
   const t = now / 1000;
-  // 畫面的時間跟著模擬走（暫停時士卒也停住，只剩旗幟與煙）
-  const visDt = V.paused ? 0 : Math.min(0.2, simDt || (V.rb.over ? dt * 0.4 : 0));
+  // 畫面的時間連續走（模擬一步 0.1 秒，畫面每幀都要動，不然士卒一秒只動十下，看起來一頓一頓）；暫停時士卒停住，只剩旗幟與煙
+  const visDt = V.paused ? 0 : Math.min(0.2, V.rb.over ? dt * 0.4 : dt * V.speed * V.slow);
+  // 部隊位置：在上一步與這一步之間內插
+  const lerpA = V.paused || V.rb.over ? 1 : Math.min(1, V.acc / RT.STEP);
+  const saved = lerpUnits(V.rb, lerpA);
   animShips(dt, V.rb.t); animSoldiers(dt, visDt, V.rb.t + (V.paused ? 0 : 0)); animCity(dt); animWater(V.rb.t);
   emitFx(visDt, dt);
   V.fx.dust.update(V.paused ? dt * 0.15 : Math.max(dt * 0.25, visDt)); V.fx.fire.update(V.paused ? dt * 0.15 : Math.max(dt * 0.25, visDt));
@@ -1415,9 +1486,12 @@ function frame(now) {
   V.numT -= visDt;
   if (V.numT <= 0) { V.numT = 1; for (const vis of V.vis) { const ru = vis.ru, lost = vis.lastTroops - ru.troops; vis.lastTroops = ru.troops; if (lost >= 40 && ru.state !== 'dead') floatNum(ru, `-${Math.round(lost)}`, ru.side === V.mySide ? 'me' : 'foe'); } }
   rings();
+  follow(dt, now);
   camApply(dt);
   V.three.renderer.render(V.three.scene, V.three.cam);
+  quality(dt);
   hudFrame(t);
+  restoreUnits(saved);
   if (V) V.raf = requestAnimationFrame(frame);
 }
 
@@ -1452,7 +1526,9 @@ function finishInner() {
   // capturedA：攻方被俘的武將
   const lostG = V.mySide === 'A' ? res.capturedA : res.capturedD, cap = V.mySide === 'A' ? res.capturedD : res.capturedA;
   const nm = ids => ids.map(id => E.esc(E.R.gen(E.S, id).name)).join('、');
-  E.choose(rb.draw ? '勝負未分' : won ? '大捷！' : '敗北……', `<p>${E.esc([...rb.log].reverse().find(l => /大獲全勝|擊退|收兵|撤退/.test(l.text))?.text || '')}</p>
+  // 怎麼贏、怎麼輸的：列出戰局轉折（破門、登城、潰逃、覆沒），最後一句是結果
+  const keyLog = rb.log.filter(l => /攻破|登上城頭|潰逃|覆沒|拿下|陷落|擊退|收兵|撤退|大獲全勝|守住|日落/.test(l.text)).slice(-4);
+  E.choose(rb.draw ? '勝負未分' : won ? '大捷！' : '敗北……', `<ul class="rt-why">${keyLog.map(l => `<li>${E.esc(l.text)}</li>`).join('')}</ul>
     <table class="dtable"><tr><th></th><th>出戰</th><th>剩餘</th></tr>
     <tr><td>我軍</td><td>${E.fmt(myStart)}</td><td>${E.fmt(Math.round(myNow))}</td></tr><tr><td>敵軍</td><td>${E.fmt(enStart)}</td><td>${E.fmt(Math.round(enNow))}</td></tr></table>
     ${cap.length ? `<p>俘虜敵將：${nm(cap)}</p>` : ''}${lostG.length ? `<p>我方被俘：${nm(lostG)}</p>` : ''}
