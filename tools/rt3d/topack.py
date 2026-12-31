@@ -2,13 +2,14 @@
 import sys, os, shutil, numpy as np
 from PIL import Image
 D, OUT, N = sys.argv[1], sys.argv[2], sys.argv[3]
+GUESS = 'nometal' not in sys.argv[4:]   # 衝車等木造物：不要把暗色木頭猜成鐵
 def textures(D, OUT, N):
     al = np.asarray(Image.open(D + '/albedo.png').convert('RGB')).astype(np.float32)
     mt = np.asarray(Image.open(D + '/metal.png').convert('L')).astype(np.float32)[..., None] / 255
     # 金屬的底色要亮（金屬靠反射環境上色）；烘出來的鐵色是給非金屬用的暗色
     # 烘焙時射線常打到甲片縫，金屬遮罩有破洞：暗而無彩度的像素也當成鐵
     mx, mn = al.max(-1, keepdims=True), al.min(-1, keepdims=True)
-    mt = np.maximum(mt, ((mx < 70) & (mx - mn < 14)).astype(np.float32))
+    if GUESS: mt = np.maximum(mt, ((mx < 70) & (mx - mn < 14)).astype(np.float32))
     Image.fromarray((mt[..., 0] * 255).astype(np.uint8)).save(D + '/metal2.png')
     ao = np.asarray(Image.open(D + '/ao.png').convert('L')).astype(np.float32)[..., None] / 255
     # 鐵甲：烘出來的顏色雜亂（甲片縫、繫繩混進來），改成乾淨的鐵灰，甲片起伏交給法線與 AO

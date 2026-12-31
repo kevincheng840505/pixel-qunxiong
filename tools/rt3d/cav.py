@@ -146,3 +146,15 @@ hr.data.pose_position = 'REST'
 CAV = {'idle': ('C_idle', 'H_idle'), 'walk': ('C_walk', 'H_walk'), 'run': ('C_run', 'H_run'), 'attack': ('C_attack', 'H_run'), 'death': ('C_death', 'H_death2')}
 import json as _j; bpy.context.scene['CAV'] = _j.dumps(CAV)
 print('CAV READY')
+# 主將（GEN=1）：白馬
+if os.environ.get('GEN'):
+    for on in ('horse_body', 'horse_hair'):
+        for m in bpy.data.objects[on].data.materials:
+            nt = m.node_tree; bs = nt.nodes['Principled BSDF']; inp = bs.inputs['Base Color']
+            if not inp.links: continue
+            src = inp.links[0].from_socket
+            # 白馬：原貼圖只留一點明暗細節，底色換成灰白（直接提亮會變成斑點）
+            mx = nt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'; mx.inputs['Factor'].default_value = 0.8
+            nt.links.new(src, mx.inputs[6]); mx.inputs[7].default_value = (0.78, 0.76, 0.72, 1) if on == 'horse_body' else (0.86, 0.84, 0.8, 1)
+            nt.links.new(mx.outputs[2], inp)
+    print('GEN white horse')

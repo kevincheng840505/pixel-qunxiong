@@ -28,6 +28,13 @@ $B -b human.blend --python cav.py --python export.py -- ~/w3d/out-cav && python3
 ```
 `cav.py` 自己先跑 outfit2 與 anim，再載入馬、做低鞍（無馬鐙）與障泥，騎手每格跟著馬背起伏。export 烘焙時把馬移開 2.5 m 免得和站姿騎手重疊，輸出頂點動畫時再移回。
 
+主將（白馬）與衝車：
+```
+GEN=1 $B -b human.blend --python cav.py --python export.py -- ~/w3d/out-gen && python3 topack.py ~/w3d/out-gen <repo>/img/rt3d gen
+$B -b --python ram.py -- ~/w3d/out-ram && python3 topack.py ~/w3d/out-ram <repo>/img/rt3d ram nometal   # 木造物不要猜鐵
+```
+`ram.py` 自成一檔：木架、實心木輪、生皮車棚、鐵頭撞木；骨架 root／四輪／撞木，自身烘焙（不用高低模）。
+
 ## 檔案
 - `outfit2.py`：`UNIT=ji` 戟兵（預設）／`UNIT=dao` 刀盾兵（環首刀、紅漆木盾）／`UNIT=nu` 弩兵（木臂銅機漢弩）。漢代步兵——絳色袍、褲、行縢、履、札甲（甲片沿身體截面排列）、兜鍪、卜字戟。不加馬鐙或後代甲冑。
 - `anim.py`：走、跑、待機用動捕（右臂固定握戟），刺擊、倒地是手調關鍵格。

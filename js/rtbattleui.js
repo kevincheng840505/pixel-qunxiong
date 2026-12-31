@@ -48,7 +48,7 @@ function loadArt() {
   return ART;
 }
 // 3D 寫實步兵：立繪種類 → 模型（戟兵、刀盾兵）；載入失敗的種類退回手繪立繪
-const U3D_KINDS = { ji: 'ji', dao: 'dao', nu: 'nu', cav: 'cav' };
+const U3D_KINDS = { ji: 'ji', dao: 'dao', nu: 'nu', cav: 'cav', siege: 'ram', gen: 'gen' };
 let U3D = null;
 async function load3D() {
   if (typeof localStorage !== 'undefined' && localStorage.getItem('pxqx.rt3d') === 'off') return null;
@@ -591,7 +591,7 @@ function soldiers(art) {
   for (const ru of rb.units) {
     // 衝車一輛就是一張大圖，只放幾輛
     const water = rb.water, S = SHIP[ru.type] || SHIP.spear;
-    const n = water ? S.n * Math.max(3, Math.min(ru.type === 'bow' ? 12 : 7, Math.round(ru.f.n * k / S.n))) : ru.type === 'siege' ? Math.max(3, Math.round(ru.f.n * k / 7)) : Math.max(6, Math.round(ru.f.n * k));
+    const n = water ? S.n * Math.max(3, Math.min(ru.type === 'bow' ? 12 : 7, Math.round(ru.f.n * k / S.n))) : ru.type === 'siege' ? (art.u3d && art.u3d.siege ? 3 : Math.max(3, Math.round(ru.f.n * k / 7))) : Math.max(6, Math.round(ru.f.n * k));
     const cols = ru.type === 'siege' ? Math.min(n, 3) : Math.max(2, Math.round(ru.f.cols * Math.sqrt(k))), rows = Math.ceil(n / cols);
     // 間距放大，讓排出來的方陣與規則層的隊形一樣大
     const sx = ru.f.cols * ru.f.sx / cols, sz = ru.f.rows * ru.f.sz / rows;
@@ -801,6 +801,7 @@ function animSoldiers(dt, simDt, t) {
       g.rot = d > 0.05 ? Math.sin(g.ph) * 0.03 : 0;
       g.pose = ru.sigT > 0 || (ru.engaged.length && hash(Math.floor(t * 1.5), ru.id) > 0.6) ? 1 : 0;
       animFrame(g, t, d > 0.05);
+      g.mv = d > 0.05 && simDt > 0; g.run = rout; g.fr = false;
     } else if (g) dieStep(g, dt);
     // 旗幟：在陣後一排，跟著隊形走；潰逃時歪倒
     vis.flags.forEach((f, i) => {
@@ -831,14 +832,15 @@ function writeSprites(t) {
       const dk = s.dead ? 0.7 : s.vis && s.vis.ru.conf > 0 ? 0.85 : 1;
       if (s.sc > 0) {
         const G = V.crowdOf[s.is3d], U = G.c0.U, C = G.c1 && (s.x - CP.x) ** 2 + (s.z - CP.z) ** 2 > FAR2 ? G.c1 : G.c0;
-        if (s.dead) C.add(s.x, y, s.z, s.yaw, s.sc, 'death', Math.max(0, s.dieT), dk);
-        else if (s.fr || s.pose === 1) { const ph = t / clipSec(U, 'attack') + s.lunge; C.add(s.x, y, s.z, s.yaw, s.sc, 'attack', ph - Math.floor(ph), dk); }
-        else if (s.mv) C.add(s.x, y, s.z, s.yaw, s.sc, s.run ? 'run' : 'walk', s.ph / (Math.PI * 2) * (s.is3d === 'cav' ? (s.run ? 1 : 0.5) : s.run ? 0.75 : 1), dk);
-        else C.add(s.x, y, s.z, s.yaw, s.sc, 'idle', t / clipSec(U, 'idle') + s.lunge, dk);
+        const ss = s.is3d === 'siege' ? s.sc * 0.75 : s.sc;   // 衝車實際約 6 m，略縮小；3D 時一隊只排一列三輛
+        if (s.dead) C.add(s.x, y, s.z, s.yaw, ss, 'death', Math.max(0, s.dieT), dk);
+        else if (s.fr || s.pose === 1) { const ph = t / clipSec(U, 'attack') + (s.lunge || 0); C.add(s.x, y, s.z, s.yaw, ss, 'attack', ph - Math.floor(ph), dk); }
+        else if (s.mv) C.add(s.x, y, s.z, s.yaw, ss, s.run ? 'run' : 'walk', s.ph / (Math.PI * 2) * (s.is3d === 'cav' || s.is3d === 'gen' ? (s.run ? 1 : 0.5) : s.is3d === 'siege' ? 0.3 : s.run ? 0.75 : 1), dk);
+        else C.add(s.x, y, s.z, s.yaw, ss, 'idle', t / clipSec(U, 'idle') + (s.lunge || 0), dk);
       }
       A.iSize.setXY(i, 0, 0);
       S2.iPos.setXYZ(i, s.x, gy, s.z);
-      const hk = s.is3d === 'cav' ? 1.7 : 1;
+      const hk = s.is3d === 'cav' || s.is3d === 'gen' ? 1.7 : s.is3d === 'siege' ? 2.2 : 1;
       S2.iSize.setXY(i, s.sc > 0 ? (s.dead ? 1.3 : 0.75) * s.sc * hk : 0, (s.dead ? 1.1 : 0.75) * s.sc * hk);
       if (s.dead && !s.untinted && s.dieT >= 1) { s.untinted = true; S2.iTint.setW(i, 0); S2.iTint.needsUpdate = true; }
       return;
