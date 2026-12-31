@@ -134,7 +134,7 @@ function build(models, plan) {
   // 解析度分級：跑不動就自動降一級（記在 localStorage，下一場直接從那一級開始）
   V.prs = COARSE ? [2, 1.5, 1.2, 1, 0.8] : [Math.min(devicePixelRatio || 1, 2), 1.5, 1.2, 1];
   // 手機從 1.5 倍起跳，夠順就升到 2 倍（畫面才不糊）
-  const q0 = localStorage.getItem('pxqx.rtq');
+  let q0 = null; try { q0 = localStorage.getItem('pxqx.rtq'); } catch (e) { /* 無痕模式等 */ }
   V.q = clampN(q0 == null ? (COARSE ? 1 : 0) : +q0 || 0, 0, V.prs.length - 1); V.q0 = V.q; V.qN = 0; V.qSum = 0; V.qWarm = 2.5;
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, V.prs[V.q]));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1461,7 +1461,7 @@ function quality(dt) {
   else if (avg < 0.0175 && q > V.q0 - 1 && q > 0 && !V.qDown) q--;
   if (q === V.q) return;
   if (q > V.q) V.qDown = true;      // 降過一次就不再往上試，免得忽高忽低
-  V.q = q; localStorage.setItem('pxqx.rtq', String(q));
+  V.q = q; try { localStorage.setItem('pxqx.rtq', String(q)); } catch (e) { /* 存不了就算了，只是下一場要重新量 */ }
   V.three.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, V.prs[q])); onResize();
   V.qWarm = 0.5;
 }
