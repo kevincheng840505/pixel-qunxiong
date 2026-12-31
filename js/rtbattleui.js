@@ -177,8 +177,11 @@ function build(models, plan) {
   const cx = V.rb.siege ? (myX <= 0 ? 0 : 30) : myX * 0.45;
   V.camS = { tx: myX * 0.4, tz: 0, yaw, pitch: 0.75, dist: 150 };
   const foeX = V.rb.units.filter(u => u.side !== V.mySide).reduce((a, u, i, l) => a + u.x / l.length, 0);
-  V.camT = V.axial ? { tx: V.rb.siege ? myX * 0.3 + (myX <= 0 ? RT.WALL.x0 : RT.WALL.x1) * 0.7 : (myX * 0.55 + foeX * 0.45), tz: 0, yaw, pitch: 0.5, dist: V.rb.siege ? 88 : 92 }
-    : tall ? { tx: V.rb.siege ? cx : myX * 0.6, tz: 0, yaw, pitch: V.rb.siege ? 0.42 : 0.3, dist: 96 } : { tx: cx, tz: 0, yaw, pitch: V.rb.siege ? 0.29 : 0.27, dist: V.rb.siege ? 76 : 66 };
+  // 直式畫面左右很窄：鏡頭拉到看得到我軍最左到最右的部隊
+  const myU = V.rb.units.filter(u => u.side === V.mySide), z0 = Math.min(...myU.map(u => u.z - u.width / 2)), z1 = Math.max(...myU.map(u => u.z + u.width / 2));
+  const hfov = 2 * Math.atan(Math.tan(38 * Math.PI / 360) * innerWidth / Math.max(1, innerHeight)), fit = (z1 - z0 + 6) / 2 / Math.tan(hfov / 2) + 30;
+  V.camT = V.axial ? { tx: V.rb.siege ? myX * 0.3 + (myX <= 0 ? RT.WALL.x0 : RT.WALL.x1) * 0.7 : (myX * 0.55 + foeX * 0.45), tz: (z0 + z1) / 2, yaw, pitch: 0.5, dist: clampN(fit, V.rb.siege ? 88 : 92, 160) }
+    : tall ? { tx: V.rb.siege ? cx : myX * 0.6, tz: 0, yaw, pitch: V.rb.siege ? 0.42 : 0.3, dist: V.rb.water ? 125 : 96 } : { tx: cx, tz: 0, yaw, pitch: V.rb.siege ? 0.29 : 0.27, dist: V.rb.siege ? 76 : 66 };
   input(cv);
   V.ro = new ResizeObserver(onResize); V.ro.observe($('rt-wrap'));
 }
@@ -1151,7 +1154,7 @@ function tap(cx, cy, right) {
   if (V.ended) return;
   const p = groundAt(cx, cy);
   if (!p) return;
-  const hit = unitAtPoint(p), me = V.sel && RT.unitById(V.rb, V.sel);
+  const hit = pickUnit(cx, cy) || unitAtPoint(p), me = V.sel && RT.unitById(V.rb, V.sel);
   if (V.mode && me) {
     const mode = V.mode; V.mode = null;
     if (mode === 'confuse') { if (hit && hit.side !== V.mySide) castTac(me, 'confuse', { id: hit.id, x: hit.x, z: hit.z }); else hint('混亂要點選敵隊'); }
@@ -1166,6 +1169,27 @@ function tap(cx, cy, right) {
   }
   if (hit && hit.side !== V.mySide) hint(`${hit.name}隊・${TYPE_NAME[hit.type]} ${Math.round(hit.troops)}・士氣 ${Math.round(hit.morale)}`);
   select(null);
+}
+// 用畫面座標挑部隊：點到名牌、或點在部隊附近（手指粗，手機放寬）都算點到。
+// 只用地面交點會漏掉：點在騎兵身上時，射線落到部隊後方的地面
+function pickUnit(cx, cy) {
+  const r = V.three.renderer.domElement.getBoundingClientRect(), cam = V.three.cam;
+  for (const ru of V.rb.units) {
+    const el = V.plq[ru.id]; if (!el || el.style.display === 'none' || ru.state === 'dead' || ru.state === 'gone') continue;
+    const b = el.getBoundingClientRect(); if (cx >= b.left - 4 && cx <= b.right + 4 && cy >= b.top - 4 && cy <= b.bottom + 4) return ru;
+  }
+  let best = null, bd = 1e9;
+  const pxPerM = r.height / (2 * Math.tan(cam.fov * Math.PI / 360));
+  for (const ru of V.rb.units) {
+    if (ru.state === 'dead' || ru.state === 'gone') continue;
+    PV.set(ru.x, surf(ru.x, ru.z) + 1.2, ru.z).applyMatrix4(cam.matrixWorldInverse);
+    const depth = -PV.z; if (depth <= 0) continue;
+    PV.applyMatrix4(cam.projectionMatrix);
+    const sx = r.left + (PV.x * 0.5 + 0.5) * r.width, sy = r.top + (-PV.y * 0.5 + 0.5) * r.height, d = Math.hypot(sx - cx, sy - cy);
+    const reach = Math.max(COARSE ? 34 : 22, Math.max(ru.width, ru.depth) / 2 * pxPerM / depth * 0.85);
+    if (d < reach && d < bd) { bd = d; best = ru; }
+  }
+  return best;
 }
 function flashMarker(x, z, col) { V.marker.material.color.set(col); V.marker.position.set(x, V.H.at(x, z) + 0.3, z); V.marker.visible = true; V.marker.userData.t = 0; }
 function castTac(me, kind, at) {
@@ -1413,9 +1437,9 @@ function events() {
 }
 
 // ---------- 主迴圈 ----------
-// 直式手機的鏡頭自己跟著戰況走：對準我軍與最近的敵軍中間（玩家拖過鏡頭就停 8 秒）
+// 直式手機（畫面窄、一次看不到全場）的鏡頭自己跟著戰況走：對準我軍與最近的敵軍中間（玩家拖過鏡頭就停 8 秒）
 function follow(dt, now) {
-  if (!V.axial || V.paused || V.focus || (V.panAt && now - V.panAt < 8000)) return;
+  if (!(V.vh > V.vw) || V.paused || V.focus || (V.panAt && now - V.panAt < 8000)) return;
   const mine = V.rb.units.filter(u => u.side === V.mySide && RT.fighting(u));
   if (!mine.length) return;
   const mx = mine.reduce((a, u) => a + u.x, 0) / mine.length, mz = mine.reduce((a, u) => a + u.z, 0) / mine.length;

@@ -302,7 +302,7 @@ export function useTactic(rb, id, kind, at = null) {
   ru.u.fi = (ru.u.fi || 0) + 1;
   if (kind === 'fire') {
     const forest = tileXZ(rb.b, at.x, at.z).t === 'forest';
-    rb.fires.push({ x: at.x, z: at.z, r: forest ? 10 : 8, t: forest ? 18 : 12, dps: (40 + ru.u.int * 1.1) * (rb.water ? 1.3 : 1), side: ru.side, by: ru.id });
+    rb.fires.push({ x: at.x, z: at.z, r: forest ? 10 : 8, t: forest ? 18 : 12, dps: (30 + ru.u.int * 0.75) * (rb.water ? 1.3 : 1), side: ru.side, by: ru.id });
     rb.ev.push({ k: 'tac', id: ru.id, tac: 'fire', ok: true, x: at.x, z: at.z });
     note(rb, `${ru.name}放火，烈焰沖天！`, 'sig');
   } else {
@@ -580,7 +580,7 @@ export function step(rb, dt = STEP) {
       if (d > f.r + Math.max(e.width, e.depth) / 2) continue;
       // 夯土城牆與磚瓦燒不起來：牆上、城內的守軍只受一點火傷
       const shield = rb.siege ? (e.zone === 'wall' ? 0.4 : e.zone === 'in' ? 0.7 : 1) : 1;
-      hurt(rb, e, f.dps * dt * (e.side === f.side ? 0.15 : 1) * shield, e.side === f.side ? null : unitById(rb, f.by), 1.6);
+      hurt(rb, e, f.dps * dt * (e.side === f.side ? 0.15 : 1) * shield, e.side === f.side ? null : unitById(rb, f.by), 1.1);
     }
   }
   // 士氣回復與收攏潰兵
@@ -662,6 +662,9 @@ function checkEnd(rb) {
   if (!d) return end(rb, 'A');
   if (rb.t >= rb.limit) {
     if (rb.siege) { note(rb, `${rb.b.cityName}守軍堅守到日落，攻方退兵。`); return end(rb, 'D'); }
+    // 日落時兵力懸殊：弱的一方趁夜退走，算強的一方勝；差不多才是平手
+    const sum = side => live(rb, side).reduce((x, u) => x + u.troops * (0.5 + u.morale / 200), 0), sa = sum('A'), sd = sum('D');
+    if (sa >= sd * 1.6 || sd >= sa * 1.6) { const w = sa > sd ? 'A' : 'D'; note(rb, `天色已晚，${w === 'A' ? '守方' : '攻方'}見大勢已去，連夜退走。`, 'good'); for (const u of live(rb, w === 'A' ? 'D' : 'A')) rout(rb, u); return end(rb, w); }
     rb.draw = true; note(rb, '天色已晚，兩軍各自收兵。'); end(rb, 'D');
   }
 }
