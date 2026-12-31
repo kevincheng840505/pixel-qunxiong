@@ -20,7 +20,7 @@ if CAV:
     hr.animation_data.action = None
     for p_ in hr.pose.bones: p_.matrix_basis = Matrix.Identity(4)
     bpy.context.view_layer.update()
-HORSE = {'horse_body': 1500, 'horse_hair': 520, 'saddle': 220, 'zhangni': 160} if CAV else {}
+HORSE = {'horse_body': 2600, 'horse_hair': 700, 'saddle': 220, 'zhangni': 160} if CAV else {}
 dg = bpy.context.evaluated_depsgraph_get()
 
 def from_eval(o, name, mods_off=()):
@@ -142,6 +142,8 @@ if os.environ.get('DBG'): sys.exit(0)
 # ---------- 烘焙 ----------
 sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = 24
 bk = sc.render.bake; bk.use_selected_to_active = True; bk.cage_extrusion = 0.025; bk.max_ray_distance = 0.06; bk.margin = 6
+# 馬減面後和高模差得較多，射線太短會打不到而烘成黑斑
+if CAV: bk.cage_extrusion = 0.045; bk.max_ray_distance = 0.12
 TN = {}
 for L_, nm in ((LOW, ''), (LOW1, '1')):
     bm = bpy.data.materials.new('bake' + nm); bm.use_nodes = True; L_.data.materials.append(bm)

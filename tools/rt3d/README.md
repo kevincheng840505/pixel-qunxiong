@@ -30,7 +30,7 @@ $B -b human.blend --python cav.py --python export.py -- ~/w3d/out-cav && python3
 
 主將（白馬）與衝車：
 ```
-GEN=1 $B -b human.blend --python cav.py --python export.py -- ~/w3d/out-gen && python3 topack.py ~/w3d/out-gen <repo>/img/rt3d gen
+GEN=1 $B -b human.blend --python cav.py --python export.py -- ~/w3d/out-gen && python fillmiss.py ~/w3d/out-gen && python3 topack.py ~/w3d/out-gen <repo>/img/rt3d gen
 $B -b --python ram.py -- ~/w3d/out-ram && python3 topack.py ~/w3d/out-ram <repo>/img/rt3d ram nometal   # 木造物不要猜鐵
 ```
 `ram.py` 自成一檔：木架、實心木輪、生皮車棚、鐵頭撞木；骨架 root／四輪／撞木，自身烘焙（不用高低模）。
