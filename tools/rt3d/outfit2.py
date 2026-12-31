@@ -5,6 +5,7 @@ from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 random.seed(7)
 TEX = os.path.expanduser('~/w3d/tex/')
+UNIT = os.environ.get('UNIT', 'ji')   # ji 戟兵 / dao 刀盾兵
 b = bpy.data.objects['Human']; rig = bpy.data.objects['Human.rig']; sc = bpy.context.scene
 BONES = {x.name for x in rig.data.bones}
 # MakeHuman 的身形是 shape key，先烘進網格，之後量到的座標才是真的身形
@@ -321,14 +322,23 @@ def aim(name, d, roll_up=None):
     q = y.rotation_difference(d.normalized())
     nm = (q.to_matrix().to_4x4() @ m.to_3x3().to_4x4()); nm.translation = m.translation
     p.matrix = nm; bpy.context.view_layer.update()
-aim('upperarm_l', Vector((0.18, 0.02, -1)))
-aim('lowerarm_l', Vector((0.08, -0.25, -1)))
-aim('upperarm_r', Vector((-0.2, -0.05, -1)))
-aim('lowerarm_r', Vector((-0.02, -1.0, 0.25)))
-aim('hand_r', Vector((-0.0, -1.0, 0.15)))
+if UNIT == 'dao':
+    # 左臂平舉持盾、右手持刀斜指前上
+    aim('upperarm_l', Vector((0.3, -0.25, -1)))
+    aim('lowerarm_l', Vector((-0.1, -1.0, 0.08)))
+    aim('hand_l', Vector((-0.05, -1.0, 0.0)))
+    aim('upperarm_r', Vector((-0.22, -0.1, -1)))
+    aim('lowerarm_r', Vector((-0.05, -0.85, -0.45)))
+    aim('hand_r', Vector((0.0, -1.0, -0.2)))
+else:
+    aim('upperarm_l', Vector((0.18, 0.02, -1)))
+    aim('lowerarm_l', Vector((0.08, -0.25, -1)))
+    aim('upperarm_r', Vector((-0.2, -0.05, -1)))
+    aim('lowerarm_r', Vector((-0.02, -1.0, 0.25)))
+    aim('hand_r', Vector((-0.0, -1.0, 0.15)))
 for f in ['index', 'middle', 'ring', 'pinky']:
     for i, a in [(1, 1.2), (2, 1.3), (3, 0.9)]:
-        for s, amt in [('r', 1.0), ('l', 0.35)]:
+        for s, amt in [('r', 1.0), ('l', 1.0 if UNIT == 'dao' else 0.35)]:
             p = pb[f'{f}_0{i}_{s}']; p.rotation_mode = 'XYZ'; p.rotation_euler = (a * amt, 0, 0)
 for i, a in [(1, 0.3), (2, 0.6), (3, 0.5)]:
     p = pb[f'thumb_0{i}_r']; p.rotation_mode = 'XYZ'; p.rotation_euler = (a, 0, 0)
@@ -370,15 +380,77 @@ def ji():
     o = bpy.context.object; o.name = 'ji'
     for p in o.data.polygons: p.use_smooth = False
     return o
-w = ji()
-# 杆穿過右手掌心，直立、略向前傾
-hb = pb['hand_r']; mid = pb['middle_01_r']
-palm = rig.matrix_world @ (hb.head.lerp(mid.head, 0.75))
-palm += (rig.matrix_world.to_3x3() @ (hb.matrix.to_3x3() @ Vector((0, 0, 1)))).normalized() * 0.0
-w.rotation_euler = (math.radians(-4), math.radians(3), math.radians(90))
-w.location = palm + Vector((0, 0, 0.25))
-bpy.context.view_layer.update()
-mw = w.matrix_world.copy(); w.parent = rig; w.parent_type = 'BONE'; w.parent_bone = 'hand_r'; w.matrix_world = mw
+# ---------- 環首刀與盾（刀盾兵） ----------
+M_SHIELD = pbr('shield', 'dark_wood', 2, (0.2, 0.022, 0.016), 0.85, 0.55, 0, 0.7)
+M_LACQ = pbr('lacq', 'dark_wood', 3, (0.012, 0.01, 0.01), 0.95, 0.4, 0, 0.5)
+def dao():
+    parts = []
+    def add(o, m): put(o, m); parts.append(o); return o
+    # 刀身：單面刃、直身，約 0.8 m，原點在握把中間，刀尖朝 +Z
+    bm = bmesh.new(); L0, L1 = 0.1, 0.9
+    sec = lambda z, w, t: [bm.verts.new((0, -t, z)), bm.verts.new((w, 0, z)), bm.verts.new((0, t, z)), bm.verts.new((-0.006, 0, z))]
+    rs = [sec(L0, 0.032, 0.0045), sec(L1 - 0.08, 0.03, 0.004), sec(L1, 0.0, 0.002)]
+    for a, c in zip(rs, rs[1:]):
+        for i in range(4): bm.faces.new((a[i], a[(i + 1) % 4], c[(i + 1) % 4], c[i]))
+    bm.faces.new(rs[0][::-1])
+    me = bpy.data.meshes.new('daob'); bm.to_mesh(me); bm.free()
+    o = bpy.data.objects.new('daob', me); sc.collection.objects.link(o); add(o, M_BLADE)
+    # 握把纏繩、環首
+    bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=0.016, depth=0.2, location=(0.012, 0, -0.0)); add(bpy.context.object, M_LACE)
+    bpy.ops.mesh.primitive_torus_add(major_radius=0.03, minor_radius=0.006, major_segments=16, minor_segments=6, location=(0.012, 0, -0.13), rotation=(math.pi / 2, 0, 0)); add(bpy.context.object, M_HELM)
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0.012, 0, 0.105)); g = bpy.context.object; g.scale = (0.06, 0.03, 0.012); add(g, M_HELM)
+    bpy.ops.object.select_all(action='DESELECT')
+    for p in parts: p.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0]; bpy.ops.object.join()
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+    o = bpy.context.object; o.name = 'ji'
+    return o
+def shield():
+    # 漢盾：上窄下寬略呈弧面的木盾，外髹紅漆、黑漆鑲邊；原點在背後握把，盾面朝 -Y
+    bm = bmesh.new(); nx, nz = 8, 12; W0, W1, H = 0.42, 0.5, 0.8
+    grid = []
+    for j in range(nz + 1):
+        z = -H / 2 + H * j / nz; w = W1 + (W0 - W1) * j / nz
+        row = []
+        for i in range(nx + 1):
+            u = i / nx - 0.5; x = u * w; y = -0.035 - 0.06 * (1 - (2 * u) ** 2) * 0.5
+            row.append(bm.verts.new((x, y, z)))
+        grid.append(row)
+    for j in range(nz):
+        for i in range(nx):
+            f = bm.faces.new((grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i]))
+            f.material_index = 1 if (i in (0, nx - 1) or j in (0, nz - 1)) else 0
+    me = bpy.data.meshes.new('shield'); bm.to_mesh(me); bm.free()
+    o = bpy.data.objects.new('shield', me); sc.collection.objects.link(o)
+    me.materials.append(M_SHIELD); me.materials.append(M_LACQ)
+    so = o.modifiers.new('s', 'SOLIDIFY'); so.thickness = 0.018; so.offset = 1
+    for p in me.polygons: p.use_smooth = True
+    bpy.context.view_layer.objects.active = o; bpy.ops.object.select_all(action='DESELECT'); o.select_set(True)
+    bpy.ops.object.modifier_apply(modifier='s')
+    return o
+def palm_of(side):
+    hb = pb['hand_' + side]; mid = pb['middle_01_' + side]
+    return rig.matrix_world @ (hb.head.lerp(mid.head, 0.75))
+def to_bone(o, bone):
+    bpy.context.view_layer.update()
+    mw = o.matrix_world.copy(); o.parent = rig; o.parent_type = 'BONE'; o.parent_bone = bone; o.matrix_world = mw
+if UNIT == 'dao':
+    w = dao()
+    d = Vector((-0.04, -0.6, 0.8)).normalized()
+    w.rotation_mode = 'QUATERNION'; w.rotation_quaternion = Vector((0, 0, 1)).rotation_difference(d) @ Quaternion(Vector((0, 0, 1)), math.radians(-90))
+    w.location = palm_of('r'); to_bone(w, 'hand_r')
+    sh = shield(); sh.rotation_euler = (0, 0, math.radians(-12))
+    sh.location = palm_of('l') + Vector((0.0, 0.0, 0.0)); to_bone(sh, 'hand_l')
+else:
+    w = ji()
+    # 杆穿過右手掌心，直立、略向前傾
+    hb = pb['hand_r']; mid = pb['middle_01_r']
+    palm = rig.matrix_world @ (hb.head.lerp(mid.head, 0.75))
+    palm += (rig.matrix_world.to_3x3() @ (hb.matrix.to_3x3() @ Vector((0, 0, 1)))).normalized() * 0.0
+    w.rotation_euler = (math.radians(-4), math.radians(3), math.radians(90))
+    w.location = palm + Vector((0, 0, 0.25))
+    bpy.context.view_layer.update()
+    mw = w.matrix_world.copy(); w.parent = rig; w.parent_type = 'BONE'; w.parent_bone = 'hand_r'; w.matrix_world = mw
 grp = b.data.materials[0].node_tree.nodes['Human.body']
 grp.inputs['colorMixIn'].default_value = (0.55, 0.33, 0.2, 1); grp.inputs['colorMixInStrength'].default_value = 0.3; grp.inputs['Roughness'].default_value = 0.5
 print('READY')

@@ -1,0 +1,52 @@
+{
+ "nv": 3263,
+ "nvert": 7393,
+ "nidx": 14391,
+ "idx32": false,
+ "w": 1024,
+ "rpf": 4,
+ "frames": 76,
+ "clips": {
+  "idle": {
+   "row": 0,
+   "n": 12,
+   "fps": 15.0,
+   "loop": true
+  },
+  "walk": {
+   "row": 12,
+   "n": 23,
+   "fps": 30.0,
+   "loop": true
+  },
+  "run": {
+   "row": 35,
+   "n": 15,
+   "fps": 30.0,
+   "loop": true
+  },
+  "attack": {
+   "row": 50,
+   "n": 13,
+   "fps": 15.0,
+   "loop": false
+  },
+  "death": {
+   "row": 63,
+   "n": 13,
+   "fps": 15.0,
+   "loop": false
+  }
+ },
+ "min": [
+  -1.497,
+  -0.435,
+  -1.84
+ ],
+ "max": [
+  1.082,
+  2.435,
+  1.338
+ ],
+ "tris": 4797
+}

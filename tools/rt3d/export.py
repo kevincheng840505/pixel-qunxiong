@@ -42,7 +42,7 @@ ARM = {'cuirass': ['cuirass', 'cuirass_lace'], 'pauldron_l': ['pauldron_l'], 'pa
 CLOTH = {'robe_top': 300, 'robe_skirt': 240, 'pants': 160, 'legwrap': 200, 'shoes': 160, 'collar': 48, 'belt': 64}
 ARMT = {'cuirass': 560, 'pauldron_l': 150, 'pauldron_r': 150, 'helmet': 340}
 HIGH_NAMES = ['Human', 'Human.eyebrow001', 'Human.high-poly', 'belt', 'collar', 'crown', 'cuirass', 'cuirass_lace', 'cuirass_lining', 'helmet_lam',
-              'legwrap', 'pants', 'pauldron_l', 'pauldron_r', 'robe_skirt', 'robe_top', 'shoes', 'Sphere', 'ji']
+              'legwrap', 'pants', 'pauldron_l', 'pauldron_r', 'robe_skirt', 'robe_top', 'shoes', 'Sphere', 'ji'] + (['shield'] if 'shield' in bpy.data.objects else [])
 body = bpy.data.objects['Human']
 
 # ---------- 高模（烘焙來源）：套用所有修改器，靜止姿勢 ----------
@@ -84,6 +84,9 @@ for ob in low:
 # 戟：整支跟右手
 ji = from_eval(bpy.data.objects['ji'], 'L_ji'); ji.vertex_groups.clear()
 g = ji.vertex_groups.new(name='hand_r'); g.add(range(len(ji.data.vertices)), 1.0, 'REPLACE'); low.append(ji)
+if 'shield' in bpy.data.objects:
+    sh = from_eval(bpy.data.objects['shield'], 'L_shield'); sh.vertex_groups.clear()
+    g = sh.vertex_groups.new(name='hand_l'); g.add(range(len(sh.data.vertices)), 1.0, 'REPLACE'); low.append(sh)
 
 bpy.ops.object.select_all(action='DESELECT')
 for o in low: o.select_set(True)

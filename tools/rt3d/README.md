@@ -16,10 +16,11 @@ $B -b human.blend --python outfit2.py --python render.py -- out.png full 64 0   
 $B -b human.blend --python outfit2.py --python anim.py --python render.py --python sheet.py -- x.png full 8 0 attack 24 /tmp/a -1.3   # 動作接觸表
 $B -b human.blend --python outfit2.py --python anim.py --python export.py -- ~/w3d/out   # 低模、烘焙、頂點動畫（約 6 分鐘）
 python3 topack.py ~/w3d/out <repo>/img/rt3d ji
+UNIT=dao $B -b human.blend --python outfit2.py --python anim.py --python export.py -- ~/w3d/out-dao && python3 topack.py ~/w3d/out-dao <repo>/img/rt3d dao
 ```
 
 ## 檔案
-- `outfit2.py`：漢代戟兵——絳色袍、褲、行縢、履、札甲（甲片沿身體截面排列）、兜鍪、卜字戟。不加馬鐙或後代甲冑。
+- `outfit2.py`：`UNIT=ji` 戟兵（預設）／`UNIT=dao` 刀盾兵（環首刀、紅漆木盾）。漢代步兵——絳色袍、褲、行縢、履、札甲（甲片沿身體截面排列）、兜鍪、卜字戟。不加馬鐙或後代甲冑。
 - `anim.py`：走、跑、待機用動捕（右臂固定握戟），刺擊、倒地是手調關鍵格。
 - `export.py`：低模（近景約 4,600 面、遠景約 1,200 面）、一張 1024 烘焙貼圖（顏色／法線／AO＋粗糙＋金屬），
   動作烘成頂點動畫貼圖（每格每頂點的位置與法線，half float）。座標換成 three.js（x, z, −y），模型面向 +z。
