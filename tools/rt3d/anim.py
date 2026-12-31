@@ -5,7 +5,7 @@ sys.path.insert(0, '/root/w3d'); import retarget as R
 sc = bpy.context.scene; rig = bpy.data.objects['Human.rig']; pb = rig.pose.bones
 import os
 UNIT = os.environ.get('UNIT', 'ji')
-HOLD = ['clavicle_r', 'upperarm_r', 'lowerarm_r', 'hand_r'] + (['clavicle_l', 'upperarm_l', 'lowerarm_l', 'hand_l'] if UNIT == 'dao' else [])
+HOLD = ['clavicle_r', 'upperarm_r', 'lowerarm_r', 'hand_r'] + (['clavicle_l', 'upperarm_l', 'lowerarm_l', 'hand_l'] if UNIT in ('dao', 'nu') else [])
 # outfit2 擺好的握戟姿勢（骨架空間矩陣）
 bpy.context.view_layer.update()
 hold = {n: pb[n].matrix.copy() for n in HOLD}
@@ -84,7 +84,34 @@ def stab(f, rh, lh, d, crouch=0.12, twist=0.0, lean=0.0, stance=0.25):
     pl = pr + axis * 0.38; off = Vector((0.0, 0.0, 0.0))
     ik('l', pl + off, Vector((1, 0, -0.8)))
     key(None, f)
-if UNIT == 'dao':
+if UNIT == 'nu':
+    from mathutils.geometry import intersect_point_line
+    def shoot(f, rh, d, crouch=0.05, twist=0.0, lean=0.0, stance=0.2):
+        reset(); body(crouch, twist, lean, stance)
+        ik('r', rh, Vector((-1, 0.6, -0.6)))
+        point_ji(d)
+        # 弓要保持水平：繞弩臂轉到弩的上方朝上
+        for _ in range(2):
+            M3 = rig.matrix_world.inverted().to_3x3() @ ji.matrix_world.to_3x3()
+            fw = (M3 @ Vector((0, 0, 1))).normalized(); up = (M3 @ Vector((0, 1, 0))); up = (up - fw * up.dot(fw)).normalized()
+            want = Vector((0, 0, 1)); want = (want - fw * want.dot(fw)).normalized()
+            ang = up.angle(want); sg = 1 if up.cross(want).dot(fw) > 0 else -1
+            hp2 = pb['hand_r']; m = hp2.matrix.copy(); nm = Matrix.Rotation(sg * ang, 4, fw) @ m.to_3x3().to_4x4(); nm.translation = m.translation; hp2.matrix = nm; upd()
+        # 左手托在弩臂前段
+        fw = (rig.matrix_world.inverted().to_3x3() @ (ji.matrix_world.to_3x3() @ Vector((0, 0, 1)))).normalized()
+        o = rig.matrix_world.inverted() @ ji.matrix_world.translation
+        ik('l', o + fw * 0.26 + Vector((0.02, 0, -0.05)), Vector((1, 0.3, -0.8)))
+        key(None, f)
+    act = bpy.data.actions.new('attack'); rig.animation_data.action = act
+    # 端弩 → 舉到肩頭瞄準 → 放箭後座 → 放下
+    R0 = hold['hand_r'].translation.copy(); D0 = Vector((0.03, -1.0, 0.1)); RA = Vector((-0.16, -0.24, 1.36)); DA = Vector((0.0, -1.0, 0.03))
+    shoot(1, R0, D0)
+    shoot(6, RA, DA, 0.06, 0.12)
+    shoot(10, RA, DA, 0.06, 0.12)
+    shoot(12, RA + Vector((0, 0.06, 0.02)), Vector((0.0, -1.0, 0.16)), 0.06, 0.12, -0.05)
+    shoot(17, RA + Vector((0, 0.02, -0.02)), DA, 0.06, 0.1)
+    shoot(25, R0, D0)
+elif UNIT == 'dao':
     LH = pb['hand_l'].matrix.copy() if False else hold['hand_l']
     def slash(f, rh, d, crouch=0.1, twist=0.0, lean=0.0, stance=0.25):
         reset(); body(crouch, twist, lean, stance)

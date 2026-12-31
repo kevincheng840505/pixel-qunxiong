@@ -5,7 +5,7 @@ from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 random.seed(7)
 TEX = os.path.expanduser('~/w3d/tex/')
-UNIT = os.environ.get('UNIT', 'ji')   # ji 戟兵 / dao 刀盾兵
+UNIT = os.environ.get('UNIT', 'ji')   # ji 戟兵 / dao 刀盾兵 / nu 弩兵
 b = bpy.data.objects['Human']; rig = bpy.data.objects['Human.rig']; sc = bpy.context.scene
 BONES = {x.name for x in rig.data.bones}
 # MakeHuman 的身形是 shape key，先烘進網格，之後量到的座標才是真的身形
@@ -322,7 +322,15 @@ def aim(name, d, roll_up=None):
     q = y.rotation_difference(d.normalized())
     nm = (q.to_matrix().to_4x4() @ m.to_3x3().to_4x4()); nm.translation = m.translation
     p.matrix = nm; bpy.context.view_layer.update()
-if UNIT == 'dao':
+if UNIT == 'nu':
+    # 雙手端弩於腰前，弩口朝前
+    aim('upperarm_r', Vector((-0.12, 0.12, -1)))
+    aim('lowerarm_r', Vector((0.1, -1.0, 0.12)))
+    aim('hand_r', Vector((0.05, -1.0, 0.0)))
+    aim('upperarm_l', Vector((0.12, -0.25, -1)))
+    aim('lowerarm_l', Vector((-0.45, -1.0, 0.25)))
+    aim('hand_l', Vector((-0.2, -1.0, 0.0)))
+elif UNIT == 'dao':
     # 左臂平舉持盾、右手持刀斜指前上
     aim('upperarm_l', Vector((0.3, -0.25, -1)))
     aim('lowerarm_l', Vector((-0.1, -1.0, 0.08)))
@@ -338,7 +346,7 @@ else:
     aim('hand_r', Vector((-0.0, -1.0, 0.15)))
 for f in ['index', 'middle', 'ring', 'pinky']:
     for i, a in [(1, 1.2), (2, 1.3), (3, 0.9)]:
-        for s, amt in [('r', 1.0), ('l', 1.0 if UNIT == 'dao' else 0.35)]:
+        for s, amt in [('r', 1.0), ('l', 1.0 if UNIT in ('dao', 'nu') else 0.35)]:
             p = pb[f'{f}_0{i}_{s}']; p.rotation_mode = 'XYZ'; p.rotation_euler = (a * amt, 0, 0)
 for i, a in [(1, 0.3), (2, 0.6), (3, 0.5)]:
     p = pb[f'thumb_0{i}_r']; p.rotation_mode = 'XYZ'; p.rotation_euler = (a, 0, 0)
@@ -434,7 +442,48 @@ def palm_of(side):
 def to_bone(o, bone):
     bpy.context.view_layer.update()
     mw = o.matrix_world.copy(); o.parent = rig; o.parent_type = 'BONE'; o.parent_bone = bone; o.matrix_world = mw
-if UNIT == 'dao':
+M_BRONZE = pbr('bronze', 'rusty_metal_02', 6, (0.42, 0.28, 0.12), 0.75, 0.6, 1.0, 0.5)
+def tube(bm, pts, r0, r1, seg=8):
+    rings = []
+    for k, p in enumerate(pts):
+        t = k / (len(pts) - 1); r = r0 + (r1 - r0) * abs(2 * t - 1)
+        d = (pts[min(k + 1, len(pts) - 1)] - pts[max(k - 1, 0)]).normalized()
+        a = d.orthogonal().normalized(); b2 = d.cross(a)
+        rings.append([bm.verts.new(p + (a * math.cos(j / seg * math.tau) + b2 * math.sin(j / seg * math.tau)) * r) for j in range(seg)])
+    for A, C in zip(rings, rings[1:]):
+        for j in range(seg): bm.faces.new((A[j], A[(j + 1) % seg], C[(j + 1) % seg], C[j]))
+def nu():
+    # 漢弩：木臂、銅弩機（懸刀在下）、髹漆弓、弦扣在牙上、臂上一支箭；原點在弩機（手握處），弩口朝 +Z、上方 +Y
+    parts = []
+    def add(o, m): put(o, m); parts.append(o); return o
+    def box(c, d, m):
+        bpy.ops.mesh.primitive_cube_add(size=1, location=c); o = bpy.context.object; o.scale = d; return add(o, m)
+    box((0, 0.0, 0.14), (0.04, 0.045, 0.74), M_POLE)
+    box((0, 0.03, 0.0), (0.034, 0.03, 0.13), M_BRONZE)
+    box((0, -0.06, 0.02), (0.012, 0.09, 0.022), M_BRONZE)
+    bm = bmesh.new()
+    pts = [Vector((x, 0.0, 0.5 - 0.13 * (x / 0.55) ** 2)) for x in [i / 10 * 1.1 - 0.55 for i in range(11)]]
+    tube(bm, pts, 0.019, 0.009)
+    me = bpy.data.meshes.new('prod'); bm.to_mesh(me); bm.free(); o = bpy.data.objects.new('prod', me); sc.collection.objects.link(o); add(o, M_LACQ)
+    bm = bmesh.new()
+    for sx in (-1, 1): tube(bm, [Vector((sx * 0.545, 0.0, 0.37)), Vector((sx * 0.02, 0.035, 0.03))], 0.002, 0.002, 4)
+    me = bpy.data.meshes.new('str'); bm.to_mesh(me); bm.free(); o = bpy.data.objects.new('str', me); sc.collection.objects.link(o); add(o, M_WRAP)
+    bm = bmesh.new(); tube(bm, [Vector((0, 0.03, 0.02)), Vector((0, 0.03, 0.56))], 0.004, 0.004, 5)
+    me = bpy.data.meshes.new('bolt'); bm.to_mesh(me); bm.free(); o = bpy.data.objects.new('bolt', me); sc.collection.objects.link(o); add(o, M_POLE)
+    bpy.ops.mesh.primitive_cone_add(vertices=6, radius1=0.008, depth=0.04, location=(0, 0.03, 0.58)); add(bpy.context.object, M_BRONZE)
+    bpy.ops.object.select_all(action='DESELECT')
+    for p in parts: p.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0]; bpy.ops.object.join()
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+    o = bpy.context.object; o.name = 'ji'
+    for p in o.data.polygons: p.use_smooth = False
+    return o
+if UNIT == 'nu':
+    w = nu()
+    d = Vector((0.03, -1.0, 0.1)).normalized()
+    w.rotation_mode = 'QUATERNION'; w.rotation_quaternion = d.to_track_quat('Z', 'Y')
+    w.location = palm_of('r') + Vector((0, 0, 0.02)); to_bone(w, 'hand_r')
+elif UNIT == 'dao':
     w = dao()
     d = Vector((-0.04, -0.6, 0.8)).normalized()
     w.rotation_mode = 'QUATERNION'; w.rotation_quaternion = Vector((0, 0, 1)).rotation_difference(d) @ Quaternion(Vector((0, 0, 1)), math.radians(-90))
