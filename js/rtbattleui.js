@@ -52,7 +52,7 @@ const U3D_KINDS = { ji: 'ji', dao: 'dao', nu: 'nu' };
 let U3D = null;
 async function load3D() {
   if (typeof localStorage !== 'undefined' && localStorage.getItem('pxqx.rt3d') === 'off') return null;
-  if (!U3D) U3D = Promise.all(Object.entries(U3D_KINDS).map(([k, n]) => loadUnit(n).then(u => [k, u]).catch(e => { console.warn('3D 士兵載入失敗，改用立繪', n, e); return null; })))
+  if (!U3D) U3D = Promise.all(Object.entries(U3D_KINDS).map(([k, n]) => loadUnit(n, COARSE).then(u => [k, u]).catch(e => { console.warn('3D 士兵載入失敗，改用立繪', n, e); return null; })))
     .then(l => { const o = Object.fromEntries(l.filter(Boolean)); if (!Object.keys(o).length) U3D = null; return Object.keys(o).length ? o : null; });
   return U3D;
 }
@@ -822,7 +822,7 @@ const CR = new THREE.Vector3();
 function writeSprites(t) {
   const { geo, sgeo, uv } = V.spr, A = geo.attributes, S2 = sgeo.attributes;
   const cam = V.three.cam; cam.updateMatrixWorld(); CR.setFromMatrixColumn(cam.matrixWorld, 0);
-  const CP = cam.position, FAR2 = (COARSE ? 24 : 34) ** 2;
+  const CP = cam.position, FAR2 = V.lodFar ?? (COARSE ? 24 : 34) ** 2;
   for (const c of V.crowds) { c.c0.begin(); if (c.c1) c.c1.begin(); }
   V.sprites.forEach((s, i) => {
     if (s.is3d) {

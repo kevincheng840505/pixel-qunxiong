@@ -8,33 +8,36 @@ const loadTex = (url, srgb) => new Promise((ok, ng) => new THREE.TextureLoader()
 }, undefined, ng));
 const bin = url => fetch(url).then(r => { if (!r.ok) throw new Error(url); return r.arrayBuffer(); });
 
-// 一組幾何與頂點動畫：img/rt3d/<base>-{meta.json,mesh.bin,vat-pos.bin,vat-nrm.bin}
+// 一組幾何與頂點動畫：img/rt3d/<base>-{meta.json,mesh.bin,vat.bin}
+// vat.bin：每格一列、每頂點一格 RGBA16UI；RGB＝位置（量化到包圍盒 lo–hi），A＝法線八面體編碼（各 8 位元）
 async function loadGeo(B) {
   const meta = await fetch(B + 'meta.json').then(r => { if (!r.ok) throw new Error(B); return r.json(); });
-  const [mesh, pos, nrm] = await Promise.all([bin(B + 'mesh.bin'), bin(B + 'vat-pos.bin'), bin(B + 'vat-nrm.bin')]);
+  const [mesh, vat] = await Promise.all([bin(B + 'mesh.bin'), bin(B + 'vat.bin')]);
   const nv = meta.nvert, uv = new Float32Array(mesh, 0, nv * 2), vid = new Float32Array(mesh, nv * 8, nv);
   const idx = meta.idx32 ? new Uint32Array(mesh, nv * 12, meta.nidx) : new Uint16Array(mesh, nv * 12, meta.nidx);
-  const H = meta.frames * meta.rpf;
-  const tp = new THREE.DataTexture(new Uint16Array(pos), meta.w, H, THREE.RGBAFormat, THREE.HalfFloatType);
-  const tn = new THREE.DataTexture(new Uint8Array(nrm), meta.w, H, THREE.RGBAFormat, THREE.UnsignedByteType);
-  for (const t of [tp, tn]) { t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; }
-  return { meta, uv, vid, idx, tp, tn };
+  const tv = new THREE.DataTexture(new Uint16Array(vat), meta.w, meta.frames, THREE.RGBAIntegerFormat, THREE.UnsignedShortType);
+  tv.internalFormat = 'RGBA16UI'; tv.magFilter = tv.minFilter = THREE.NearestFilter; tv.generateMipmaps = false; tv.needsUpdate = true;
+  return { meta, uv, vid, idx, tv };
 }
-// 載入一個兵種：近景模型、遠景減面模型（ji1-*，可缺）、共用一套貼圖
-export async function loadUnit(name) {
-  const B = `img/rt3d/${name}-`;
-  const [g0, g1, map, normalMap, orm] = await Promise.all([
-    loadGeo(B), loadGeo(`img/rt3d/${name}1-`).catch(() => null),
-    loadTex(B + 'albedo.webp', true), loadTex(B + 'normal.webp'), loadTex(B + 'orm.webp')]);
-  const tex = { map, normalMap, orm };
-  return { ...g0, ...tex, lod1: g1 && { ...g1, ...tex } };
+// 載入一個兵種：近景模型（<name>-*）、遠景減面模型（<name>1-*，各有自己的貼圖）。
+// farOnly（手機）：只載減面模型，近景也用它，省下載量與顯卡
+export async function loadUnit(name, farOnly = false) {
+  const tex = B => Promise.all([loadTex(B + 'albedo.webp', true), loadTex(B + 'normal.webp'), loadTex(B + 'orm.webp')]).then(([map, normalMap, orm]) => ({ map, normalMap, orm }));
+  const near = B => Promise.all([loadGeo(B), tex(B)]).then(([g, t]) => ({ ...g, ...t }));
+  const [u0, u1] = await Promise.all([farOnly ? null : near(`img/rt3d/${name}-`), near(`img/rt3d/${name}1-`).catch(e => { if (farOnly) throw e; return null; })]);
+  if (!u0) return { ...u1, lod1: null };
+  return { ...u0, lod1: u1 };
 }
 
 const VS_HEAD = `
+precision highp usampler2D;
 attribute float vid; attribute vec4 iXf; attribute vec4 iAnim; attribute float iDark;
-uniform sampler2D uVatP; uniform sampler2D uVatN; uniform int uW; uniform int uRPF;
+uniform usampler2D uVat; uniform vec3 uLo; uniform vec3 uSpan;
 varying float vDark;
-vec3 vatGet(sampler2D t, float fr){ int v = int(vid + 0.5); int f = int(fr + 0.5); return texelFetch(t, ivec2(v - (v / uW) * uW, f * uRPF + v / uW), 0).xyz; }
+uvec4 vatAt(float fr){ return texelFetch(uVat, ivec2(int(vid + 0.5), int(fr + 0.5)), 0); }
+vec3 vatPos(uvec4 t){ return uLo + vec3(t.xyz) / 65535.0 * uSpan; }
+vec3 vatNrm(uvec4 t){ vec2 e = vec2(float(t.w >> 8u), float(t.w & 255u)) / 255.0 * 2.0 - 1.0; vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+  if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0); return normalize(n); }
 vec3 rotY(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c); }
 `;
 
@@ -55,12 +58,14 @@ export class Crowd {
       roughness: 1, metalness: 0.65, aoMapIntensity: 1, envMapIntensity: 1.6, color: 0xf2eee8, side: THREE.DoubleSide,
     });
     m.onBeforeCompile = sh => {
-      Object.assign(sh.uniforms, { uVatP: { value: U.tp }, uVatN: { value: U.tn }, uW: { value: U.meta.w }, uRPF: { value: U.meta.rpf } });
+      const lo = U.meta.lo, hi = U.meta.hi;
+      Object.assign(sh.uniforms, { uVat: { value: U.tv }, uLo: { value: new THREE.Vector3(...lo) }, uSpan: { value: new THREE.Vector3(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) } });
       sh.vertexShader = VS_HEAD + sh.vertexShader
         .replace('#include <beginnormal_vertex>', `
           float vYaw = 1.5707963 - iXf.w;
-          vec3 objectNormal = rotY(normalize(mix(vatGet(uVatN, iAnim.x), vatGet(uVatN, iAnim.y), iAnim.z) * 2.0 - 1.0), vYaw);
-          vec3 vatP = rotY(mix(vatGet(uVatP, iAnim.x), vatGet(uVatP, iAnim.y), iAnim.z), vYaw) * iAnim.w + iXf.xyz;
+          uvec4 tA = vatAt(iAnim.x), tB = vatAt(iAnim.y);
+          vec3 objectNormal = rotY(normalize(mix(vatNrm(tA), vatNrm(tB), iAnim.z)), vYaw);
+          vec3 vatP = rotY(mix(vatPos(tA), vatPos(tB), iAnim.z), vYaw) * iAnim.w + iXf.xyz;
           vDark = iDark;`)
         .replace('#include <begin_vertex>', 'vec3 transformed = vatP;');
       sh.fragmentShader = 'varying float vDark;\n' + sh.fragmentShader

@@ -34,9 +34,9 @@ def apply_mod(ob, typ, **kw):
     bpy.ops.object.modifier_apply(modifier=m.name)
 
 def tri_count(ob): return sum(len(p.vertices) - 2 for p in ob.data.polygons)
-def decimate(ob, target):
+def decimate(ob, target, **kw):
     t = tri_count(ob)
-    if t > target: apply_mod(ob, 'DECIMATE', ratio=target / t, use_collapse_triangulate=True)
+    if t > target: apply_mod(ob, 'DECIMATE', ratio=target / t, use_collapse_triangulate=True, **kw)
 
 ARM = {'cuirass': ['cuirass', 'cuirass_lace'], 'pauldron_l': ['pauldron_l'], 'pauldron_r': ['pauldron_r'], 'helmet': ['helmet_lam', 'crown', 'Sphere']}
 CLOTH = {'robe_top': 300, 'robe_skirt': 240, 'pants': 160, 'legwrap': 200, 'shoes': 160, 'collar': 48, 'belt': 64}
@@ -49,85 +49,95 @@ body = bpy.data.objects['Human']
 high = [from_eval(bpy.data.objects[n], 'H_' + n) for n in HIGH_NAMES]
 
 # ---------- 低模 ----------
-low = []
-hb = from_eval(body, 'L_body'); decimate(hb, 950); low.append(hb)
-for n, t in CLOTH.items():
-    o = bpy.data.objects[n]; ob = from_eval(o, 'L_' + n, mods_off=('SOLIDIFY', 'SUBSURF')); decimate(ob, t); low.append(ob)
-for n, parts in ARM.items():
-    obs = [from_eval(bpy.data.objects[p], 'L_' + p) for p in parts]
-    bpy.ops.object.select_all(action='DESELECT')
-    for o in obs: o.select_set(True)
-    bpy.context.view_layer.objects.active = obs[0]
-    if len(obs) > 1: bpy.ops.object.join()
-    ob = obs[0]; ob.name = 'L_' + n
-    apply_mod(ob, 'REMESH', mode='VOXEL', voxel_size=0.009)
-    decimate(ob, ARMT[n]); low.append(ob)
-# 權重：全部從人體轉過來（鎧甲、衣服跟著最近的骨頭動）
-from mathutils.kdtree import KDTree
-BONES = {b.name for b in rig.data.bones}
-bgi = {vg.index: vg.name for vg in body.vertex_groups if vg.name in BONES}
-bw = []; kd = KDTree(len(body.data.vertices))
-for v in body.data.vertices:
-    kd.insert(body.matrix_world @ v.co, v.index)
-    bw.append({bgi[g.group]: g.weight for g in v.groups if g.group in bgi and g.weight > 0.001})
-kd.balance()
-for ob in low:
-    ob.vertex_groups.clear(); vgs = {}
-    for v in ob.data.vertices:
-        acc = {}; tot = 0
-        for co, i, d in kd.find_n(ob.matrix_world @ v.co, 6):
-            w = 1 / (d + 0.004); tot += w
-            for n, x in bw[i].items(): acc[n] = acc.get(n, 0) + x * w
-        for n, x in acc.items():
-            if n not in vgs: vgs[n] = ob.vertex_groups.new(name=n)
-            vgs[n].add([v.index], x / tot, 'REPLACE')
-# 戟：整支跟右手
-ji = from_eval(bpy.data.objects['ji'], 'L_ji'); ji.vertex_groups.clear()
-g = ji.vertex_groups.new(name='hand_r'); g.add(range(len(ji.data.vertices)), 1.0, 'REPLACE'); low.append(ji)
-if 'shield' in bpy.data.objects:
-    sh = from_eval(bpy.data.objects['shield'], 'L_shield'); sh.vertex_groups.clear()
-    g = sh.vertex_groups.new(name='hand_l'); g.add(range(len(sh.data.vertices)), 1.0, 'REPLACE'); low.append(sh)
+def build_low(k, sfx):
+    low = []
+    hb = from_eval(body, 'L_body' + sfx); decimate(hb, int(950 * k)); low.append(hb)
+    for n, t in CLOTH.items():
+        o = bpy.data.objects[n]; ob = from_eval(o, 'L_' + n + sfx, mods_off=('SOLIDIFY', 'SUBSURF')); decimate(ob, int(t * k)); low.append(ob)
+    for n, parts in ARM.items():
+        obs = [from_eval(bpy.data.objects[p], 'L_' + p + sfx) for p in parts]
+        bpy.ops.object.select_all(action='DESELECT')
+        for o in obs: o.select_set(True)
+        bpy.context.view_layer.objects.active = obs[0]
+        if len(obs) > 1: bpy.ops.object.join()
+        ob = obs[0]; ob.name = 'L_' + n + sfx
+        apply_mod(ob, 'REMESH', mode='VOXEL', voxel_size=0.009)
+        decimate(ob, int(ARMT[n] * k)); low.append(ob)
+    # 權重：全部從人體轉過來（鎧甲、衣服跟著最近的骨頭動）
+    from mathutils.kdtree import KDTree
+    BONES = {b.name for b in rig.data.bones}
+    bgi = {vg.index: vg.name for vg in body.vertex_groups if vg.name in BONES}
+    bw = []; kd = KDTree(len(body.data.vertices))
+    for v in body.data.vertices:
+        kd.insert(body.matrix_world @ v.co, v.index)
+        bw.append({bgi[g.group]: g.weight for g in v.groups if g.group in bgi and g.weight > 0.001})
+    kd.balance()
+    for ob in low:
+        ob.vertex_groups.clear(); vgs = {}
+        for v in ob.data.vertices:
+            acc = {}; tot = 0
+            for co, i, d in kd.find_n(ob.matrix_world @ v.co, 6):
+                w = 1 / (d + 0.004); tot += w
+                for n, x in bw[i].items(): acc[n] = acc.get(n, 0) + x * w
+            for n, x in acc.items():
+                if n not in vgs: vgs[n] = ob.vertex_groups.new(name=n)
+                vgs[n].add([v.index], x / tot, 'REPLACE')
+    # 戟：整支跟右手
+    ji = from_eval(bpy.data.objects['ji'], 'L_ji' + sfx); ji.vertex_groups.clear()
+    g = ji.vertex_groups.new(name='hand_r'); g.add(range(len(ji.data.vertices)), 1.0, 'REPLACE'); low.append(ji)
+    if 'shield' in bpy.data.objects:
+        sh = from_eval(bpy.data.objects['shield'], 'L_shield' + sfx); sh.vertex_groups.clear()
+        g = sh.vertex_groups.new(name='hand_l'); g.add(range(len(sh.data.vertices)), 1.0, 'REPLACE'); low.append(sh)
 
-bpy.ops.object.select_all(action='DESELECT')
-for o in low: o.select_set(True)
-bpy.context.view_layer.objects.active = low[0]; bpy.ops.object.join()
-LOW = low[0]; LOW.name = 'LOW'
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in low: o.select_set(True)
+    bpy.context.view_layer.objects.active = low[0]; bpy.ops.object.join()
+    LOW = low[0]; LOW.name = 'LOW' + sfx
+    me = LOW.data
+    for i in range(len(me.materials) - 1, -1, -1): me.materials.pop(index=i)
+    # 清掉不用的權重群組
+    used = set()
+    for v in me.vertices:
+        for ge in v.groups:
+            if ge.weight > 0.001: used.add(ge.group)
+    for vg in list(LOW.vertex_groups):
+        if vg.index not in used and vg.name != 'hand_r': LOW.vertex_groups.remove(vg)
+    # 每個頂點最多 4 根骨頭
+    bpy.context.view_layer.objects.active = LOW; LOW.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.mesh.quads_convert_to_tris()
+    bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.004, scale_to_bounds=True)
+    bpy.ops.uv.pack_islands(margin=0.004)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    bpy.ops.object.vertex_group_limit_total(limit=4); bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+    print('LOW tris', len(me.polygons), 'verts', len(me.vertices))
+    nw = sum(1 for v in me.vertices if any(g.weight > 0.01 for g in v.groups))
+    print('WCHK groups', len(LOW.vertex_groups), 'weighted verts', nw, 'body groups', len(body.vertex_groups), [vg.name for vg in body.vertex_groups][:8])
+
+    return LOW
+LOW = build_low(1.0, '')
+LOW1 = build_low(0.42, '1')
 me = LOW.data
-for i in range(len(me.materials) - 1, -1, -1): me.materials.pop(index=i)
-# 清掉不用的權重群組
-used = set()
-for v in me.vertices:
-    for ge in v.groups:
-        if ge.weight > 0.001: used.add(ge.group)
-for vg in list(LOW.vertex_groups):
-    if vg.index not in used and vg.name != 'hand_r': LOW.vertex_groups.remove(vg)
-# 每個頂點最多 4 根骨頭
-bpy.context.view_layer.objects.active = LOW; LOW.select_set(True)
-bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
-bpy.ops.mesh.quads_convert_to_tris()
-bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.004, scale_to_bounds=True)
-bpy.ops.uv.pack_islands(margin=0.004)
-bpy.ops.object.mode_set(mode='OBJECT')
-bpy.ops.object.vertex_group_limit_total(limit=4); bpy.ops.object.vertex_group_normalize_all(lock_active=False)
-print('LOW tris', len(me.polygons), 'verts', len(me.vertices))
-nw = sum(1 for v in me.vertices if any(g.weight > 0.01 for g in v.groups))
-print('WCHK groups', len(LOW.vertex_groups), 'weighted verts', nw, 'body groups', len(body.vertex_groups), [vg.name for vg in body.vertex_groups][:8])
 if os.environ.get('DBG'): sys.exit(0)
 
 # ---------- 烘焙 ----------
 sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = 24
 bk = sc.render.bake; bk.use_selected_to_active = True; bk.cage_extrusion = 0.025; bk.max_ray_distance = 0.06; bk.margin = 6
-bm = bpy.data.materials.new('bake'); bm.use_nodes = True; me.materials.append(bm)
-tn = bm.node_tree.nodes.new('ShaderNodeTexImage'); bm.node_tree.nodes.active = tn
+TN = {}
+for L_, nm in ((LOW, ''), (LOW1, '1')):
+    bm = bpy.data.materials.new('bake' + nm); bm.use_nodes = True; L_.data.materials.append(bm)
+    tn = bm.node_tree.nodes.new('ShaderNodeTexImage'); bm.node_tree.nodes.active = tn; TN[nm] = (L_, tn)
+os.makedirs(OUT + '/lod1', exist_ok=True)
 def bake(kind, name, cs='Non-Color', **kw):
-    img = bpy.data.images.new(name, TEX, TEX, alpha=False, float_buffer=False); img.colorspace_settings.name = cs
-    tn.image = img
-    bpy.ops.object.select_all(action='DESELECT')
-    for h in high: h.select_set(True)
-    LOW.select_set(True); bpy.context.view_layer.objects.active = LOW
-    bpy.ops.object.bake(type=kind, **kw)
-    img.filepath_raw = f'{OUT}/{name}.png'; img.file_format = 'PNG'; img.save()
-    return img
+    for nm, (L_, tn) in TN.items():
+        size = TEX if not nm else TEX // 2
+        img = bpy.data.images.new(name + nm, size, size, alpha=False, float_buffer=False); img.colorspace_settings.name = cs
+        tn.image = img
+        bpy.ops.object.select_all(action='DESELECT')
+        for h in high: h.select_set(True)
+        L_.select_set(True); bpy.context.view_layer.objects.active = L_
+        bpy.ops.object.bake(type=kind, **kw)
+        img.filepath_raw = f'{OUT}/{"lod1/" if nm else ""}{name}.png'; img.file_format = 'PNG'; img.save()
 bake('DIFFUSE', 'albedo', cs='sRGB', pass_filter={'COLOR'})
 bake('NORMAL', 'normal', normal_space='TANGENT')
 bake('ROUGHNESS', 'rough')
@@ -145,9 +155,6 @@ bake('EMIT', 'metal')
 
 # ---------- 頂點動畫（VAT）----------
 # 遠景用 LOD1：同一套 UV 與權重，減面到約 1/4
-bpy.ops.object.select_all(action='DESELECT'); LOW.select_set(True); bpy.context.view_layer.objects.active = LOW
-bpy.ops.object.duplicate(); LOW1 = bpy.context.active_object; LOW1.name = 'LOW1'
-decimate(LOW1, 1200)
 rig.data.pose_position = 'POSE'
 CLIPS = [('idle', 2, True), ('walk', 1, True), ('run', 1, True), ('attack', 2, False), ('death', 2, False)]
 def export_vat(OB, OUTD):
