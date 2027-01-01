@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>群雄誌 3D 示範（9:16）</title>
+<style>
+  html,body{margin:0;height:100%;background:#111;color:#eee;font:14px system-ui,sans-serif}
+  body{display:flex;align-items:center;justify-content:center;flex-direction:column}
+  #cv{height:calc(100vh - 92px);aspect-ratio:9/16;max-width:100vw;background:#333;display:block}
+  body.cap #cv{height:auto;width:auto}
+  body.cap #ui{display:none}
+  #ui{padding:6px 10px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;max-width:100vw}
+  #ui .row{display:flex;gap:8px;align-items:center;width:100%} #ui input[type=range]{flex:1}
+</style></head>
+<body><canvas id="cv"></canvas><div id="ui">載入中…</div>
+<script type="module" src="js/demo/main.js"></script>
+</body></html>
