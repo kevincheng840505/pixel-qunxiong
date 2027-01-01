@@ -1,12 +1,13 @@
 // 即時會戰畫面：手繪立繪士卒站在 three.js 地形上，遠景是手繪背景，加上塵土箭雨火光與旗海。
 // 規則在 rtbattle.js；這裡只負責畫面、鏡頭與操作。第一次開戰時才載入（three.js 約 670 KB）。
 // 立繪都畫成朝右、略為俯視；鏡頭固定從側面看，往左走的兵左右翻面。
+// 3D 兵是無雙風（js/rt3d.js 的 toon）：衣甲換成陣營色、分階明暗加輪廓光、主將放大並掛盔纓披風、陣亡者倒地後淡出。
 import * as THREE from './vendor/three.module.min.js';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { RT_ART } from './rtart.js';
 import * as RT from './rtbattle.js';
 import * as AU from './audio.js';
-import { loadUnit, Crowd, clipSec } from './rt3d.js';
+import { loadUnit, Crowd, clipSec, heroGear } from './rt3d.js';
 
 const $ = id => document.getElementById(id);
 const T_KIND = { P: '平原', H: '丘陵', F: '林地', M: '山地', G: '山道', S: '沼澤', R: '渡口' };
@@ -47,12 +48,12 @@ function loadArt() {
   });
   return ART;
 }
-// 3D 寫實步兵：立繪種類 → 模型（戟兵、刀盾兵）；載入失敗的種類退回手繪立繪
+// 3D 兵：立繪種類 → 模型；載入失敗的種類退回手繪立繪。用無雙風貼圖（每兵種一張色塊圖，不載寫實的三張 PBR 貼圖）
 const U3D_KINDS = { ji: 'ji', dao: 'dao', nu: 'nu', cav: 'cav', siege: 'ram', gen: 'gen' };
 let U3D = null;
 async function load3D() {
   if (typeof localStorage !== 'undefined' && localStorage.getItem('pxqx.rt3d') === 'off') return null;
-  if (!U3D) U3D = Promise.all(Object.entries(U3D_KINDS).map(([k, n]) => loadUnit(n, COARSE).then(u => [k, u]).catch(e => { console.warn('3D 士兵載入失敗，改用立繪', n, e); return null; })))
+  if (!U3D) U3D = Promise.all(Object.entries(U3D_KINDS).map(([k, n]) => loadUnit(n, COARSE, 'toon').then(u => [k, u]).catch(e => { console.warn('3D 士兵載入失敗，改用立繪', n, e); return null; })))
     .then(l => { const o = Object.fromEntries(l.filter(Boolean)); if (!Object.keys(o).length) U3D = null; return Object.keys(o).length ? o : null; });
   return U3D;
 }
@@ -67,6 +68,28 @@ async function loadScene(kind) {
 function makeTex(src, o = {}) {
   const t = src instanceof HTMLCanvasElement ? new THREE.CanvasTexture(src) : new THREE.Texture(src);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; Object.assign(t, o); t.needsUpdate = true; return t;
+}
+
+// 調高飽和度與對比（手繪背景、地面）：讓陣營色的士兵從土黃的戰場裡跳出來
+const SAT_GLSL = (sat, con, mid = 0.5) => `{ float l = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); diffuseColor.rgb = max(vec3(0.0), (mix(vec3(l), diffuseColor.rgb, ${sat.toFixed(2)}) - ${mid.toFixed(2)}) * ${con.toFixed(2)} + ${mid.toFixed(2)}); }`;
+function punch(m, sat, con, mid, after = '#include <map_fragment>') {
+  m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace(after, after + '\n' + SAT_GLSL(sat, con, mid)); };
+  m.customProgramCacheKey = () => `punch${sat}${con}${mid}${after}`;
+  return m;
+}
+// 兩軍的陣營色：我軍用本國色（調鮮豔），敵軍色相太接近、或是灰白色系時，改用色相差得夠遠的一色（優先紅、金）
+const TEAM_PAL = ['#d23a2a', '#e0a526', '#2f5fd6', '#3a9a4a', '#8a44c0', '#1f9c9c'];
+function teamColors(mine, foe) {
+  const vivid = hex => { const c = new THREE.Color(hex), h = {}; c.getHSL(h); return { h: h.h, s: h.s, c: new THREE.Color().setHSL(h.h, clampN(h.s * 1.25, 0.62, 0.85), clampN(h.l, 0.4, 0.5)) }; };
+  const hd = (a, b) => { const d = Math.abs(a - b) % 1; return Math.min(d, 1 - d) * 360; };
+  const M = vivid(mine), F = vivid(foe);
+  if (M.s < 0.25) { M.c.set('#2f5fd6'); M.c.getHSL(M); }
+  if (F.s < 0.25 || hd(M.h, F.h) < 70) {
+    const cand = TEAM_PAL.map(x => vivid(x)).filter(x => hd(x.h, M.h) >= 100);
+    cand.sort((a, b) => hd(a.h, F.h) - hd(b.h, F.h));
+    F.c.copy((cand[0] || vivid('#d23a2a')).c);
+  }
+  return { mine: M.c, foe: F.c };
 }
 
 // ---------- 狀態 ----------
@@ -109,21 +132,6 @@ function abort() {
   const scr = $('screen-rt'); if (scr) scr.innerHTML = '';
 }
 
-// 天空到地面的漸層環境貼圖（PMREM），只給 3D 兵的金屬與布料反光用
-function envFrom(renderer, sky, hz) {
-  const es = new THREE.Scene(), g = new THREE.SphereGeometry(10, 32, 16), P = g.attributes.position, col = new Float32Array(P.count * 3);
-  const top = sky.clone().lerp(new THREE.Color(1, 1, 1), 0.35), gnd = new THREE.Color('#6b5a40'), c = new THREE.Color();
-  for (let i = 0; i < P.count; i++) {
-    const y = P.getY(i) / 10;
-    if (y >= 0) c.copy(hz).lerp(top, Math.pow(y, 0.6)); else c.copy(hz).lerp(gnd, Math.min(1, -y * 4));
-    col.set([c.r, c.g, c.b], i * 3);
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  es.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
-  const pm = new THREE.PMREMGenerator(renderer), tex = pm.fromScene(es, 0.02).texture;
-  pm.dispose(); g.dispose();
-  return tex;
-}
 // ---------- 建場景 ----------
 function build(models, plan) {
   const scr = $('screen-rt');
@@ -145,16 +153,19 @@ function build(models, plan) {
   scene.fog = new THREE.Fog(hz, innerHeight > innerWidth ? 120 : 70, innerHeight > innerWidth ? 330 : 240);
   scene.background = sky;
   const cam = new THREE.PerspectiveCamera(38, 1, 0.5, 1200);
-  scene.add(new THREE.HemisphereLight('#f2efe6', '#8a7a60', 1.7));
-  const sun = new THREE.DirectionalLight('#fff0d8', 1.6);
+  // 無雙風的光：環境光降低、太陽加強偏暖，明暗分得開（3D 兵是分階明暗）；手繪立繪版維持原本的光
+  const toon = !!models.u3d;
+  scene.add(new THREE.HemisphereLight(toon ? '#e8eef8' : '#f2efe6', toon ? '#8a6a48' : '#8a7a60', toon ? 1.25 : 1.7));
+  const sun = new THREE.DirectionalLight(toon ? '#ffe9c4' : '#fff0d8', toon ? 2.3 : 1.6);
   sun.position.set(-60, 90, 50);
   scene.add(sun); scene.add(sun.target);
   V.three = { renderer, scene, cam, sun };
-  // 3D 兵的鐵甲要有東西可反射：用天色、地平線霧色、地面色做一張簡單的環境光
-  if (models.u3d) scene.environment = envFrom(renderer, sky, hz);
+  // 兩軍陣營色（3D 兵的衣甲、旗、腳下的圈都用這兩色）
+  { const fc = side => E.A.facColor(side === 'A' ? V.rb.b.atk : V.rb.b.def), T = teamColors(fc(V.mySide), fc(V.mySide === 'A' ? 'D' : 'A'));
+    V.team = V.mySide === 'A' ? { A: T.mine, D: T.foe } : { A: T.foe, D: T.mine }; }
   V.H = heightField(V.rb.b);
-  scene.add(ground(V.rb.b, models.gnd));
-  V.bgMesh = backdrop(models.bg); scene.add(V.bgMesh);
+  scene.add(ground(V.rb.b, models.gnd, toon));
+  V.bgMesh = backdrop(models.bg, toon); scene.add(V.bgMesh);
   const rv = V.rb.water ? null : rivers(V.rb.b); if (rv) scene.add(rv);
   if (V.rb.siege) V.city = cityWalls(scene, models.gnd, models.wallIm);
   if (V.rb.water) V.water = waterSurface(scene, hz, models.waterIm);
@@ -196,10 +207,12 @@ function sampleRow(im, f) {
 }
 // 手繪遠景：一段圓弧幕，跟著鏡頭走，畫裡的地平線永遠對齊視線高度
 const BG_R = 900, BG_SPAN = 1.9;
-function backdrop(im) {
+function backdrop(im, toon) {
   const hgt = BG_R * BG_SPAN * im.height / im.width;
   const geo = new THREE.CylinderGeometry(BG_R, BG_R, hgt, 48, 1, true, Math.PI - BG_SPAN / 2, BG_SPAN);
-  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: makeTex(im, { wrapS: THREE.RepeatWrapping }), side: THREE.BackSide, fog: false, depthWrite: false }));
+  const bm = new THREE.MeshBasicMaterial({ map: makeTex(im, { wrapS: THREE.RepeatWrapping }), side: THREE.BackSide, fog: false, depthWrite: false });
+  if (toon) punch(bm, 1.35, 1.12, 0.45);
+  const m = new THREE.Mesh(geo, bm);
   // 從圓弧內側看，左右會反過來，貼圖翻回來
   m.material.map.repeat.x = -1; m.material.map.offset.x = 1;
   m.renderOrder = -10; m.frustumCulled = false;
@@ -238,7 +251,7 @@ function heightField(b) {
 }
 const clampN = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-function ground(b, gndIm) {
+function ground(b, gndIm, toon) {
   const { W, D, at } = V.H;
   const seg = COARSE ? 4 : 2, geo = new THREE.PlaneGeometry(W, D, W / seg, D / seg); geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position, col = new Float32Array(pos.count * 3);
@@ -264,6 +277,8 @@ function ground(b, gndIm) {
   const tex = makeTex(gndIm, { wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping });
   tex.repeat.set(W / (24 * gndIm.width / gndIm.height), D / 24);
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, map: tex });
+  // 無雙風：地面略鮮、明暗對比更大（飽和不能拉太高，土黃會變成橘），但整體略暗一點，讓亮色的兵浮出來
+  if (toon) punch(m, 1.2, 1.15, 0.42, '#include <color_fragment>');
   return new THREE.Mesh(geo, m);
 }
 // ---------- 城牆 ----------
@@ -552,7 +567,7 @@ function rivers(b) {
 }
 
 // ---------- 士卒 ----------
-// 全場士卒是同一批面向鏡頭的立繪（一次畫完），腳下各有一塊淡影。死者換成倒地圖、留在原地成為屍體。
+// 全場士卒是同一批面向鏡頭的立繪（一次畫完），腳下各有一塊淡影。死者換成倒地圖，躺一下就淡出消失（不堆成屍山）。
 const SPRITE_VS = `
   attribute vec3 iPos; attribute vec2 iSize; attribute vec4 iUV; attribute vec4 iCol; attribute float iRot;
   varying vec2 vUv; varying vec4 vCol; varying float vFog;
@@ -582,11 +597,13 @@ const SPRITE_FS = `
     gl_FragColor = vec4(mix(c, uFogColor, vFog), 1.0);
     #include <colorspace_fragment>
   }`;
-// 腳下淡影帶一點陣營色，遠看分得出敵我
+// 腳下淡影帶一點陣營色，遠看分得出敵我（3D 兵：中心一塊較深的接觸影，外圈陣營色）
 const SHADOW_VS = `
   attribute vec3 iPos; attribute vec2 iSize; attribute vec4 iTint; varying vec2 vP; varying vec4 vT;
   void main(){ vP = position.xy * 2.0; vT = iTint; vec3 wp = iPos + vec3(position.x * iSize.x, 0.06, -position.y * iSize.y); gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0); }`;
-const SHADOW_FS = `varying vec2 vP; varying vec4 vT; void main(){ float d = dot(vP, vP); if (d > 1.0) discard; float e = 1.0 - d; gl_FragColor = vec4(mix(vec3(0.16, 0.12, 0.08), vT.rgb, vT.a * smoothstep(0.0, 0.5, d)), e * (0.42 + vT.a * 0.25)); }`;
+const SHADOW_FS = `varying vec2 vP; varying vec4 vT; void main(){ float d = dot(vP, vP); if (d > 1.0) discard; float e = 1.0 - d;
+  float core = 1.0 - smoothstep(0.0, 0.35, d);
+  gl_FragColor = vec4(mix(vec3(0.1, 0.07, 0.05), vT.rgb, vT.a * smoothstep(0.2, 0.6, d)), e * (0.42 + vT.a * 0.25) + core * 0.22); }`;
 // 立繪名稱：兵種＋動作
 const SPR = {
   tree: ['rt-tree-pine', 'rt-tree-broad'],
@@ -618,7 +635,7 @@ function soldiers(art) {
     }
     if (water) {
       // 戰船：每條船載一樣多的兵
-      const col = E.A.facColor(ru.side === 'A' ? rb.b.atk : rb.b.def);
+      const col = '#' + V.team[ru.side].getHexString();
       vis.perShip = n / S.n;
       vis.ships = Array.from({ length: S.n }, () => {
         if (PAINTED_SHIPS()) {
@@ -631,7 +648,8 @@ function soldiers(art) {
       });
       vis.ships.forEach((sh, j) => { const l = shipLocal(vis, j), fx = Math.cos(ru.face), fz = Math.sin(ru.face); sh.x = ru.x + fx * l.fwd - fz * l.lat; sh.z = ru.z + fz * l.fwd + fx * l.lat; });
     }
-    vis.gen = ru.genId ? { kind: water ? 'dao' : 'gen', x: 0, z: 0, yaw: 0, ph: 0, sc: 1, dead: false, dieT: -1, rot: 0, y: 0, pose: 0, lead: true, vis, side: ru.side } : null;
+    // 主將比士兵大一號（無雙風的武將），船上另外設
+    vis.gen = ru.genId ? { kind: water ? 'dao' : 'gen', x: 0, z: 0, yaw: 0, ph: 0, sc: art.u3d && !water ? 1.3 : 1, dead: false, dieT: -1, rot: 0, y: 0, pose: 0, lead: true, vis, side: ru.side } : null;
     if (vis.gen) V.sprites.push(vis.gen);
     vis.flags = banners(ru);
     V.vis.push(vis);
@@ -658,20 +676,25 @@ function soldiers(art) {
   });
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; scene.add(mesh);
   const sgeo = mk(new THREE.PlaneGeometry(1, 1), [['iPos', 3], ['iSize', 2], ['iTint', 4]]);
-  const tint = { A: new THREE.Color(E.A.facColor(rb.b.atk)), D: new THREE.Color(E.A.facColor(rb.b.def)) };
+  const tint = V.team;
   V.sprites.forEach((s, i) => { const c = s.side && tint[s.side]; sgeo.attributes.iTint.setXYZW(i, c ? c.r : 0, c ? c.g : 0, c ? c.b : 0, c ? 0.75 : 0); });
   const smesh = new THREE.Mesh(sgeo, new THREE.ShaderMaterial({ vertexShader: SHADOW_VS, fragmentShader: SHADOW_FS, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
   smesh.frustumCulled = false; smesh.renderOrder = -1; scene.add(smesh);
   V.spr = { mesh, geo, sgeo, uv: art.uv };
   // 每種 3D 兵一組：近景模型、遠處的減面模型
-  V.crowds = Object.entries(n3).map(([k, n]) => { const U = art.u3d[k]; return { k, c0: new Crowd(scene, U, n), c1: U.lod1 ? new Crowd(scene, U.lod1, n) : null }; });
+  V.crowds = Object.entries(n3).map(([k, n]) => {
+    const U = art.u3d[k], c = { k, c0: new Crowd(scene, U, n), c1: U.lod1 ? new Crowd(scene, U.lod1, n) : null };
+    // 主將：盔纓、披風
+    if (k === 'gen') for (const C of [c.c0, c.c1]) if (C) for (const g of heroGear(C.U)) C.addGear(scene, g);
+    return c;
+  });
   V.crowdOf = Object.fromEntries(V.crowds.map(c => [c.k, c]));
 }
 const WHITE = new THREE.Color(1, 1, 1);
 
 // 陣中旗幟：主將大纛（姓氏）與兩面隊旗，布面隨風飄動
 function banners(ru) {
-  const col = E.A.facColor(ru.side === 'A' ? V.rb.b.atk : V.rb.b.def);
+  const col = V.team ? '#' + V.team[ru.side].getHexString() : E.A.facColor(ru.side === 'A' ? V.rb.b.atk : V.rb.b.def);
   const mk = (w, h, ch) => {
     const c = document.createElement('canvas'); c.width = 64; c.height = 96;
     const g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, 64, 96);
@@ -760,7 +783,7 @@ function animSoldiers(dt, simDt, t) {
         animFrame(s, t, false);
         continue;
       }
-      if (s.dead) { dieStep(s, dt); continue; }
+      if (s.dead) { dieStep(s, dt, simDt); continue; }
       const l = slotLocal(vis, s.slot), row = l.row;
       let tx = ru.x + fx * l.fwd - fz * l.lat + s.jx, tz = ru.z + fz * l.fwd + fx * l.lat + s.jz;
       // 牆頭的兵不要掉出牆外
@@ -816,7 +839,7 @@ function animSoldiers(dt, simDt, t) {
       g.pose = ru.sigT > 0 || (ru.engaged.length && hash(Math.floor(t * 1.5), ru.id) > 0.6) ? 1 : 0;
       animFrame(g, t, d > 0.05);
       g.mv = d > 0.05 && simDt > 0; g.run = rout; g.fr = false;
-    } else if (g) dieStep(g, dt);
+    } else if (g) dieStep(g, dt, simDt);
     // 旗幟：在陣後一排，跟著隊形走；潰逃時歪倒
     vis.flags.forEach((f, i) => {
       const back = -ru.depth / 2 - (i === 0 ? 2.8 : 0.8), lat = i === 0 ? 0 : (i === 1 ? -1 : 1) * ru.width * 0.38;
@@ -844,25 +867,28 @@ function writeSprites(t) {
       // 3D 兵：立繪縮成 0，只留腳下陰影；動作交給頂點動畫
       const gy = surf(s.x, s.z), y = gy + (s.climb ? s.y : 0);
       const dk = s.dead ? 0.7 : s.vis && s.vis.ru.conf > 0 ? 0.85 : 1;
-      if (s.sc > 0) {
+      const fade = s.dead ? s.fade ?? 1 : 1, tc = s.side ? V.team[s.side] : null;
+      if (s.sc > 0 && fade > 0) {
         const G = V.crowdOf[s.is3d], U = G.c0.U, C = G.c1 && (s.x - CP.x) ** 2 + (s.z - CP.z) ** 2 > FAR2 ? G.c1 : G.c0;
         const ss = s.is3d === 'siege' ? s.sc * 0.75 : s.sc;   // 衝車實際約 6 m，略縮小；3D 時一隊只排一列三輛
-        if (s.dead) C.add(s.x, y, s.z, s.yaw, ss, 'death', Math.max(0, s.dieT), dk);
-        else if (s.fr || s.pose === 1) { const ph = t / clipSec(U, 'attack') + (s.lunge || 0); C.add(s.x, y, s.z, s.yaw, ss, 'attack', ph - Math.floor(ph), dk); }
-        else if (s.mv) C.add(s.x, y, s.z, s.yaw, ss, s.run ? 'run' : 'walk', s.ph / (Math.PI * 2) * (s.is3d === 'cav' || s.is3d === 'gen' ? (s.run ? 1 : 0.5) : s.is3d === 'siege' ? 0.3 : s.run ? 0.75 : 1), dk);
-        else C.add(s.x, y, s.z, s.yaw, ss, 'idle', t / clipSec(U, 'idle') + (s.lunge || 0), dk);
+        // 陣亡：淡出時順便往地下沉一點
+        if (s.dead) C.add(s.x, y - (1 - fade) * 0.25, s.z, s.yaw, ss, 'death', Math.max(0, s.dieT), dk, tc, fade);
+        else if (s.fr || s.pose === 1) { const ph = t / clipSec(U, 'attack') + (s.lunge || 0); C.add(s.x, y, s.z, s.yaw, ss, 'attack', ph - Math.floor(ph), dk, tc); }
+        else if (s.mv) C.add(s.x, y, s.z, s.yaw, ss, s.run ? 'run' : 'walk', s.ph / (Math.PI * 2) * (s.is3d === 'cav' || s.is3d === 'gen' ? (s.run ? 1 : 0.5) : s.is3d === 'siege' ? 0.3 : s.run ? 0.75 : 1), dk, tc);
+        else C.add(s.x, y, s.z, s.yaw, ss, 'idle', t / clipSec(U, 'idle') + (s.lunge || 0), dk, tc);
       }
       A.iSize.setXY(i, 0, 0);
       S2.iPos.setXYZ(i, s.x, gy, s.z);
       const hk = s.is3d === 'cav' || s.is3d === 'gen' ? 1.7 : s.is3d === 'siege' ? 2.2 : 1;
-      S2.iSize.setXY(i, s.sc > 0 ? (s.dead ? 1.3 : 0.75) * s.sc * hk : 0, (s.dead ? 1.1 : 0.75) * s.sc * hk);
+      S2.iSize.setXY(i, s.sc > 0 ? (s.dead ? 1.3 : 0.75) * s.sc * hk * fade : 0, (s.dead ? 1.1 : 0.75) * s.sc * hk * fade);
       if (s.dead && !s.untinted && s.dieT >= 1) { s.untinted = true; S2.iTint.setW(i, 0); S2.iTint.needsUpdate = true; }
       return;
     }
     const name = SPR[s.kind][s.dead ? 2 : s.pose], f = RT_ART[name], uu = uv[name], u = uu[(s.fi || 0) % uu.length];
     // 立繪預設朝右；面向與鏡頭右方相反就翻面
     if (!s.still) { const face = Math.cos(s.yaw) * CR.x + Math.sin(s.yaw) * CR.z; if (Math.abs(face) > 0.2 || s.flip == null) s.flip = face < 0; }
-    const sc = s.sc;
+    // 陣亡的立繪：淡出時縮小到看不見
+    const sc = s.dead && s.vis && !s.vis.ships ? s.sc * (s.fade ?? 1) : s.sc;
     const gy = s.still ? V.H.at(s.x, s.z) : surf(s.x, s.z), y = gy + s.y;
     A.iPos.setXYZ(i, s.x, y, s.z);
     A.iSize.setXY(i, f.w * sc * (s.flip ? -1 : 1), f.h * sc);
@@ -876,7 +902,7 @@ function writeSprites(t) {
     if (s.dead && !s.untinted && s.dieT >= 1) { s.untinted = true; S2.iTint.setW(i, 0); S2.iTint.needsUpdate = true; }
   });
   for (const a of [A.iPos, A.iSize, A.iUV, A.iCol, A.iRot, S2.iPos, S2.iSize]) a.needsUpdate = true;
-  for (const c of V.crowds) { c.c0.end(); if (c.c1) c.c1.end(); }
+  for (const c of V.crowds) { c.c0.end(t); if (c.c1) c.c1.end(t); }
 }
 // 有影片抽出的動畫時：行進跟著步伐相位播、攻擊照時間播；動作已在畫裡，就不再用程式上下搖
 function animFrame(s, t, moving) {
@@ -886,10 +912,14 @@ function animFrame(s, t, moving) {
   const ph = s.pose === 0 ? (moving ? s.ph / (Math.PI * 2) : 0) : t * 12 / n + (s.lunge || 0);
   s.fi = Math.floor((ph - Math.floor(ph)) * n);
 }
-function dieStep(s, dt) {
+// 倒地動作（真實時間）→ 躺 CORPSE_HOLD 秒 → CORPSE_FADE 秒內淡出（戰場時間，暫停時不消失）
+const CORPSE_HOLD = 1.4, CORPSE_FADE = 1.1;
+function dieStep(s, dt, simDt = dt) {
   s.rot = 0; s.y = 0;
-  if (s.dieT < 0 || s.dieT >= 1) return;
-  s.dieT = Math.min(1, s.dieT + dt * 1.8);
+  if (s.dieT < 0) return;
+  if (s.dieT < 1) { s.dieT = Math.min(1, s.dieT + dt * 1.8); return; }
+  s.lieT = (s.lieT || 0) + simDt;
+  s.fade = clampN(1 - (s.lieT - CORPSE_HOLD) / CORPSE_FADE, 0, 1);
 }
 const angD = (a, b) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 function wave(f, t) {
