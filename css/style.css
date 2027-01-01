@@ -993,9 +993,12 @@ body.picking #maptabs, body.picking #coach { display: none; }
   #rt-top { flex-wrap: wrap; gap: 4px 10px; padding: 6px 8px; }
   .rt-title { font-size: 13px; flex: 1; } .rt-bal { order: 3; flex-basis: 100%; max-width: none; font-size: 12px; }
   #rt-ctl { top: 58px; right: 6px; max-width: 70%; } #rt-ctl .btn.small { padding: 4px 7px; min-height: 30px; font-size: 12px; } .rt-play { min-width: 80px; }
-  #rt-log { top: 140px; width: 62%; } .rtl { font-size: 11px; padding: 2px 6px; }
+  /* 戰報移到下方卡片上面：上方要留給敵軍與城牆 */
+  #rt-log { top: auto; bottom: 134px; width: 62%; } .rtl { font-size: 11px; padding: 2px 6px; } .rtl.old { opacity: .3; }
   .rtc { min-width: 128px; grid-template-columns: 32px auto; } .rtc img, .rtc .ph { width: 32px; height: 32px; }
   #rt-cards { justify-content: flex-start; }
   .rtp { min-width: 0; font-size: 10px; } .rtp img { width: 18px; height: 18px; } .rtp-t b { font-size: 10.5px; }
   #rt-hint { bottom: 150px; font-size: 12px; }
 }
+
+.rt-why { margin: 0 0 10px; padding-left: 1.1em; color: var(--tx2, #c9ccd3); font-size: 13px; line-height: 1.6; }
