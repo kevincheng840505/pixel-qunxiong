@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- 即時會戰 3D 兵種檢視（開發用）：http://127.0.0.1:8766/tools/rt3d/view.html?style=toon&clip=idle&f=0.3
+     兩軍各一排（藍、紅），六個兵種＋主將；style=pbr 看寫實舊版。 -->
+<meta charset="utf-8"><title>rt3d view</title><base href="../../">
+<style>html,body{margin:0;background:#888}canvas{display:block}</style>
+<canvas id="c"></canvas>
+<script type="module">
+import * as THREE from './js/vendor/three.module.min.js';
+import { loadUnit, Crowd, heroGear } from './js/rt3d.js';
+const q = new URLSearchParams(location.search), style = q.get('style') || 'toon', clip = q.get('clip') || 'idle', ph = +(q.get('f') || 0.3);
+const far = q.get('far') === '1', W = +(q.get('w') || 1400), H = +(q.get('h') || 700);
+const cv = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(); scene.background = new THREE.Color('#9fb8d0');
+scene.add(new THREE.HemisphereLight('#f2efe6', '#8a7a60', +(q.get('hemi') || 1.7)));
+const sun = new THREE.DirectionalLight('#fff0d8', +(q.get('sun') || 1.6)); sun.position.set(-60, 90, 50); scene.add(sun);
+const gnd = new THREE.Mesh(new THREE.PlaneGeometry(80, 40).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#a48a5e' })); scene.add(gnd);
+const cam = new THREE.PerspectiveCamera(30, W / H, 0.1, 200);
+const K = ['ji', 'dao', 'nu', 'cav', 'gen', 'ram'];
+const teams = [new THREE.Color('#2f5fd6'), new THREE.Color('#d23a2a')];
+window.__view = { ready: (async () => {
+  const U = Object.fromEntries(await Promise.all(K.map(async k => [k, await loadUnit(k, far, style)])));
+  K.forEach((k, i) => {
+    const C = new Crowd(scene, U[k], 2);
+    if (k === 'gen') for (const g of heroGear(U[k])) C.addGear(scene, g);
+    C.begin();
+    const x = (i - 2.5) * 3.2, sc = k === 'ram' ? 0.5 : k === 'gen' ? 1.3 : 1;
+    for (let t = 0; t < 2; t++) C.add(x, 0, t ? -2.2 : 1.2, +(q.get('yaw') || 1.1), sc, clip, ph, 1, teams[t]);
+    C.end(1);
+  });
+  cam.position.set(+(q.get('cx') || 0), +(q.get('cy') || 4.5), +(q.get('cz') || 16)); cam.lookAt(+(q.get('lx') || 0), +(q.get('ly') || 1.2), 0);
+  renderer.render(scene, cam);
+})() };
+</script>

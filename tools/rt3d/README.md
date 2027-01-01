@@ -42,6 +42,22 @@ $B -b --python ram.py -- ~/w3d/out-ram && python3 topack.py ~/w3d/out-ram <repo>
   動作烘成頂點動畫貼圖（每格每頂點的位置與法線，half float）。座標換成 three.js（x, z, −y），模型面向 +z。
 - `topack.py`：轉成 webp、鐵甲底色整理、複製到 img/rt3d。
 
+## 無雙風（即時會戰用的畫法）
+即時會戰不再用寫實 PBR：`python3 tools/rt3d/stylize.py ji ji1 dao dao1 nu nu1 cav cav1 gen gen1 ram ram1`（repo 根目錄，不需要 Blender）
+讀現有的 albedo／ORM／網格／頂點動畫，產出：
+- `<n>-toon.webp`：乾淨色塊貼圖。RGB 是底色；A 是材質代碼（255 其他、215 鐵甲、175 陣營深色布、135 陣營主色布），
+  陣營布的 RGB 只存明暗，遊戲裡乘上陣營色。紋樣：布料下襬與腰帶金邊、鐵甲每 6 cm 一道橫紋、肩甲與馬鎧金邊、盾面金環。
+- `<n>-sty.bin`：每個網格頂點 1 byte，沿法線加粗（肩甲 4.5 cm、兵器桿 1.6 cm、主將馬鎧 2.2 cm、鞍 1.8 cm）。
+- `<n>-sty.json`：加粗比例尺；主將（gen）另記盔纓（盔頂）與披風（兩肩後）的掛點頂點。
+部位是用休息姿勢（idle 第 0 格）的位置與網格連通塊判斷的（兵器＝細長或離身體遠、馬＝碰地或在人前後、鞍＝人腰下一塊寬的）。
+模型與動作沒有重烘：頭身比、臉、手指仍是原本 MakeHuman 的寫實比例，只靠加粗、上色與附加的盔纓披風往無雙靠。
+
+寫實的 albedo／normal／ORM 仍保留給示範模式（demo.html）用。
+
 ## 遊戲端
-- 一個兵種一次繪製（InstancedBufferGeometry），每個兵只送位置、朝向、動作格數。
+- 一個兵種一次繪製（InstancedBufferGeometry），每個兵只送位置、朝向、動作格數、陣營色（＋淡出）。
+- `loadUnit(name, farOnly, 'toon')`：只下載 toon 貼圖＋sty（不下載 normal、ORM）。主將的盔纓、披風是 `heroGear()` 產生的小網格，
+  頂點跟著模型上的掛點走（同一份頂點動畫），和本體共用每個兵的實例資料。
 - `localStorage.pxqx.rt3d = 'off'` 可關掉 3D 兵，全用手繪立繪。
+- 檢視頁（開發用）：`tools/rt3d/view.html?style=toon`（`style=pbr` 看寫實舊版，`far=1` 看減面模型）。
+- 截圖：`node tools/rt3d/shot.mjs <資料夾> [前綴]`，固定種子的野戰／近拍／手機／攻城四張。
