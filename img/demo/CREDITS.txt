@@ -1,0 +1,6 @@
+示範模式（demo.html）素材授權
+- tex/ 下的地面、夯土、木、瓦、樹皮、茅草、石、鐵、布貼圖：Poly Haven（https://polyhaven.com），CC0。
+  rammed_earth、lime_plaster 由 excavated_soil_wall 調色而成。
+- noto-serif-tc-sub.woff2：Noto Serif TC（Google Fonts），SIL Open Font License 1.1，只取招牌用到的字。
+- 主角：img/rt3d/ji-*（見 img/rt3d/CREDITS.txt）。
+- 樹葉、柳條、草叢、旗幟與招牌字：程式用畫布畫（js/demo/cards.js），固定種子。
