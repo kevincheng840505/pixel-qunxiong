@@ -16,8 +16,10 @@ const parse = s => Object.fromEntries((s || '').split(',').filter(Boolean).map(k
 // 影片預設 2 倍超取樣（畫 2 倍大再縮小），細葉、細桿在遠處比較不閃
 const OUTW = mode === 'video' ? (+rest[0] || 720) : 1080, SS = mode === 'video' ? (+process.env.DEMO_SS || 2) : 1;
 const W = +process.env.DEMO_W || OUTW * SS, H = Math.round(W * 16 / 9);
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-const page = await browser.newPage({ viewport: { width: W, height: H + 40 }, deviceScaleFactor: 1 });
+let browser, page;
+try {
+browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+page = await browser.newPage({ viewport: { width: W, height: H + 40 }, deviceScaleFactor: 1 });
 page.on('console', m => { if ((m.type() === 'error' || m.type() === 'warning') && !/GPU stall/.test(m.text())) console.log('[page]', Date.now() % 100000, m.text()); });
 page.on('pageerror', e => console.log('[pageerror]', e.message));
 await page.goto(`http://127.0.0.1:8765/demo.html?cap=1&w=${W}${process.env.DEMO_Q ? '&' + process.env.DEMO_Q : ''}`);
@@ -27,7 +29,7 @@ const save = async (file, S, f, cmp = '') => {
   const url = await page.evaluate(([S, f, cmp]) => { const D = window.__demo; D.set(S); D.setCmp(cmp); D.render(f); return D.shot('image/png'); }, [S, f, cmp]);
   fs.writeFileSync(file, Buffer.from(url.split(',')[1], 'base64'));
 };
-try {
+{
   if (mode === 'shot') { await save(out, parse(rest[0]), +a3); console.log(await page.evaluate(() => window.__demo.stats())); }
   else if (mode === 'stills') {
     const key = a3, frames = rest.length ? rest.map(Number) : [30, 120, 210], all = { g1: true, g2: true };
@@ -55,4 +57,5 @@ try {
     execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '30', '-i', path.join(dir, 'f%04d.jpg'), '-vf', `scale=${OUTW}:-2:flags=lanczos`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', '-movflags', '+faststart', out]);
     console.log('video', out);
   }
-} finally { await browser.close(); srv.kill(); }
+}
+} finally { if (browser) await browser.close().catch(() => {}); srv.kill(); }

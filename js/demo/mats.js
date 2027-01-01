@@ -73,7 +73,8 @@ const FADE = `
 function antiShimmer(sh) {
   sh.fragmentShader = sh.fragmentShader
     .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>' + FADE + '\n roughnessFactor = mix(roughnessFactor, max(roughnessFactor, 0.9), dFade);')
-    .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (1.0 - 0.85 * dFade);');
+    // normal_fragment_maps 在這時還沒展開，要先換成原文再改
+    .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (1.0 - 0.85 * dFade);'));
 }
 // 風：草、葉、柳條、旗布依 uv.y 擺動（時間由時間軸給，畫面可重現）
 function wind(sh, amp, kind) {
